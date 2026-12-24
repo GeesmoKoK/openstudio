@@ -72,7 +72,9 @@ void Engine::Impl::recordDrain(bool final) {
           WriterSpec ws;
           ws.channels = ch; ws.sampleRate = (int)sr; ws.bits = recordBits; ws.floatPcm = recordBits == 32;
           ws.format = formatFromString(recordFormat);
-          rf->path = recordDir + "/" + rt->id + "_" + stamp() + "_take" + std::to_string(rf->take) + (ws.format == FileFormat::Flac ? ".flac" : ".wav");
+          std::string id = rt->id;  // comes from the session: no separators or drive letters in the file name
+          for (char& c : id) if (!std::isalnum((unsigned char)c) && c != '-' && c != '_') c = '_';
+          rf->path = recordDir + "/" + id + "_" + stamp() + "_take" + std::to_string(rf->take) + (ws.format == FileFormat::Flac ? ".flac" : ".wav");
           std::string err;
           std::error_code e;
           std::filesystem::create_directories(recordDir, e);  // e.g. <root>/Media on first take

@@ -241,7 +241,10 @@ bool Engine::loadProjectJson(const std::string& text, std::string* err) try {
     const json& rs = d->project["recording"];
     std::lock_guard<std::mutex> l2(d->recCfgMx);
     std::string dir = rs.value("dir", std::string());
-    if (!dir.empty()) d->recordDir = std::filesystem::path(dir).is_absolute() || d->root.empty() ? dir : d->root + "/" + dir;
+    // A session may come from somebody else: it chooses a folder inside its own, and nothing outside. Other places: setRecordDir.
+    const std::filesystem::path in = std::filesystem::path(dir).lexically_normal();
+    const bool inside = !dir.empty() && !in.has_root_path() && *in.begin() != "..";
+    if (inside && !d->root.empty()) d->recordDir = d->root + "/" + dir;
     else if (!d->root.empty()) d->recordDir = d->root + "/Media";
     std::string f = rs.value("format", std::string("WAV"));
     std::transform(f.begin(), f.end(), f.begin(), ::tolower);

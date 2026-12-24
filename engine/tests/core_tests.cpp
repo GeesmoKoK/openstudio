@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <new>
@@ -894,6 +895,19 @@ static void testCommands() {
     json q = p; q["root"] = "/tmp/sonora_root"; q["recording"] = {{"dir", "Takes"}, {"format", "FLAC"}};
     CHECK(e.loadProjectJson(q.dump()));
     CHECK(e.loadProjectJson(p.dump()));
+  }
+  {  // a session cannot record outside its own folder
+    const std::string root = tmpDir() + "/safe", bad = tmpDir() + "/stolen";
+    for (const std::string& dir : {bad, std::string("../stolen"), std::string("a/../../stolen"), std::string("Takes")}) {
+      json q = baseProject();
+      q["tracks"].push_back({{"id", "../x"}, {"recArm", true}, {"input", {{"kind", "AUDIO_HW"}, {"hw", {{"start", 0}, {"count", 2}}}}}});
+      q["root"] = root; q["recording"] = {{"dir", dir}};
+      Run r(q, 256, false);
+      r.e.record(true); r.e.play(); r.go(24000, 256, [](int64_t, int) { return .1f; }); r.e.stopTransport(); r.go(256);
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+    int takes = 0; for (auto& f : std::filesystem::directory_iterator(root + "/Takes")) takes += f.is_regular_file();
+    CHECK(takes == 1 && std::filesystem::is_directory(root + "/Media") && !std::filesystem::exists(bad));
   }
   CHECK(!okk({{"op", "nope"}}));
   // feedback loop rejected
