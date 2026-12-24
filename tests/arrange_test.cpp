@@ -545,9 +545,9 @@ void testRound2(const QString& dir) {
   f.w.showStart(true); shot(&f.w, "start_templates"); CHECK(f.w.findChild<QPushButton*>("userTemplate")); f.w.showStart(false);
   QFile::remove(shell::Session::userTemplateFile("My room 1/2"));
   where = "round 2, export question";
+  f.s->importAudio({dir + "/four.wav"}, {}, 0); CHECK(waitFor([&] { return f.w.idle(); }));
   // export asks about the file it is going to write, not about what was typed
   if (!shell::encoderPath().isEmpty()) {
-    f.s->importAudio({dir + "/four.wav"}, {}, 0); CHECK(waitFor([&] { return f.w.idle(); }));
     QFile old(dir + "/keep.mp3"); CHECK(old.open(QIODevice::WriteOnly)); old.write("mine"); old.close();
     bool asked = false;
     std::unique_ptr<QDialog> d(shell::createExport(f.s, &f.w, dir + "/keep.wav", false)); d->show();
