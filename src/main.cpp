@@ -9,7 +9,9 @@
 #include "ui/shell/main_window.h"
 
 int main(int argc, char** argv) {
+#if !defined(_WIN32) && !defined(__APPLE__)  // those two always have a display, and their packages carry only its own plug-in
   for (int i = 1; i < argc; ++i) if (!std::strncmp(argv[i], "--screenshot", 12)) qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
   QApplication app(argc, argv);
   QApplication::setOrganizationName("OpenStudio");
   QApplication::setApplicationName("openstudio");
@@ -36,6 +38,7 @@ int main(int argc, char** argv) {
   if (!headless) { w.show(); return app.exec(); }
 
   const QStringList wh = cli.value(size).split('x');
+  w.setAttribute(Qt::WA_DontShowOnScreen);
   w.resize(std::max(400, wh.value(0).toInt()), std::max(300, wh.value(1).toInt()));
   w.show();
   auto settle = [&](int minMs) { QElapsedTimer t; t.start(); while (t.elapsed() < minMs || (!w.idle() && t.elapsed() < 20000)) QApplication::processEvents(QEventLoop::AllEvents, 20); };
