@@ -1,4 +1,5 @@
 // Host unit tests for sonora core. Usage: sonora_core_tests <group>  (see tests/CMakeLists.txt)
+#include <unistd.h>  // mkdtemp on macOS
 #include <atomic>
 #include <chrono>
 #include <cmath>
