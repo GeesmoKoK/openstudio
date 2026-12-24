@@ -40,6 +40,9 @@ endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(vst3sdk PRIVATE -w)  # not warning-clean, not our code
 endif()
+if(MSVC)
+  target_compile_options(vst3sdk PRIVATE /Zc:char8_t-)  # module_win32.cpp takes u8string() for a std::string
+endif()
 
 # ---- RtAudio / RtMidi ----
 set(RTAUDIO_BUILD_TESTING OFF CACHE BOOL "" FORCE)

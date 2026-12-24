@@ -29,6 +29,19 @@ OpenStudio works in a similar way to Studio One, and reads and writes its `.song
 
 ![The mixer](docs/images/mixer.png)
 
+## Install
+
+Get the files from the [latest release](https://github.com/GeesmoKoK/openstudio/releases/latest). They include Qt.
+
+| System | File | How |
+|---|---|---|
+| Windows 10 and 11 | `OpenStudio-…-x64-setup.exe` | Run it. It is not signed, so Windows shows a warning: More info ▸ Run anyway |
+| macOS 13 or newer, Apple silicon (test version) | `OpenStudio-…-arm64.dmg` | Drag it to Applications. It is not signed by Apple: open it once, then System Settings ▸ Privacy & Security ▸ Open Anyway |
+| Fedora | `OpenStudio-…-x86_64.rpm` | `sudo dnf install ./OpenStudio-*.rpm` |
+| Other Linux (Ubuntu 22.04, Debian 12… or newer) | `OpenStudio-…-x86_64.AppImage` | Make it executable and run it. No installation |
+
+No account, no analytics, and the program makes no connection to the internet.
+
 ## Build from source
 
 You need CMake 3.24+, a C++20 compiler, Ninja, Qt 6 (6.10 is what we use) and zlib.
