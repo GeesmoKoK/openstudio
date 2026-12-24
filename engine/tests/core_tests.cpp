@@ -904,10 +904,19 @@ static void testCommands() {
       q["tracks"].push_back({{"id", "../x"}, {"recArm", true}, {"input", {{"kind", "AUDIO_HW"}, {"hw", {{"start", 0}, {"count", 2}}}}}});
       q["root"] = root; q["recording"] = {{"dir", dir}};
       Run r(q, 256, false);
-      r.e.record(true); r.e.play(); r.go(24000, 256, [](int64_t, int) { return .1f; }); r.e.stopTransport(); r.go(256);
-      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      auto until = [&](const char* type) {
+        for (int k = 0; k < 500; ++k) {
+          r.go(256, 256, [](int64_t, int) { return .1f; });
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          const json got = json::parse(r.e.pollEvents());
+          for (auto& x : got["events"]) if (x["type"] == type) return true;
+        }
+        return false;
+      };
+      r.e.record(true); r.e.play(); CHECK(until("RecordStarted")); r.e.stopTransport(); CHECK(until("RecordStopped"));
     }
-    int takes = 0; for (auto& f : std::filesystem::directory_iterator(root + "/Takes")) takes += f.is_regular_file();
+    std::error_code none;
+    int takes = 0; for (auto& f : std::filesystem::directory_iterator(root + "/Takes", none)) takes += f.is_regular_file();
     CHECK(takes == 1 && std::filesystem::is_directory(root + "/Media") && !std::filesystem::exists(bad));
   }
   CHECK(!okk({{"op", "nope"}}));
