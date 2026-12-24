@@ -74,6 +74,13 @@ void click(QWidget* w, QPointF p, Qt::KeyboardModifiers m = {}) { press(w, p, m)
 void drag(QWidget* w, QPointF a, QPointF b, Qt::KeyboardModifiers m = {}) { press(w, a, m); for (int i = 1; i <= 5; ++i) move(w, a + (b - a) * i / 5.0, m); release(w, b, m); }
 template <class F> bool waitFor(F f, int ms = 15000) { QElapsedTimer t; t.start(); while (!f()) { if (t.elapsed() > ms) return false; QApplication::processEvents(QEventLoop::AllEvents, 15); } return true; }
 void pump(int ms = 40) { QElapsedTimer t; t.start(); while (t.elapsed() < ms) QApplication::processEvents(QEventLoop::AllEvents, 10); }
+// Answers the next message box, however long it takes to appear. Keep the result alive until then.
+template <class F> std::unique_ptr<QTimer> onBox(F f) {
+  auto t = std::make_unique<QTimer>();
+  QObject::connect(t.get(), &QTimer::timeout, t.get(), [p = t.get(), f] { if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) { p->stop(); f(m); } });
+  t->start(20);
+  return t;
+}
 void shot(QWidget* w, const char* name) { pump(); if (const QByteArray d = qgetenv("TRAM_SHOTS"); !d.isEmpty()) CHECK(w->grab().save(QDir(d).filePath(QString(name) + ".png"))); }
 
 void writeWav(const QString& path, double seconds, double hz) {  // 48 kHz mono 16 bit, decaying bursts every half second
@@ -520,6 +527,7 @@ void testRound2(const QString& dir) {
   { f.c->select({qtr}, {}); pump(); QDoubleSpinBox* vol = nullptr;
     for (auto* b : f.w.findChildren<QDoubleSpinBox*>()) if (b->accessibleName() == "Volume" && b->isVisible()) vol = b;
     CHECK(vol); vol->setValue(-6); CHECK(f.d->inGesture()); CHECK(waitFor([&] { return !f.d->inGesture(); }, 3000)); }
+  where = "round 2, add tracks";
   // several tracks at once
   { const size_t undo = size_t(f.d->undoNames().size()), had = f.d->p()["tracks"].size();
     std::unique_ptr<QDialog> d(shell::createAddTracks(f.s, &f.w));
@@ -528,6 +536,7 @@ void testRound2(const QString& dir) {
     for (auto* b : d->findChildren<QPushButton*>()) if (b->text() == "Add") b->click();
     const json& t = f.d->p()["tracks"]; CHECK(t.size() == had + 4 && size_t(f.d->undoNames().size()) == undo + 1);
     for (int i = 0; i < 4; ++i) { const json& k = t[had + size_t(i)]; CHECK(jx::s(k, "name") == "Drum " + std::to_string(i + 1) && k["input"]["hw"]["start"] == 2 + i && k["channels"] == 1); } }
+  where = "round 2, template";
   // template: structure stays, material goes
   QString e; CHECK(f.w.session()->saveTemplate("My room 1/2", &e)); CHECK(shell::Session::userTemplates() == QStringList{"My room 1/2"});
   { const json was = f.d->p(); f.w.session()->create("user:My room 1/2"); const json& p = f.d->p();
@@ -535,6 +544,7 @@ void testRound2(const QString& dir) {
     for (const json& t : p["tracks"]) CHECK(jx::arr(t, "clips").empty() && jx::arr(t, "automation").empty()); CHECK(p["tracks"].back()["input"] == was["tracks"].back()["input"]); }
   f.w.showStart(true); shot(&f.w, "start_templates"); CHECK(f.w.findChild<QPushButton*>("userTemplate")); f.w.showStart(false);
   QFile::remove(shell::Session::userTemplateFile("My room 1/2"));
+  where = "round 2, export question";
   // export asks about the file it is going to write, not about what was typed
   if (!shell::encoderPath().isEmpty()) {
     f.s->importAudio({dir + "/four.wav"}, {}, 0); CHECK(waitFor([&] { return f.w.idle(); }));
@@ -542,10 +552,11 @@ void testRound2(const QString& dir) {
     bool asked = false;
     std::unique_ptr<QDialog> d(shell::createExport(f.s, &f.w, dir + "/keep.wav", false)); d->show();
     auto* fmt = d->findChild<QComboBox*>("format"); fmt->setCurrentIndex(fmt->findData("MP3")); d->findChild<QLineEdit*>("file")->setText(dir + "/keep.wav");
-    QTimer::singleShot(100, [&] { if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) { asked = m->text().contains("keep.mp3"); m->button(QMessageBox::No)->click(); } });
+    const auto no = onBox([&](QMessageBox* m) { asked = m->text().contains("keep.mp3"); m->button(QMessageBox::No)->click(); });
     for (auto* b : d->findChildren<QPushButton*>()) if (b->text() == "Export") b->click();
     pump(200); CHECK(asked); CHECK(old.open(QIODevice::ReadOnly) && old.readAll() == "mine");
   }
+  where = "round 2, stems";
   // same name, and a name that is not a file name: still one file each
   f.d->edit("names", [](json& p) { for (json& t : p["tracks"]) t["name"] = "Gtr L/R"; });
   QString said; QObject::connect(f.s, &ArrangeState::message, &f.w, [&](const QString& m) { said = m; });
@@ -564,10 +575,11 @@ void testRound2(const QString& dir) {
     if (made.size() != f.d->p()["tracks"].size()) { std::fprintf(stderr, "stems: %d of %d, %s\n", int(made.size()), int(f.d->p()["tracks"].size()), qPrintable(said)); CHECK(false); }
     for (const QFileInfo& i : made) { if (i.suffix() != ext) std::fprintf(stderr, "stem %s\n", qPrintable(i.fileName())); CHECK(i.suffix() == ext && i.size() > 0); }
     bool asked = false;
-    QTimer::singleShot(100, [&] { if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) { asked = true; m->button(QMessageBox::No)->click(); } });
+    const auto no = onBox([&](QMessageBox* m) { asked = true; m->button(QMessageBox::No)->click(); });
     go();
     CHECK(asked && QDir(out).entryInfoList(QDir::Files).size() == made.size());
   }
+  where = "round 2, sections";
   // sections carry their events
   { f.w.session()->create("empty"); f.s->importAudio({dir + "/four.wav"}, {}, 0); CHECK(waitFor([&] { return f.w.idle() && !f.d->p()["tracks"].empty(); }));
     f.s->setRange(0, 8, {jx::q(f.d->p()["tracks"][0], "id")}); f.run("section.fromSelection"); f.s->globalId = jx::q(f.d->p()["regions"][0], "id");
@@ -576,6 +588,7 @@ void testRound2(const QString& dir) {
     CHECK(std::abs(ops::q0(k[1], f.s->tm()) - 8) < 1e-6);
     CHECK(jx::d(f.d->p()["regions"][0], "end") == 8 && jx::d(f.d->p()["regions"][1], "end") == 16);
     f.run("section.delete"); CHECK(f.d->p()["regions"].size() == 1 && f.d->p()["tracks"][0]["clips"].size() == 1); }
+  where = "round 2, inspector drop";
   // effects dropped on the inspector go to the shown track, never to a VCA
   { f.run("track.addVca"); f.run("track.addAudio"); pump();
     QWidget* insp = nullptr;
@@ -1544,6 +1557,14 @@ int main(int argc, char** argv) {
   QSettings().clear();
   QTemporaryDir dir;
   std::thread([] { std::this_thread::sleep_for(std::chrono::seconds(100)); std::fprintf(stderr, "STUCK in [%s]\n", where); std::fflush(nullptr); std::_Exit(4); }).detach();
+  QTimer watch;  // tells what was open when the test is stuck
+  QObject::connect(&watch, &QTimer::timeout, [] {
+    static QPointer<QWidget> last;
+    QWidget* w = QApplication::activeModalWidget();
+    if (w && w == last) { auto* m = qobject_cast<QMessageBox*>(w); std::fprintf(stderr, "open for 5 s in [%s]: %s %s: %s\n", where, w->metaObject()->className(), qPrintable(w->windowTitle()), m ? qPrintable(m->text()) : ""); }
+    last = w;
+  });
+  watch.start(5000);
   parts.at(part)(dir.path());
   std::printf("%s OK\n", part.c_str());
   return 0;
