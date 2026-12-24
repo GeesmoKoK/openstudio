@@ -23,7 +23,7 @@ target_include_directories(tram_lib PUBLIC src engine/include engine/dsp/include
 target_link_libraries(tram_lib PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets ZLIB::ZLIB)
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/audio/CMakeLists.txt)
   add_subdirectory(src/audio)
-  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)  # expects a free ALSA address; any other MIDI client may take it
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND UNIX AND NOT APPLE)  # expects a free ALSA address; any other MIDI client may take it
     set_property(TEST rtmidi_alsahotplug DIRECTORY ${CMAKE_SOURCE_DIR}/third_party/RtMidi PROPERTY RUN_SERIAL ON)
   endif()
 endif()
