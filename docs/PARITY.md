@@ -46,7 +46,7 @@ State on 2026-12-24.
 - Moving a control inside a VST3 plug-in's own window: it is saved, but not recorded as automation.
 - Large sessions: every edit reloads the whole project into the engine.
 - macOS and Windows: the automatic tests run there, but nobody has used the program by hand.
-- A session can name audio on a network share, as studios with shared disks need; opening one from a stranger on Windows can
+- A session can name audio, samples included, on a network share, as studios with shared disks need; opening one from a stranger on Windows can
   therefore contact that server.
 
 ## Missing

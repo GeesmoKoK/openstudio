@@ -44,6 +44,10 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
+#include <chrono>
+#include <functional>
+#include <map>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include "ui/mixer/mixer_ops.h"
@@ -1525,34 +1529,22 @@ int main(int argc, char** argv) {
   QStandardPaths::setTestModeEnabled(true);
   QApplication app(argc, argv);
   QApplication::setOrganizationName("OpenStudioTest");
-  const int round = argc > 1 && !std::strncmp(argv[1], "round", 5) ? std::atoi(argv[1] + 5) : 0;  // run beside the rest, with settings of their own
-  QApplication::setApplicationName(round ? QString("arrange_test_round%1").arg(round) : QString("arrange_test"));
+  // one part of the test per process: they run side by side, each with settings of its own
+  const std::map<std::string, std::function<void(const QString&)>> parts{
+    {"timemap", [](auto&) { testTimeMap(); }}, {"ops", [](auto&) { testOps(); }}, {"window", testWindow}, {"formats", testFormats}, {"panels", [](auto&) { testPanels(); }},
+    {"listen", testListen}, {"round2", testRound2}, {"round3", testRound3}, {"tools", testSmallTools}, {"round4", testRound4}, {"control", testControl}, {"encoders", testEncoders},
+    {"templates", [](auto&) { testTemplates(); }}, {"recovery", [&](auto&) { testRecovery(argv[0]); }}, {"round5", testRound5}, {"round6", testRound6}, {"round7", testRound7},
+    {"round8", testRound8}, {"round9", testRound9}, {"round10", testRound10}};
+  const std::string part = argc > 1 ? argv[1] : "";
+  QApplication::setApplicationName("arrange_test_" + QString::fromStdString(part == "--crash" ? "recovery" : part));
   QApplication::setStyle("Fusion");
   app.setStyleSheet(shell::styleSheet());
-  if (argc > 1 && !std::strcmp(argv[1], "--crash")) return crash();
+  if (part == "--crash") return crash();
+  if (!parts.count(part)) { std::fputs("usage: arrange_test <part>\n", stderr); for (const auto& [n, fn] : parts) std::fprintf(stderr, "  %s\n", n.c_str()); return 2; }
   QSettings().clear();
   QTemporaryDir dir;
-  if (round) {
-    void (*const rounds[])(const QString&) = {testRound5, testRound6, testRound7, testRound8, testRound9, testRound10};
-    if (round < 5 || round > 10) return 2;
-    rounds[round - 5](dir.path());
-    std::printf("round %d OK\n", round);
-    return 0;
-  }
-  testTimeMap();
-  testOps();
-  testWindow(dir.path());
-  testFormats(dir.path());
-  testPanels();
-  testListen(dir.path());
-  testRound2(dir.path());
-  testRound3(dir.path());
-  testSmallTools(dir.path());
-  testRound4(dir.path());
-  testControl(dir.path());
-  testEncoders(dir.path());
-  testTemplates();
-  testRecovery(argv[0]);
-  std::puts("arrange_test OK");
+  std::thread([] { std::this_thread::sleep_for(std::chrono::seconds(100)); std::fprintf(stderr, "STUCK in [%s]\n", where); std::fflush(nullptr); std::_Exit(4); }).detach();
+  parts.at(part)(dir.path());
+  std::printf("%s OK\n", part.c_str());
   return 0;
 }

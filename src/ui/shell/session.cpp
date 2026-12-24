@@ -180,7 +180,7 @@ json Session::read(const QString& file, QStringList* warn, QString* err) {
     QFile in(f);
     if (!in.open(QIODevice::ReadOnly)) { if (err) *err = in.errorString(); return nullptr; }
     p = json::parse(in.readAll().toStdString(), nullptr, false);
-    if (!p.is_object() || !jx::at(p, "tracks").is_array()) { if (err) *err = tr("Not a OpenStudio session, or the file is damaged"); return nullptr; }
+    if (!p.is_object() || !jx::at(p, "tracks").is_array()) { if (err) *err = tr("Not an OpenStudio session, or the file is damaged"); return nullptr; }
     if (jx::i(p, "schemaVersion", 1) > 1) *warn << tr("The session was written by a newer version; anything unknown is kept as it is");
   }
   p["root"] = QFileInfo(f).absolutePath().toStdString();
