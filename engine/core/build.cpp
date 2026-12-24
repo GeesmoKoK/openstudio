@@ -1,4 +1,5 @@
 // Control thread: model JSON -> immutable render Graph (topological order, PDC, buffers, clip/MIDI schedules).
+#include <filesystem>
 #include <unordered_map>
 #include <algorithm>
 #include <cmath>
@@ -77,7 +78,7 @@ uint32_t hashId(const std::string& s) {
 }
 
 std::string Engine::Impl::resolvePath(const std::string& p) const {
-  if (p.empty() || p[0] == '/' || root.empty()) return p;
+  if (p.empty() || std::filesystem::path(p).is_absolute() || root.empty()) return p;
   return root + "/" + p;
 }
 

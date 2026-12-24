@@ -1,4 +1,5 @@
 // Engine control surface: project JSON + incremental commands, params, transport commands, devices, events.
+#include <filesystem>
 #include <set>
 #include <algorithm>
 #include <cmath>
@@ -240,7 +241,7 @@ bool Engine::loadProjectJson(const std::string& text, std::string* err) try {
     const json& rs = d->project["recording"];
     std::lock_guard<std::mutex> l2(d->recCfgMx);
     std::string dir = rs.value("dir", std::string());
-    if (!dir.empty()) d->recordDir = dir[0] == '/' || d->root.empty() ? dir : d->root + "/" + dir;
+    if (!dir.empty()) d->recordDir = std::filesystem::path(dir).is_absolute() || d->root.empty() ? dir : d->root + "/" + dir;
     else if (!d->root.empty()) d->recordDir = d->root + "/Media";
     std::string f = rs.value("format", std::string("WAV"));
     std::transform(f.begin(), f.end(), f.begin(), ::tolower);

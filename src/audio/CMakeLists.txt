@@ -92,20 +92,41 @@ endif()
 target_link_libraries(tram_lib PUBLIC "$<LINK_LIBRARY:WHOLE_ARCHIVE,tram_audio>")
 
 # ---- plugins for audio_test: a gain with a sidechain, and one that crashes when it is loaded ----
-if(UNIX AND NOT APPLE)
-  set(CMAKE_AUTOMOC OFF)
-  foreach(t TramTestGain TramTestCrash)
-    add_library(${t} MODULE ${PLUGHOST}/test_plugin.cpp ${VST3}/public.sdk/source/main/pluginfactory.cpp
-      ${VST3}/public.sdk/source/main/moduleinit.cpp ${VST3}/public.sdk/source/main/linuxmain.cpp
-      ${VST3}/public.sdk/source/vst/vstsinglecomponenteffect.cpp ${VST3}/public.sdk/source/vst/vstbus.cpp
-      ${VST3}/public.sdk/source/vst/vstparameters.cpp ${VST3}/public.sdk/source/vst/vstcomponentbase.cpp
-      ${VST3}/public.sdk/source/common/pluginview.cpp ${VST3}/base/source/timer.cpp)
-    target_link_options(${t} PRIVATE -Wl,--no-undefined)
-    target_link_libraries(${t} PRIVATE vst3sdk)
-    target_compile_options(${t} PRIVATE -w)
-    set_target_properties(${t} PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden
-      LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/testplugs/${t}.vst3/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux)
-    add_dependencies(tram_audio ${t})
-  endforeach()
-  target_compile_definitions(TramTestCrash PRIVATE TRAM_TEST_CRASH=1)
+set(CMAKE_AUTOMOC OFF)
+if(WIN32)
+  set(plug_main dllmain)
+  set(plug_dir x86_64-win)
+elseif(APPLE)
+  set(plug_main macmain)
+  set(plug_dir MacOS)
+else()
+  set(plug_main linuxmain)
+  set(plug_dir ${CMAKE_SYSTEM_PROCESSOR}-linux)
 endif()
+foreach(t TramTestGain TramTestCrash)
+  add_library(${t} MODULE ${PLUGHOST}/test_plugin.cpp ${VST3}/public.sdk/source/main/pluginfactory.cpp
+    ${VST3}/public.sdk/source/main/moduleinit.cpp ${VST3}/public.sdk/source/main/${plug_main}.cpp
+    ${VST3}/public.sdk/source/vst/vstsinglecomponenteffect.cpp ${VST3}/public.sdk/source/vst/vstbus.cpp
+    ${VST3}/public.sdk/source/vst/vstparameters.cpp ${VST3}/public.sdk/source/vst/vstcomponentbase.cpp
+    ${VST3}/public.sdk/source/common/pluginview.cpp ${VST3}/base/source/timer.cpp)
+  target_link_libraries(${t} PRIVATE vst3sdk)
+  if(MSVC)
+    target_compile_options(${t} PRIVATE /Zc:char8_t-)
+  else()
+    target_compile_options(${t} PRIVATE -w)
+  endif()
+  if(UNIX AND NOT APPLE)
+    target_link_options(${t} PRIVATE -Wl,--no-undefined)
+  endif()
+  set_target_properties(${t} PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden)
+  if(APPLE)
+    set_target_properties(${t} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION vst3 LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/testplugs)
+  else()
+    set_target_properties(${t} PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/testplugs/${t}.vst3/Contents/${plug_dir})
+  endif()
+  if(WIN32)
+    set_target_properties(${t} PROPERTIES SUFFIX .vst3)
+  endif()
+  add_dependencies(tram_audio ${t})
+endforeach()
+target_compile_definitions(TramTestCrash PRIVATE TRAM_TEST_CRASH=1)

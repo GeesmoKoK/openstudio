@@ -140,7 +140,8 @@ static int testArchives() {
   CHECK(threw > 200);
   // damage inside valid archives
   const QByteArray syn = synthetic();
-  for (const auto& e : Zip::read(syn).entries) for (int i = 0; i < 25; ++i) {
+  const Zip whole = Zip::read(syn);
+  for (const auto& e : whole.entries) for (int i = 0; i < 25; ++i) {
     QByteArray d = e.data;
     for (int k = 0; k < 4 && !d.isEmpty(); ++k) { r = r * 1103515245 + 12345; d[(r >> 8) % d.size()] = "0<\"9-/x>"[(r >> 3) & 7]; }
     const QByteArray a = repack(syn, e.name, d);
@@ -149,7 +150,7 @@ static int testArchives() {
   CHECK(fails([&] { parseSong(repack(good, "Song/song.xml", "<!DOCTYPE a [<!ENTITY b \"c\">]><Song>&b;</Song>"), {}); }));
   CHECK(fails([&] { parseSong(repack(good, "Song/song.xml", QByteArray("<a>").repeated(5000)), {}); }));
   // absent parts are tolerated
-  for (const auto& gone : Zip::read(syn).entries) if (gone.name != "Song/song.xml") {
+  for (const auto& gone : whole.entries) if (gone.name != "Song/song.xml") {
     Zip z = Zip::read(syn);
     std::erase_if(z.entries, [&](const ZipEntry& e) { return e.name == gone.name; });
     const SongImport s = parseSong(z.write(), {});
@@ -289,7 +290,8 @@ static int testSyntheticSong() {
   CHECK(*ez.find("Vendor/unknown.bin") == *a.find("Vendor/unknown.bin"));
   CHECK(ez.find("Song/song.xml")->contains("futureThing=\"keep me\"") && ez.find("Song/song.xml")->contains("mystery=\"42\"") && ez.find("Song/song.xml")->contains("VideoTrack"));
   int kept = 0;
-  for (const auto& n : Ubj::parse(*ez.find("Performances/Keys/p1.musicx")).get("events")->items) kept += n.value.get("future") != nullptr;
+  const Ubj played = Ubj::parse(*ez.find("Performances/Keys/p1.musicx"));
+  for (const auto& n : played.get("events")->items) kept += n.value.get("future") != nullptr;
   CHECK(kept == 2);  // unknown note data survives on the untouched notes
   // a second save of the re-read project changes nothing
   const json g2 = parseSong(e.archive, dir.path() + "/x.song").project;
