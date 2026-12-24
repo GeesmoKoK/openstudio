@@ -1,0 +1,315 @@
+// Toolbar and transport bar.
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPushButton>
+#include <QSpinBox>
+#include <cmath>
+#include "icons.h"
+#include "shell.h"
+#include "ui/theme.h"
+
+namespace tram::shell {
+using namespace theme;
+
+CommandButton::CommandButton(ArrangeState* s, const QString& id, const QString& ic, QWidget* parent) : QToolButton(parent), s_(s), id_(id) {
+  setIcon(shell::icon(ic));
+  setIconSize({20, 20});
+  setFocusPolicy(Qt::NoFocus);
+  setCheckable(s->checks.contains(id));
+  connect(this, &QToolButton::clicked, this, [this] { s_->ctx->run(id_); refresh(); });
+  connect(s->ctx, &AppContext::toolChanged, this, &CommandButton::refresh);
+  connect(s->ctx, &AppContext::commandsChanged, this, &CommandButton::refresh);
+  connect(s, &ArrangeState::flagsChanged, this, &CommandButton::refresh);
+  connect(s->ctx->doc, &Doc::changed, this, &CommandButton::refresh);
+  if (id.startsWith("transport.")) connect(s, &ArrangeState::ticked, this, &CommandButton::refresh);
+  refresh();
+}
+void CommandButton::refresh() {
+  if (const auto c = s_->checks.constFind(id_); c != s_->checks.cend()) { if (!isCheckable()) setCheckable(true); setChecked((*c)()); }
+  const auto it = s_->ctx->commands.constFind(id_);
+  if (it == s_->ctx->commands.cend()) return;
+  const QString k = it->key.toString(QKeySequence::NativeText), tip = (k.isEmpty() ? it->title : it->title + "  (" + k + ")") + (id_ == "transport.metronome" ? tr(". Right-click for level and sound") : QString());
+  if (toolTip() != tip) { setToolTip(tip); setAccessibleName(it->title); }
+}
+
+namespace {
+QWidget* gap(int w = 10) { auto* g = new QWidget; g->setFixedWidth(w); return g; }
+QLabel* small(const QString& t) { auto* l = new QLabel(t); l->setObjectName("dim"); return l; }
+
+class Meter : public QWidget {
+ public:
+  explicit Meter(ArrangeState* s) : s_(s) {
+    setFixedSize(168, 22);
+    setAccessibleName(QObject::tr("Main output level"));
+    setToolTip(QObject::tr("Main output. Click to clear the clip light"));
+    connect(s, &ArrangeState::ticked, this, [this] {
+      const json& m = jx::at(jx::at(s_->last, "meters"), "master");
+      const json& pk = jx::arr(m, "peak");
+      for (int c = 0; c < 2; ++c) {
+        const double v = c < int(pk.size()) && pk[c].is_number() ? pk[c].get<double>() : 0;
+        lv_[c] = std::max(v, lv_[c] * .86);
+        if (v > hold_[c]) hold_[c] = v; else hold_[c] *= .985;
+      }
+      clip_ |= jx::b(m, "clip");
+      update();
+    });
+  }
+ protected:
+  void mousePressEvent(QMouseEvent*) override { clip_ = false; update(); }
+  void paintEvent(QPaintEvent*) override {
+    QPainter g(this);
+    g.fillRect(rect(), line);
+    auto pos = [&](double v) { return v <= 1e-4 ? 0 : int(std::clamp(1 + 20 * std::log10(v) / 60, 0.0, 1.0) * (width() - 12)); };
+    for (int c = 0; c < 2; ++c) {
+      const int y = 2 + c * 10, w = pos(lv_[c]), hot = pos(.7);
+      g.fillRect(QRect(2, y, std::min(w, hot), 8), meter);
+      if (w > hot) g.fillRect(QRect(2 + hot, y, w - hot, 8), solo);
+      if (const int h = pos(hold_[c]); h > 1) g.fillRect(QRect(1 + h, y, 2, 8), text);
+    }
+    g.setPen(raised);
+    for (double db : {-48., -36., -24., -12., -6.}) { const int x = 2 + pos(std::pow(10, db / 20)); g.drawLine(x, 2, x, 20); }
+    g.fillRect(width() - 8, 2, 6, 18, clip_ ? rec : raised);
+  }
+ private:
+  ArrangeState* s_;
+  double lv_[2] = {}, hold_[2] = {};
+  bool clip_ = false;
+};
+
+// Bars on top, clock below. Double-click to type a position in either form.
+// Start or end of the loop, as a position that can be typed.
+QLineEdit* loopEdge(ArrangeState* s, bool end) {
+  auto* e = new QLineEdit;
+  e->setObjectName(end ? "loopEnd" : "loopStart");
+  e->setAccessibleName(end ? QObject::tr("Loop end") : QObject::tr("Loop start"));
+  e->setToolTip(QObject::tr("%1: type a position, 12.3 or 1:05.5").arg(e->accessibleName()));
+  e->setFocusPolicy(Qt::ClickFocus);
+  e->setFixedWidth(84);
+  auto edge = [s](bool last) {
+    const json& l = jx::at(s->p(), "loop");
+    const double x = jx::d(l, last ? "end" : "start");
+    return jx::s(l, "timeBase", "TIME") == "BEATS" ? x : s->tm().qn(x);
+  };
+  auto show = [=] { if (!e->hasFocus() || !e->isModified()) e->setText(s->tm().bars(edge(end))); };
+  QObject::connect(s->ctx->doc, &Doc::changed, e, show);
+  QObject::connect(e, &QLineEdit::editingFinished, e, [=] {
+    if (!e->isModified()) return;
+    e->setModified(false);
+    bool ok;
+    const double q = s->tm().parse(e->text(), &ok);
+    double a = end ? edge(false) : q, b = end ? q : edge(true);
+    if (!end && ok && !jx::at(s->p(), "loop").is_object()) b = a + 4 * s->tm().sig(a).barLen();  // the first loop of the session
+    if (!ok) emit s->message(QObject::tr("Not a position: %1").arg(e->text()));
+    else if (a < 0 || b - a < 1e-3) emit s->message(QObject::tr("The loop has to end after it starts"));
+    else if (std::abs(q - edge(end)) > 1e-6 || !jx::at(s->p(), "loop").is_object())
+      s->ctx->doc->edit(QObject::tr("Loop range"), [&](json& p) { p["loop"] = {{"start", a}, {"end", b}, {"enabled", jx::b(jx::at(p, "loop"), "enabled", jx::at(p, "loop").is_object())}, {"timeBase", "BEATS"}}; });
+    show();
+    e->clearFocus();
+  });
+  show();
+  return e;
+}
+
+class Position : public QWidget {
+ public:
+  explicit Position(ArrangeState* s) : s_(s) {
+    setFixedSize(186, 40);
+    setAccessibleName(QObject::tr("Position"));
+    setToolTip(QObject::tr("Double-click to type a position: 12.3 or 1:05.5"));
+    connect(s, &ArrangeState::ticked, this, qOverload<>(&QWidget::update));
+  }
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QPainter g(this);
+    g.fillRect(rect(), line);
+    QFont f = font();
+    f.setFamilies({"DejaVu Sans Mono", "Liberation Mono", "monospace"});
+    f.setPointSizeF(13);
+    g.setFont(f);
+    g.setPen(s_->recording ? rec.lighter(130) : text);
+    g.drawText(QRect(8, 2, width() - 16, 21), Qt::AlignVCenter | Qt::AlignRight, s_->tm().bars(std::max(0.0, s_->posQn)));
+    f.setPointSizeF(8.5);
+    g.setFont(f);
+    g.setPen(dim);
+    g.drawText(QRect(8, 22, width() - 16, 16), Qt::AlignVCenter | Qt::AlignRight, TimeMap::clock(s_->posSec));
+    if (jx::b(jx::at(s_->last, "transport"), "countingIn")) { g.setPen(solo); g.drawText(QRect(8, 22, 80, 16), Qt::AlignVCenter, QObject::tr("count-in")); }
+  }
+  void mouseDoubleClickEvent(QMouseEvent*) override {
+    auto* e = new QLineEdit(s_->tm().bars(s_->posQn), this);
+    e->setGeometry(rect());
+    e->selectAll();
+    e->show();
+    e->setFocus();
+    connect(e, &QLineEdit::editingFinished, this, [this, e] {
+      if (!e->isEnabled()) return;
+      e->setEnabled(false);
+      bool ok;
+      const QString t = e->text();
+      const double q = s_->tm().parse(t, &ok);
+      if (ok) s_->setCursor(q); else emit s_->message(QObject::tr("Not a position: %1").arg(t));
+      e->deleteLater();
+    });
+  }
+ private:
+  ArrangeState* s_;
+};
+}  // namespace
+
+QWidget* createToolbar(ArrangeState* s, QWidget* parent) {
+  auto* w = new QWidget(parent);
+  w->setObjectName("bar");
+  auto* h = new QHBoxLayout(w);
+  h->setContentsMargins(8, 3, 8, 3);
+  h->setSpacing(2);
+  auto cmd = [&](const char* id, const char* ic) { auto* b = new CommandButton(s, id, ic); h->addWidget(b); return b; };
+  cmd("file.save", "save");
+  cmd("edit.undo", "undo");
+  cmd("edit.redo", "redo");
+  h->addWidget(gap());
+  for (const char* t : {"arrow", "range", "split", "erase", "paint", "mute", "bend", "listen"}) cmd(QByteArray("tool.").append(t).constData(), t);
+  cmd("arrow.smart", "smart");
+  auto* shape = new QComboBox;
+  shape->setAccessibleName(QObject::tr("Drawing shape"));
+  shape->setToolTip(QObject::tr("Shape the paint tool draws on automation"));
+  shape->setFocusPolicy(Qt::ClickFocus);
+  shape->addItems({QObject::tr("Freehand"), QObject::tr("Line"), QObject::tr("Curve"), QObject::tr("Sine"), QObject::tr("Triangle"), QObject::tr("Saw"), QObject::tr("Square")});
+  static const char* shapeCmd[] = {"draw.free", "draw.line", "draw.curve", "draw.sine", "draw.triangle", "draw.saw", "draw.square"};
+  QObject::connect(shape, &QComboBox::activated, w, [s](int i) { s->ctx->run(shapeCmd[i]); });
+  h->addWidget(shape);
+  h->addWidget(gap());
+  auto* snap = cmd("snap.toggle", "snap");
+  snap->setPopupMode(QToolButton::MenuButtonPopup);
+  auto* sm = new QMenu(snap);
+  QObject::connect(sm, &QMenu::aboutToShow, sm, [s, sm] {
+    sm->clear();
+    for (const char* id : {"grid.adaptive", "snap.relative", "snap.events", "snap.markers"}) { QAction* a = sm->addAction(s->ctx->commands[id].title); a->setCheckable(true); a->setChecked(s->checks[id]()); QObject::connect(a, &QAction::triggered, sm, [s, id] { s->ctx->run(id); }); }
+  });
+  snap->setMenu(sm);
+  auto* grid = new QComboBox;
+  grid->setAccessibleName(QObject::tr("Grid"));
+  grid->setToolTip(QObject::tr("Grid and quantize value"));
+  grid->setFocusPolicy(Qt::ClickFocus);
+  static const std::pair<const char*, const char*> grids[] = {{"grid.adaptive", "Adaptive"}, {"grid.bar", "Bar"}, {"grid.half", "1/2"}, {"grid.quarter", "1/4"}, {"grid.eighth", "1/8"}, {"grid.sixteenth", "1/16"}, {"grid.thirtysecond", "1/32"}, {"grid.sixtyfourth", "1/64"},
+    {"grid.quarterT", "1/4 T"}, {"grid.eighthT", "1/8 T"}, {"grid.sixteenthT", "1/16 T"}, {"grid.eighthD", "1/8 D"}, {"grid.sixteenthD", "1/16 D"}};
+  for (const auto& [id, t] : grids) grid->addItem(QObject::tr(t), id);
+  QObject::connect(grid, &QComboBox::activated, w, [s, grid](int i) { const QString id = grid->itemData(i).toString(); if (id != "grid.adaptive" || !s->adaptiveGrid) s->ctx->run(id); });
+  h->addWidget(grid);
+  cmd("event.quantize", "quantize");
+  auto percent = [&](const QString& name, double ArrangeState::*f) {
+    h->addWidget(small(name));
+    auto* b = new QSpinBox;
+    b->setRange(0, 100); b->setSuffix(" %"); b->setValue(int(s->*f * 100)); b->setFixedWidth(52); b->setAccessibleName(name); b->setFocusPolicy(Qt::ClickFocus);
+    QObject::connect(b, &QSpinBox::valueChanged, w, [s, f](int v) { s->*f = v / 100.0; });
+    h->addWidget(b);
+  };
+  percent(QObject::tr("Strength"), &ArrangeState::quantStrength);
+  percent(QObject::tr("Swing"), &ArrangeState::swing);
+  h->addWidget(gap());
+  cmd("edit.ripple", "ripple");
+  cmd("edit.autoCrossfade", "xfade");
+  h->addStretch();
+  cmd("view.inspector", "inspector");
+  cmd("view.editor", "editor");
+  cmd("view.mixer", "mixer");
+  cmd("view.browser", "browser");
+  auto sync = [s, grid, shape] {
+    shape->setCurrentIndex(s->shape);
+    if (s->adaptiveGrid) { grid->setCurrentIndex(0); return; }
+    for (int i = 1; i < grid->count(); ++i) if (s->checks[grid->itemData(i).toString()]()) { grid->setCurrentIndex(i); return; }
+  };
+  QObject::connect(s, &ArrangeState::flagsChanged, w, sync);
+  sync();
+  return w;
+}
+
+QWidget* createTransport(ArrangeState* s, QWidget* parent) {
+  auto* w = new QWidget(parent);
+  w->setObjectName("bar");
+  auto* h = new QHBoxLayout(w);
+  h->setContentsMargins(8, 4, 8, 4);
+  h->setSpacing(3);
+  auto cmd = [&](const char* id, const char* ic, int px = 26) { auto* b = new CommandButton(s, id, ic); b->setIconSize({px - 4, px - 4}); h->addWidget(b); return b; };
+  auto* perf = small({});
+  perf->setAccessibleName(QObject::tr("Engine load"));
+  perf->setFixedWidth(200);
+  h->addWidget(perf);
+  h->addStretch();
+  cmd("marker.previous", "markerBack");
+  cmd("marker.next", "markerNext");
+  cmd("transport.toStart", "start");
+  cmd("transport.barBack", "back");
+  cmd("transport.barForward", "forward");
+  auto* halt = cmd("transport.stop", "stop", 30);
+  halt->setContextMenuPolicy(Qt::CustomContextMenu);
+  QObject::connect(halt, &QWidget::customContextMenuRequested, w, [s, halt](const QPoint& at) {
+    QMenu m;
+    QAction* a = m.addAction(s->ctx->commands["transport.returnToStart"].title);
+    a->setCheckable(true); a->setChecked(s->checks["transport.returnToStart"]());
+    if (m.exec(halt->mapToGlobal(at)) == a) s->ctx->run("transport.returnToStart");
+  });
+  auto* play = cmd("transport.play", "play", 30);
+  play->setObjectName("go");
+  play->setCheckable(true);
+  s->checks["transport.play"] = [s] { return s->playing; };
+  cmd("transport.record", "record", 30)->setObjectName("record");
+  cmd("transport.loop", "loop");
+  h->addWidget(loopEdge(s, false));
+  h->addWidget(loopEdge(s, true));
+  cmd("transport.punch", "punch");
+  h->addWidget(gap(8));
+  h->addWidget(new Position(s));
+  h->addWidget(gap(8));
+  auto* tempo = new QDoubleSpinBox;
+  tempo->setRange(10, 999);
+  tempo->setDecimals(2);
+  tempo->setSuffix(" bpm");
+  tempo->setKeyboardTracking(false);
+  tempo->setFocusPolicy(Qt::ClickFocus);
+  tempo->setFixedWidth(92);
+  tempo->setAccessibleName(QObject::tr("Tempo"));
+  h->addWidget(tempo);
+  auto* sig = new QPushButton;
+  sig->setFocusPolicy(Qt::NoFocus);
+  sig->setToolTip(QObject::tr("Time signature at the position"));
+  sig->setAccessibleName(sig->toolTip());
+  h->addWidget(sig);
+  auto* tap = new QPushButton(QObject::tr("Tap"));
+  tap->setFocusPolicy(Qt::NoFocus);
+  QObject::connect(tap, &QPushButton::clicked, w, [s] { s->ctx->run("tempo.tap"); });
+  h->addWidget(tap);
+  auto* click = cmd("transport.metronome", "metronome");
+  click->setContextMenuPolicy(Qt::CustomContextMenu);
+  QObject::connect(click, &QWidget::customContextMenuRequested, w, [s] { s->ctx->run("transport.metronomeSetup"); });
+  cmd("transport.countIn", "countin");
+  cmd("transport.preRoll", "preroll");
+  h->addStretch();
+  h->addWidget(new Meter(s));
+  auto at = [s] { return s->playing ? s->posQn : s->ctx->cursorQn; };
+  QObject::connect(tempo, &QDoubleSpinBox::valueChanged, w, [s, at](double v) { s->ctx->doc->edit(QObject::tr("Tempo"), [&](json& p) { ops::setTempoAt(p, at(), v); }); });
+  QObject::connect(sig, &QPushButton::clicked, w, [s, sig, at] {
+    bool ok;
+    const QString t = QInputDialog::getText(sig, QObject::tr("Time signature"), QObject::tr("Beats / unit"), QLineEdit::Normal, sig->text(), &ok);
+    if (ok) s->setGlobalText("signature", {}, s->tm().barQn(s->tm().sig(at()).bar), t);
+  });
+  auto refresh = [=] {
+    if (!tempo->hasFocus()) { const QSignalBlocker b(tempo); tempo->setValue(s->tm().bpm(at())); }
+    const auto& g = s->tm().sig(at());
+    sig->setText(QStringLiteral("%1/%2").arg(g.num).arg(g.den));
+    const json& st = jx::at(s->last, "state");
+    const QString t = QObject::tr("CPU %1 %   disk %2 %").arg(int(jx::d(st, "cpuLoad") * 100)).arg(int(jx::d(st, "diskLoad") * 100)) + '\n' +
+                      (jx::b(st, "running") ? QObject::tr("%1 kHz  %2 smp  %3 dropouts").arg(jx::d(st, "sampleRate") / 1000).arg(jx::i(st, "bufferFrames")).arg(jx::i(st, "xruns")) : QObject::tr("audio is off"));
+    if (perf->text() != t) perf->setText(t);
+  };
+  QObject::connect(s, &ArrangeState::ticked, w, refresh);
+  QObject::connect(s->ctx->doc, &Doc::changed, w, refresh);
+  refresh();
+  return w;
+}
+}  // namespace tram::shell

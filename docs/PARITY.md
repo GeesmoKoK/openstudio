@@ -1,0 +1,93 @@
+# Parity with the reference (Studio One Pro 7 / Fender Studio Pro 8.x)
+
+State on 2026-12-24.
+
+- **Tested**: an automatic test exercises the behaviour in this program. It does not mean the result was compared with
+  the reference program: we have no copy of it, so the comparison is always against its public manual and release notes.
+- **Untested**: written, but no test covers it, or something essential has not been tried.
+- **Missing**: does not exist. Nothing in the program pretends otherwise.
+
+## Tested
+| Area | What |
+|---|---|
+| Arrange | import, move, split, trim, fades with a curve handle, crossfades, gain, ripple, slip, layers and comping, freeze with a choice of tail and with or without the original, bounce, undo; an edit of tempo or time that a frozen track cannot follow unfreezes it; things added while frozen stay after unfreezing, copies of the rendering too; freeze and bounce with a sidechain; duplicate and insert, also inside an event, with layers and automation; automation following moved and duplicated events, with ripple and across tempo changes too (can be switched off); layers following their events, per track: a take that finds its place taken waits in an extra layer; a closed folder edited as blocks (move, size, duplicate) and arming or monitoring all in a folder; track list filter by name and "show only" commands; other audio under an event (Alt + drop, Ctrl + Alt for all that use the file); duplicating tracks with or without their events; second tool on Ctrl, arrow on Alt; arrow selecting ranges in the upper half of a track; adding several tracks at once; shared copies of instrument parts, kept when moved; sizing two adjacent events as one; new track by dragging an event below the last; hiding tracks; loops fitted to the tempo from a file tempo (typed, or read in the file name); strip silence, also of looped events; Tab to the next or previous transient; audio quantized by its transients (100 %, 50 %, restore), grouped events together; stretched and pitched audio heard where it is drawn (rendered and measured: every algorithm, 44.1 and 48 kHz files, bend markers, splits); audio parts (merge without rendering, move, trim, fade, crossfade, stretch, dissolve); transpose and velocity of one instrument part, also for what is recorded or stepped into it; merging parts with muted and looped ones; colour of one event; Ctrl + wheel for track heights |
+| Global | markers with buttons in the transport, called up by number, stopping playback, and in a list; arranger sections (create, duplicate, delete), tempo and signature track, loop with typed start and end, ruler (drag down/up zooms) |
+| Editors | note and audio editing, cut, copy and paste of notes (also into looped parts), nudging notes by the grid or a bar, also in a trimmed part, typed start, end, length, pitch, velocity and mute of notes, default velocity of new notes, gain envelope, bend markers, slicing at transients; step input from a MIDI keyboard with rest, back and step length |
+| Mixer | inserts, sends, cue mixes, sidechain, groups, VCA, scenes, channel overview, drop effects from the browser or on the inspector; drag an insert to another strip, a track or the inspector to copy it; copy and paste of channel settings; input and output for all selected channels; an effect dropped on the sends makes a return; list of what feeds a bus; solo keeps sidechain keys working unheard, chosen on the insert or sent; metering before the fader; all inserts off and back; preset library kept between sessions |
+| Automation | off, read, touch, latch, write, trim; lanes appear when a control is ridden (track, send, insert parameter) |
+| Hardware control | link a MIDI CC to volume, pan, mute, send level or a built-in effect parameter; stored in the session |
+| Recording | input selector on the track and in the inspector (none while frozen); takes, punch, loop takes, count-in, pre-roll in bars; metronome level and "only while recording"; notes quantized while recording, per track; computer keyboard as a MIDI input; input level of armed tracks that are not monitored; return to start on stop as a switch; instrument and audio input following the selection |
+| Panels | mixer and editor docked or in their own windows; listening to a file in the browser before adding it, at the tempo of the song when the tempo of the file is known, looped, with level and position; favourite and recent plug-ins; load of each insert and instrument, with a switch; pool menu: rename, remove, delete a file |
+| Export | mix, and one file for each ticked track or channel, whole or from marker to marker, dry or as when soloed (sends, buses, master), whatever is soloed, as WAV, FLAC; AIFF, MP3, Ogg Vorbis, M4A when `ffmpeg` is installed |
+| Files | own `.tram`, own templates, named versions, tracks, tempo, markers and chords imported from another session (`.tram` or `.song`), crash recovery, MIDI files, DAWproject, `.song` reading and writing (see the limits below) |
+| Plug-ins | VST3 on Linux: scan in a separate process, audio, parameters, state |
+
+## Untested
+- Editing in the drum, pattern and score editors: the tests open them and create a pattern, nothing more.
+- Default length of new notes set in the note fields; restoring the length of notes quantized at both ends;
+  Ctrl + wheel and ruler wheel in the note editor.
+- Stretching: attacks may sound up to 5 ms early (8 ms when slowed down or pitched down a lot, 14 ms with the WSOLA
+  algorithm). Measured from 80 % to 125 % speed and from -5 to +2 semitones; far outside that it is worse: 17 to 28 ms at
+  50 %, up to 70 ms at 25 % speed or two octaves down. The pitch effects used as inserts report a fixed latency that has not been measured at other pitches.
+- Own metronome sounds; replacing a stored preset with one of the same name; detecting the tempo of a file; clicking
+  away the clip mark of a track.
+- Switching solo during playback on a track with a sidechain key (only offline renders).
+- "Show in folder" in the pool; dragging an insert between two windows.
+- Pre-roll recorded through a real sound card; MIDI links on switches and lists; vertical zoom on the audio editor ruler and
+  from the loop strip of the arrange ruler;
+  presets of VST3 plug-ins.
+- The program in a visible window with a real sound card: all runs were offscreen or with silent output.
+- `.song` files with audio, mixer and sends: only synthetic files. The one real file has a single MIDI track. No file
+  written by us has been opened in the reference program.
+- `.song` interpretation of pan direction and colour order, and of the velocity of a part: read as a share of the written
+  velocity (0 leaves it alone, -0.5 halves it), which no real file has confirmed.
+- `.song` files do not get the "stop here" of a marker, and it has not been checked what the reference does with it.
+- MIDI linking with a physical controller (tests inject the messages), and with VST3 parameters.
+- Moving a control inside a VST3 plug-in's own window: it is saved, but not recorded as automation.
+- Large sessions: every edit reloads the whole project into the engine.
+- macOS and Windows: never compiled.
+
+## Missing
+Large pieces:
+- Launcher (clips, scenes, quantized launch)
+- Mastering page (sequence, loudness report, album export)
+- Show page (setlist, patches, players)
+- Scratch pads; track versions
+
+Smaller pieces:
+- Shared copies of audio parts; export between two chosen markers, session start and end markers, split mono files
+- Opening an audio part in the editor, and reversing, looping or bending it as a whole: it has to be dissolved first
+- Choosing which event of a group gives the transients (it is the first that has any); loop length instead of loop end in
+  the transport; slicing with quantize and merge in one step
+- File tempo from the data inside a loop (ACID chunk); looping an event by its corner; zoom toggle and zoom history;
+  tracks following chords; linking the track list to the console
+- FX chains and track presets; plug-ins sorted by vendor
+- Pitch envelope on events; Event FX (effects on one event)
+- MIDI controller automation lanes (`midi:cc`)
+- Note effects (arpeggiator, repeater, chorder, input filter); retrospective recording
+- Exploding the pitches of a part to tracks; a transpose for the whole session in the transport; pool: sorting, converting
+  and copying in external files; dragging tracks with Ctrl to duplicate them
+- Post-roll; locking a whole track; session information and notes on tracks and channels; sync points and snapping to
+  zero crossings; splitting the notes that cross a split; assigning inputs or outputs to several channels in ascending
+  order; nudging by milliseconds when snap is off
+- Track list: icons to hide a kind of track, undo of its own for what is hidden, meters, layers and lanes in the list;
+  automation following events that are cut and pasted; grouping and routing a folder from its own buttons
+- Tuner; moving or bending an automatic crossfade with the mouse
+- Metronome: subdivisions, a click per output
+- Plug-in parameter automation when reading a `.song`
+- VST2, AU, CLAP and LV2 plug-ins; plug-ins with several outputs; MIDI device hot-plug
+- Video track
+- ASIO drivers on Windows (it uses WASAPI): the files of the ASIO SDK are not included
+- New in 8.2: several marker tracks, per-note sound variations, MIDI 2.0
+
+## Limits of `.song`
+Saving compares the file with the session and warns about whatever was lost. Layers are stored, but only one per track can
+sound. Not stored: takes of an event other than the active one, our own instruments and effects, track inputs, bend markers and other settings the format has no
+place for here, automation curves (straight lines), MIDI events other than controllers, bend and channel pressure. Audio parts are
+written as the events in them. File tempo and tempo mode are kept in an entry of our own, which other programs ignore.
+Reading: fades are linear, event normalisation and pitch-editor data stay in the file but are not applied.
+
+## Out of scope
+Vendor cloud services and licensed third-party technology: stem separation, Melodyne/ARA vocal tools, Dolby Atmos
+renderer, the vendor's store, content and hardware remote apps. The reference's own effects, instruments, presets, sounds
+and artwork are not reproduced: OpenStudio has its own.

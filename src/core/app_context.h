@@ -1,0 +1,49 @@
+// Shared UI state: selection, tool, snap, time conversion, command registry. One instance per session window.
+#pragma once
+#include <QKeySequence>
+#include <QMap>
+#include <QObject>
+#include <QSet>
+#include <functional>
+#include "doc.h"
+#include "engine_bridge.h"
+
+namespace tram {
+struct Command { QString id, group, title; QKeySequence key; std::function<void()> run; };
+
+class AppContext : public QObject {
+  Q_OBJECT
+ public:
+  enum Tool { Arrow, Range, Split, Erase, Paint, Mute, Bend, Listen };
+  Q_ENUM(Tool)
+  AppContext(Doc* d, EngineBridge* e, QObject* parent = nullptr) : QObject(parent), doc(d), engine(e) {}
+  Doc* const doc;
+  EngineBridge* const engine;
+  class MidiLinks* links = nullptr;  // ui/midi_links.h; absent in bare contexts
+
+  QSet<QString> tracks, clips;      // selected ids
+  Tool tool = Arrow, secondTool = Range;  bool smartArrow = false;  // second: while Ctrl is held with the arrow
+  bool snap = true;
+  double gridQn = 0.25;
+  double cursorQn = 0;              // edit cursor
+
+  // Every user-visible action is registered here; menus, shortcuts, macros and tests all go through it.
+  QMap<QString, Command> commands;  // id "group.action", e.g. "transport.play"
+  void add(Command c) { const QString id = c.id; commands[id] = std::move(c); emit commandsChanged(); }
+  bool run(const QString& id) { auto it = commands.find(id); if (it == commands.end() || !it->run) return false; it->run(); return true; }
+
+  void select(QSet<QString> t, QSet<QString> c) { tracks = std::move(t); clips = std::move(c); emit selectionChanged(); }
+  void setTool(Tool t) { tool = t; emit toolChanged(); }
+  double snapQn(double qn) const { return snap && gridQn > 0 ? qRound64(qn / gridQn) * gridQn : qn; }
+  double qnToSec(double qn) const;   // follows tempoMap (STEP and LINEAR segments)
+  double secToQn(double sec) const;
+
+ signals:
+  void selectionChanged();
+  void toolChanged();
+  void commandsChanged();
+  void openEditor(const QString& clipId);              // double-click on an event
+  void openPlugin(const QString& trackId, const QString& fxId);
+  void showPanel(const QString& name, bool on);        // "mixer" "editor" "browser" "inspector" "channel"
+};
+}  // namespace tram

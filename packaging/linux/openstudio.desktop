@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenStudio
+Comment=Record, edit and mix music
+Exec=openstudio %f
+Icon=openstudio
+Categories=AudioVideo;Audio;Midi;Sequencer;
+Terminal=false
+StartupWMClass=openstudio

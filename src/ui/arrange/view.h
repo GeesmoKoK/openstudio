@@ -1,0 +1,207 @@
+// Arrangement page: overview strip, ruler, global tracks, track list, timeline and scroll bars around one ArrangeState.
+#pragma once
+#include <QScrollBar>
+#include <QWidget>
+#include "state.h"
+
+class QLineEdit;
+class QMimeData;
+
+namespace tram::arrange {
+struct Row {
+  enum Kind { Track, Layer, Auto } kind;
+  std::string track;
+  int index;  // layer or automation lane index
+  int y, h, depth;
+};
+class Canvas;
+class TrackList;
+class GlobalLanes;
+class Overview;
+
+class ArrangeView : public QWidget {
+  Q_OBJECT
+ public:
+  explicit ArrangeView(ArrangeState* s, QWidget* parent = nullptr);
+  ArrangeState* const s;
+  std::vector<Row> rows;
+  int totalH = 0;
+  void layoutRows();
+  int rowAt(int y) const;  // content y; -1 below the last row
+  QRectF clipRect(const QString& id) const;  // canvas coordinates; empty when not shown
+  void zoomToFit();
+  void zoomToSelection();
+  void menu(const QStringList& commandIds, const QPoint& globalPos);  // "-" separates
+  bool acceptsDrop(const QMimeData* m) const;
+  void dropData(const QMimeData* m, const std::string& track, double q, const QString& over = {}, Qt::KeyboardModifiers mods = {});  // over: the event under the mouse
+
+  Canvas* canvas;
+  TrackList* list;
+  GlobalLanes *globals, *globalHeads;
+  Overview* overview;
+  QScrollBar *hbar, *vbar;
+
+ private:
+  void sync();
+  bool syncing_ = false;
+};
+
+class Canvas : public QWidget {
+  Q_OBJECT
+ public:
+  explicit Canvas(ArrangeView* v);
+  bool dragging() const { return mode_ != None; }
+
+ protected:
+  bool event(QEvent*) override;
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
+  void mouseMoveEvent(QMouseEvent*) override;
+  void mouseReleaseEvent(QMouseEvent*) override;
+  void mouseDoubleClickEvent(QMouseEvent*) override;
+  void contextMenuEvent(QContextMenuEvent*) override;
+  void wheelEvent(QWheelEvent*) override;
+  void keyPressEvent(QKeyEvent*) override;
+  void keyReleaseEvent(QKeyEvent*) override;
+  void leaveEvent(QEvent*) override;
+  void dragEnterEvent(QDragEnterEvent*) override;
+  void dragMoveEvent(QDragMoveEvent*) override;
+  void dragLeaveEvent(QDragLeaveEvent*) override;
+  void dropEvent(QDropEvent*) override;
+
+ private:
+  enum Mode { None, Move, ResizeL, ResizeR, Stretch, Both, FadeIn, FadeOut, BendIn, BendOut, Gain, Slip, Rubber, RangeSel, RangeMove, EraseDrag, MuteDrag, PaintClip,
+              AutoPoint, AutoTension, AutoDraw, AutoErase, Comp, Listen, Bend, Pan };
+  enum Zone { Nothing, Body, EdgeL, EdgeR, HandleIn, HandleOut, HandleGain, CurveIn, CurveOut, Junction };
+  struct Hit {
+    int row = -1; QString clip; Zone zone = Nothing;
+    QString other;  // at a junction, the event across it
+    ops::Ids all;   // on a closed folder, every event of the block
+    ops::Ids ids() const { return !all.isEmpty() ? all : clip.isEmpty() ? ops::Ids{} : ops::Ids{clip}; }
+  };
+  Hit hit(QPointF p) const;
+  QPointF curveHandle(const json& clip, const QRectF& r, bool out) const;
+  AppContext::Tool toolFor(const Hit& h, QPointF at, Qt::KeyboardModifiers mods) const;
+  int autoPointAt(const Row& r, QPointF p) const;
+  void drawClip(QPainter& g, const json& track, const json& clip, const QRectF& r, bool layer, const QRect& exposed);
+  void drawWave(QPainter& g, const json& clip, const QRectF& r, const QColor& ink, const QRect& exposed);
+  void drawNotes(QPainter& g, const json& clip, const QRectF& r, const QColor& ink, const QRect& exposed);
+  void drawAuto(QPainter& g, const json& track, const Row& r, const QRect& exposed);
+  void apply(const QString& name, const std::function<void(json&)>& fn);  // re-applies the gesture on the document it started from
+  void finish(bool cancel);
+  void autoApply(QPointF at, Qt::KeyboardModifiers mods);
+  void hover(QPointF p, Qt::KeyboardModifiers mods);
+  void setTip(const QString& t) { if (tip_ != t) { tip_ = t; update(); } }
+
+  ArrangeView* v;
+  ArrangeState* s;
+  Mode mode_ = None;
+  json base_;
+  std::set<std::string> shared_;
+  AppContext::Tool shownTool_ = AppContext::Arrow;
+  Qt::KeyboardModifiers borrowed_;
+  bool amended_ = false, applying_ = false, moved_ = false, muteTo_ = false;
+  QPointF press_, now_;
+  double pressQ_ = 0, x0_ = 0, value_ = 0;
+  int y0_ = 0, row_ = -1, point_ = -1;
+  QString grabbed_;
+  ops::Ids ids_, sweep_, whole_;  // whole_: the block of a closed folder being dragged
+  std::map<std::string, json> fresh_;  // tracks made by dragging below the last one, by the track the events come from
+  std::vector<std::pair<double, double>> stroke_;
+  QString tip_;
+  double splitX_ = -1, dropX_ = -1;
+  int lastHead_ = -100, dropRow_ = -1;
+  ArrangeState::Range rangeBase_;
+};
+
+class TrackList : public QWidget {
+  Q_OBJECT
+ public:
+  QRect input(const Row& r) const;  // input selector; empty when the row is too low or has none
+  explicit TrackList(ArrangeView* v);
+  QRect button(const Row& r, const QString& name) const;  // "mute" "solo" "arm" "monitor" "auto" "layers" "fold"
+
+ protected:
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
+  void mouseMoveEvent(QMouseEvent*) override;
+  void mouseReleaseEvent(QMouseEvent*) override;
+  void mouseDoubleClickEvent(QMouseEvent*) override;
+  void contextMenuEvent(QContextMenuEvent*) override;
+  void wheelEvent(QWheelEvent*) override;
+  void dragEnterEvent(QDragEnterEvent*) override;
+  void dragMoveEvent(QDragMoveEvent*) override;
+  void dropEvent(QDropEvent*) override;
+
+ private:
+  QRect fader(const Row& r) const;
+  QStringList buttons(const json& track) const;
+  void rename(int row);
+  void autoMenu(const Row& r, const QPoint& at);
+  ArrangeView* v;
+  ArrangeState* s;
+  enum { Idle, Height, Volume, Reorder, Armed } mode_ = Idle;
+  int row_ = -1, dropY_ = -1, y_ = 0;
+  QSet<QString> clipped_;  // until the meter is clicked
+  double start_ = 0;
+  std::string dropBefore_, dropParent_;
+};
+
+class GlobalLanes : public QWidget {
+  Q_OBJECT
+ public:
+  GlobalLanes(ArrangeView* v, bool heads);
+  struct Item { QString id, label; double a, b; QColor color; double value = 0; };
+  std::vector<Item> items(const QString& key) const;
+  void create(const QString& key, double q);
+  void editItem(const QString& key, const QString& id);
+  QStringList keys() const;
+  int laneY(const QString& key) const;
+  static constexpr int kRuler = 34;
+
+ protected:
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
+  void mouseMoveEvent(QMouseEvent*) override;
+  void mouseReleaseEvent(QMouseEvent*) override;
+  void mouseDoubleClickEvent(QMouseEvent*) override;
+  void contextMenuEvent(QContextMenuEvent*) override;
+  void wheelEvent(QWheelEvent*) override;
+
+ private:
+  int laneH(const QString& key) const { return key == "tempo" ? 44 : 22; }
+  void relayout();
+  QString keyAt(int y) const;
+  const Item* itemAt(const std::vector<Item>& v, const QString& key, double x) const;
+  void move(const QString& key, const QString& id, double a, double b, double value);
+  ArrangeView* v;
+  ArrangeState* s;
+  bool heads_;
+  double zoomY_ = 0, pressX_ = 0;
+  enum { Idle, Seek, Zoom, LoopNew, LoopA, LoopB, ItemMove, ItemA, ItemB } mode_ = Idle;
+  QString key_, id_;
+  double pressQ_ = 0, a_ = 0, b_ = 0, val_ = 0;
+  int pressY_ = 0;
+};
+
+class Overview : public QWidget {
+  Q_OBJECT
+ public:
+  explicit Overview(ArrangeView* v);
+
+ protected:
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
+  void mouseMoveEvent(QMouseEvent*) override;
+  void mouseDoubleClickEvent(QMouseEvent*) override;
+
+ private:
+  double span() const;
+  ArrangeView* v;
+  ArrangeState* s;
+  int mode_ = 0;  // 1 pan, 2 left edge, 3 right edge
+  double grab_ = 0;
+};
+
+double projectEnd(const json& p, const TimeMap& m);  // qn after the last event
+}  // namespace tram::arrange

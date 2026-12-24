@@ -1,0 +1,18 @@
+find_package(Threads REQUIRED)
+add_executable(sonora_core_tests core_tests.cpp)
+target_include_directories(sonora_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../core ${CMAKE_CURRENT_SOURCE_DIR}/../core/third_party)
+sonora_link_whole(sonora_core_tests sonora_core)
+target_link_libraries(sonora_core_tests PRIVATE Threads::Threads)
+foreach(g tempo resampler meter flac mixing pdc fades bend curve preview automation transport midi record export rtsafety commands review concurrency drivers)
+  add_test(NAME core_${g} COMMAND sonora_core_tests ${g})
+  set_tests_properties(core_${g} PROPERTIES TIMEOUT 120)
+endforeach()
+
+# Real MP3 stems (ref/selah-media): decode by path and SAF-style fd, seek table, gapless vs ffmpeg, peaks
+add_executable(sonora_media_tests media_tests.cpp)
+target_include_directories(sonora_media_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../core)
+target_compile_definitions(sonora_media_tests PRIVATE SONORA_REF_MEDIA="${CMAKE_CURRENT_SOURCE_DIR}/../../ref/selah-media")
+sonora_link_whole(sonora_media_tests sonora_core)
+target_link_libraries(sonora_media_tests PRIVATE Threads::Threads)
+add_test(NAME core_media COMMAND sonora_media_tests)
+set_tests_properties(core_media PROPERTIES TIMEOUT 300)

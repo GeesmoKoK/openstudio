@@ -1,0 +1,8 @@
+file(GLOB SONORA_CORE_SRC ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/third_party/*.c)
+add_library(sonora_core STATIC ${SONORA_CORE_SRC})
+target_include_directories(sonora_core PUBLIC ${SONORA_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+find_package(Threads REQUIRED)
+target_link_libraries(sonora_core PUBLIC Threads::Threads)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(sonora_core PRIVATE -Wall -Wno-unused-function)
+endif()

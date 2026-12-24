@@ -1,0 +1,126 @@
+# Builds and tests on Linux, Windows and macOS. A tag "v1.2.3" also publishes a release with the packages.
+name: build
+on:
+  push: { branches: [master], tags: ["v*"] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+env: { QT: 6.10.1 }
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04   # old glibc on purpose: the packages then run on newer systems
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config zlib1g-dev libasound2-dev libpulse-dev libxcb1-dev ffmpeg rpm file libbrotli1 libopengl0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libgl-dev libegl-dev libvulkan-dev libpulse0 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-util1 \
+            libxcb-randr0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libdbus-1-3 libnss3 fonts-noto-core fonts-liberation
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06   # v4.5.0
+        with: { version: "${{ env.QT }}", cache: true }
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSTUDIO_DEPLOY=ON
+      - run: cmake --build build -- -k 0
+      - run: ctest --test-dir build --output-on-failure -j3
+      - run: |
+          curl -fsSLo appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool" | sha256sum -c
+          chmod +x appimagetool
+          packaging/linux/package.sh build appimagetool dist
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: dist/*, if-no-files-found: error }
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756   # v1.13.0
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06   # v4.5.0
+        with: { version: "${{ env.QT }}", arch: win64_msvc2022_64, cache: true }
+      - run: vcpkg install zlib:x64-windows-static-md
+      - run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSTUDIO_DEPLOY=ON
+          "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+      - run: cmake --build build -- -k 0
+      - run: ctest --test-dir build --output-on-failure -j3
+      - run: |
+          cmake --install build --prefix "$PWD/build/tree"
+          Copy-Item "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" build\tree\bin   # the C++ runtime: its own installer needs an administrator
+          if (-not (Test-Path build\tree\bin\msvcp140.dll)) { throw "no C++ runtime" }
+          $ver = (Select-String -Path CMakeLists.txt -Pattern '^project\(OpenStudio VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVer=$ver" "/DTree=$PWD\build\tree" "/DOut=$PWD\dist" packaging\windows\openstudio.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/*, if-no-files-found: error }
+      - name: Install it and start it
+        timeout-minutes: 6
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"   # without the Qt of this machine
+          'QT_PLUGIN_PATH', 'QT_ROOT_DIR' | ForEach-Object { Remove-Item "env:$_" -ErrorAction Ignore }
+          $setup = Start-Process -PassThru (Get-Item dist\*-setup.exe) "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /DIR=`"$dir`" /LOG=`"$env:RUNNER_TEMP\setup.log`""
+          if (-not $setup.WaitForExit(120000)) { throw "the installer did not end" }   # -Wait would also wait for the program that it opens
+          Start-Sleep 8
+          $app = Get-Process openstudio -ErrorAction Ignore
+          if (-not $app) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "the installer did not start the program" }
+          $app | Stop-Process; Start-Sleep 1
+          New-Item -ItemType Directory shot | Out-Null
+          $p = Start-Process -PassThru "$dir\bin\openstudio.exe" "--screenshot `"$PWD\shot\windows.png`" --size 1400x860"
+          if (-not $p.WaitForExit(60000)) { $p | Stop-Process; throw "the program did not end" }
+          if (-not (Test-Path shot\windows.png)) { throw "no picture" }
+          Start-Process -Wait "$dir\bin\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES"; Start-Sleep 3
+          if (Test-Path "$dir\bin\openstudio.exe") { throw "not uninstalled" }
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-picture, path: shot }
+      - if: failure()   # to repair the packaging without compiling again
+        uses: actions/upload-artifact@v4
+        with: { name: failed-windows-tree, path: build/tree }
+
+  macos:
+    runs-on: macos-15   # Apple silicon
+    timeout-minutes: 90
+    env: { MACOSX_DEPLOYMENT_TARGET: "13.0" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06   # v4.5.0
+        with: { version: "${{ env.QT }}", cache: true }
+      - run: which ninja || brew install ninja
+      - run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          -DOPENSTUDIO_DEPLOY=ON
+      - run: cmake --build build -- -k 0
+      - run: ctest --test-dir build --output-on-failure -j1   # three slow cores: tests that wait for sound need them for themselves
+      - run: packaging/macos/package.sh build dist
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: dist/*, if-no-files-found: error }
+      - name: Start it from the disk image
+        timeout-minutes: 6
+        run: |
+          sudo mv "$QT_ROOT_DIR" "$QT_ROOT_DIR-away"   # the program must bring its own Qt
+          unset QT_PLUGIN_PATH QT_ROOT_DIR
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" dist/*.dmg
+          cp -R "$RUNNER_TEMP/dmg/OpenStudio.app" "$RUNNER_TEMP/"; app="$RUNNER_TEMP/OpenStudio.app"
+          codesign --verify --deep --strict "$app"
+          mkdir shot
+          perl -e 'alarm 90; exec @ARGV' "$app/Contents/MacOS/OpenStudio" --screenshot "$PWD/shot/macos.png" --size 1400x860
+          test -s shot/macos.png
+      - uses: actions/upload-artifact@v4
+        with: { name: macos-picture, path: shot }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, pattern: '{linux,windows,macos}', merge-multiple: true }
+      - run: |
+          grep -q "^project(OpenStudio VERSION ${GITHUB_REF_NAME#v} " CMakeLists.txt
+          (cd dist && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "OpenStudio ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+        env: { GH_TOKEN: "${{ github.token }}" }
