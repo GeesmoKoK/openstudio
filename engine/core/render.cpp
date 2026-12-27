@@ -52,6 +52,7 @@ std::string Engine::Impl::renderImpl(const json& req, std::function<void(double)
   // Stems do not depend on what is soloed. "solo" names one track to hear alone, with its sends and everything it goes through.
   if (const std::string only = req.value("solo", std::string()); !only.empty() || source == "STEMS")
     for (auto& t : projCopy["tracks"]) { t["solo"] = !only.empty() && t.value("id", "") == only; t["soloMode"] = "IN_PLACE"; t["soloSafe"] = false; }
+  if (projCopy.contains("extra") && projCopy["extra"].contains("mixer")) projCopy["extra"]["mixer"].erase("dimSolo");  // only for listening
   std::string err;
   if (!off.loadProjectJson(projCopy.dump(), &err)) return json({{"error", err}}).dump();
 

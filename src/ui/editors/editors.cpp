@@ -3,6 +3,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QRegularExpression>
 #include <QSignalBlocker>
@@ -59,6 +62,7 @@ class Panel : public QWidget {
     sb->addWidget(cmdButton(c, "editor.step.rest", int(Ico::Line), "Rest", this));
     bar->addWidget(stepBar_);
     bar->addWidget(cmdButton(c, "note.quantize", int(Ico::Magnet), "Quantize", this));
+    pdf_ = cmdButton(c, "editor.score.pdf", -1, "PDF...", this); bar->addWidget(pdf_);
     bar->addStretch(1);
     info_ = new QLabel(this); info_->setObjectName("editorInfo"); bar->addWidget(info_);
     v->addLayout(bar);
@@ -263,6 +267,7 @@ class Panel : public QWidget {
     for (size_t i = 0; i < tabs_.size(); ++i) check(tabs_[i], int(i) == stack_->currentIndex());
     for (size_t i = 0; i < tools_.size(); ++i) check(tools_[i], int(i) == int(s_.tool));
     check(stepBtn_, s_.step);
+    pdf_->setVisible(stack_->currentIndex() == Staff);
     stepBar_->setVisible(s_.step);
     const json& sc = s_.scale();
     root_->setCurrentIndex(jv(sc, "root", 0) % 12);
@@ -299,6 +304,15 @@ class Panel : public QWidget {
     for (const K& v : {K{"editor.tool.select", "Select", "1"}, {"editor.tool.draw", "Draw", "2"}, {"editor.tool.erase", "Erase", "3"}, {"editor.tool.split", "Split", "4"}, {"editor.tool.mute", "Mute", "5"}, {"editor.tool.line", "Line", "6"}}) { const auto n = Session::Tool(i++); add(v.id, v.t, v.k, [this, n] { s_.tool = n; refresh(); }); }
     add("editor.zoom.in", "Zoom in", "Ctrl+=", [this] { view()->zoom(1.25); });
     add("editor.zoom.out", "Zoom out", "Ctrl+-", [this] { view()->zoom(.8); });
+    add("editor.score.pdf", "Save the score as PDF...", "", [this] {
+      const json* c = s_.clipJson();
+      if (!c || !s_.source()) { emit ctx_->message("Open an event with notes first"); return; }
+      auto* d = new QFileDialog(this, "Save the score as PDF", QDir::homePath(), "PDF (*.pdf)");
+      d->setAttribute(Qt::WA_DeleteOnClose); d->setAcceptMode(QFileDialog::AcceptSave); d->setDefaultSuffix("pdf");
+      d->selectFile(jq(*c, "name", "Score").replace('/', '-') + ".pdf");
+      connect(d, &QFileDialog::fileSelected, this, [this](const QString& f) { const QString e = views_[Staff]->savePdf(f); emit ctx_->message(e.isEmpty() ? "Saved " + QFileInfo(f).fileName() : "The score could not be saved: " + e); });
+      d->open();
+    });
     add("editor.fold", "Show used rows only", "", [this] { s_.fold = !s_.fold; refresh(); });
     add("editor.step", "Step input", "", [this] { s_.step = !s_.step; s_.held.clear(); refresh(); });
     add("editor.step.rest", "Step input: leave a rest", "", [this] { stepRest(); });
@@ -418,7 +432,7 @@ class Panel : public QWidget {
   QTimer settle_;
   QWidget* stepBar_ = nullptr;
   QComboBox* stepLen_ = nullptr;
-  QWidget* stepBtn_ = nullptr;
+  QWidget *stepBtn_ = nullptr, *pdf_ = nullptr;
   QLabel* info_ = nullptr;
 };
 }  // namespace

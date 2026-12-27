@@ -1,5 +1,6 @@
 // Start page, options, key commands, macros, undo history and export.
 #include "ui/mixer/plugin_editor.h"
+#include "ui/midi_links.h"
 #include <cmath>
 #include <QCheckBox>
 #include <QComboBox>
@@ -231,8 +232,9 @@ QDialog* createKeyEditor(ArrangeState* s, QWidget* parent) {
   find->setPlaceholderText(QObject::tr("Search by name, id or key"));
   find->setClearButtonEnabled(true);
   v->addWidget(find);
-  auto* t = new QTableWidget(0, 3);
-  t->setHorizontalHeaderLabels({QObject::tr("Command"), QObject::tr("Group"), QObject::tr("Key")});
+  auto* t = new QTableWidget(0, 4);
+  t->setObjectName("keyTable");
+  t->setHorizontalHeaderLabels({QObject::tr("Command"), QObject::tr("Group"), QObject::tr("Key"), QObject::tr("MIDI")});
   t->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
   t->verticalHeader()->hide();
   t->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -270,6 +272,7 @@ QDialog* createKeyEditor(ArrangeState* s, QWidget* parent) {
       auto* ki = new QTableWidgetItem(ks);
       if (k.key != defaultKey(c, k.id)) { QFont f = ki->font(); f.setBold(true); ki->setFont(f); }
       t->setItem(r, 2, ki);
+      t->setItem(r, 3, new QTableWidgetItem(c->links ? c->links->controlOf(k.id) : QString()));
       if (k.id == sel) t->selectRow(r);
     }
   };
@@ -307,6 +310,12 @@ QDialog* createKeyEditor(ArrangeState* s, QWidget* parent) {
   });
   QObject::connect(button(QObject::tr("Export as text..."), "textKeys"), &QPushButton::clicked, d, [=] { store(QObject::tr("Export as text"), "keys.txt", QObject::tr("Text (*.txt)"), [=] { return keysText(c).toUtf8(); }); });
   files->addStretch();
+  if (MidiLinks* k = c->links) {
+    QObject::connect(button(QObject::tr("Learn MIDI"), "learnMidi"), &QPushButton::clicked, d, [=] { if (!current().isEmpty()) { k->learnCommand(current()); clash->setText(QObject::tr("Press a button or key on your controller")); } });
+    QObject::connect(button(QObject::tr("Clear MIDI"), "clearMidi"), &QPushButton::clicked, d, [=] { if (!current().isEmpty()) k->forget(current()); });
+    QObject::connect(k, &MidiLinks::controlsChanged, d, [=] { fill(); check(); });
+    QObject::connect(d, &QDialog::finished, d, [=] { k->learnCommand({}); });
+  }
   v->addLayout(files);
   fill();
   return d;
@@ -538,6 +547,16 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
   a->addRow(QString(), test);
   const QString err = jx::q(jx::at(s->last, "state"), "error");
   if (!err.isEmpty()) { auto* l = new QLabel(err); l->setWordWrap(true); l->setObjectName("dim"); a->addRow(QString(), l); }
+
+  auto* mi = page(QObject::tr("MIDI"));
+  QList<std::pair<QString, QVariant>> ports{{QObject::tr("None"), QString()}};
+  const json found = s->ctx->engine->command({{"op", "midiPorts"}});
+  for (const json& x : jx::arr(found, "ports")) if (!jx::b(x, "input")) ports << std::pair{jx::q(x, "name"), QVariant(jx::q(x, "id"))};
+  if (const QString was = st.value("midi/clockPort").toString(); !was.isEmpty() && std::none_of(ports.begin(), ports.end(), [&](const auto& x) { return x.second == was; })) ports << std::pair{QObject::tr("%1 (not connected)").arg(was.mid(4)), QVariant(was)};
+  combo(mi, QObject::tr("Synchronize devices on"), "midi/clockPort", ports, QString())->setObjectName("clockPort");
+  check(mi, QObject::tr("Send MIDI clock, start and stop"), "midi/clock", true);
+  check(mi, QObject::tr("Send MIDI time code"), "midi/mtc", false);
+  combo(mi, QObject::tr("Time code frame rate"), "midi/fps", {{"24", 24}, {"25", 25}, {"30", 30}}, 25);
 
   auto* g = page(QObject::tr("General"));
   check(g, QObject::tr("Show the start page when the program opens"), "startPage", true);

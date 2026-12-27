@@ -140,6 +140,9 @@ void Engine::Impl::writeAutos(Node& nd, bool rolling) {
   }
 }
 
+// A channel that is not soloed hands its signal on whole to another such channel: the last of them turns it down, or cuts it.
+static bool passes(const Graph& g, int target) { return g.audible[target] == 2 || (g.soloDim > 0 && !g.audible[target]); }
+
 void Engine::Impl::doSends(Graph& g, Node& nd, int point, int n) {
   const bool rolling = tstate == TState::Rolling;
   for (auto& s : nd.sends) {
@@ -206,8 +209,8 @@ void Engine::Impl::doSends(Graph& g, Node& nd, int point, int n) {
       const float *l = nd.b[c0], *r = nd.b[c0 + 1];
       for (int i = 0; i < n; ++i) { sp[0][i] = (l[i] * ll + r[i] * lr) * gl * g0; sp[1][i] = (l[i] * rl + r[i] * rr) * gr * g0; }
     }
-    if (!s.sidechain && (nd.route0 != 1 || nd.route1 != 1) && !(s.target >= 0 && g.audible[s.target] == 2))
-      for (int c = 0; c < och; ++c) for (int i = 0; i < n; ++i) sp[c][i] *= nd.route0 + (nd.route1 - nd.route0) * float(i + 1) / float(n);
+    if (!s.sidechain && (nd.rt->route0 != 1 || nd.rt->route1 != 1) && !(s.target >= 0 && passes(g, s.target)))
+      for (int c = 0; c < och; ++c) for (int i = 0; i < n; ++i) sp[c][i] *= nd.rt->route0 + (nd.rt->route1 - nd.rt->route0) * float(i + 1) / float(n);
     if (!s.sidechain && s.pdc.delay > 0) { s.pdc.nch = och; s.pdc.process(sp, n); }
     for (int c = 0; c < och; ++c) {
       if (dst) {
@@ -499,7 +502,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
     }
     double uv = rt.volume.get(), up = rt.pan.get(), upr = rt.panR.get(), uw = rt.width.get();
     bool um = rt.mute.load(std::memory_order_relaxed);
-    float aud = g.audible[k] ? 1.f : 0.f;
+    float aud = g.audible[k] || g.soloDim > 0 ? 1.f : 0.f;
     float* L = nd.b[0];
     float* Rr = nd.b[och > 1 ? 1 : 0];
     float lastP = 1e9f, gl = 1, gr = 1, lastPR = 1e9f, gl2 = 1, gr2 = 1;
@@ -559,10 +562,10 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
     Node& t = g.nodes[nd.outTarget];
     int tch = std::max(t.nch, t.outCh);
     float** src = nd.b;
-    const bool cut = (nd.route0 != 1 || nd.route1 != 1) && g.audible[nd.outTarget] != 2;
+    const bool cut = (nd.rt->route0 != 1 || nd.rt->route1 != 1) && !passes(g, nd.outTarget);
     if (nd.outPdc.delay > 0 || cut) {
       for (int c = 0; c < och; ++c) std::memcpy(sp[c], nd.b[c], sizeof(float) * n);
-      if (cut) for (int c = 0; c < och; ++c) for (int i = 0; i < n; ++i) sp[c][i] *= nd.route0 + (nd.route1 - nd.route0) * float(i + 1) / float(n);
+      if (cut) for (int c = 0; c < och; ++c) for (int i = 0; i < n; ++i) sp[c][i] *= nd.rt->route0 + (nd.rt->route1 - nd.rt->route0) * float(i + 1) / float(n);
       if (nd.outPdc.delay > 0) nd.outPdc.process(sp, n);
       src = sp;
     }
@@ -875,10 +878,10 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
     }
     if (anySolo && g.audible[k]) for (auto& f : nd.fx) if (f.sidechainSrc >= 0 && !g.audible[f.sidechainSrc] && !f.rt->bypass.load(std::memory_order_relaxed)) g.audible[f.sidechainSrc] = 2;
     if (anySolo && g.audible[k] && nd.inKind == 4 && nd.srcNode >= 0 && !g.audible[nd.srcNode]) g.audible[nd.srcNode] = 2;  // heard through the track that takes it in
-    const float to = g.audible[k] == 2 ? 0.f : g.audible[k] ? 1.f : nd.route1;  // on its way to silence it stays as it was
-    nd.route0 = nd.wasAudible ? nd.route1 : to;
-    nd.route1 = to;
-    nd.wasAudible = g.audible[k];
+    const float to = g.audible[k] == 1 ? 1.f : g.soloDim > 0 || g.audible[k] ? g.soloDim : nd.rt->route1;  // on its way to silence it stays as it was
+    nd.rt->route0 = nd.rt->wasAudible || g.soloDim > 0 ? nd.rt->route1 : to;
+    nd.rt->route1 = to;
+    nd.rt->wasAudible = g.audible[k];
   }
   // VCA solo/mute handled through VCA gain (mute); VCA solo ponytail: not propagated
 
@@ -907,7 +910,7 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
     }
     const float* s = (listenReplace && om.node == g.master) ? g.listen[std::min(om.srcCh, 1)].data()
                      : (om.node == g.monitor && listenOn[0]) ? g.listen[std::min(om.srcCh, 1)].data() : nd.b[om.srcCh];
-    if (nd.route0 != 1 || nd.route1 != 1) for (int i = 0; i < n; ++i) out[om.hwCh][i] += s[i] * (nd.route0 + (nd.route1 - nd.route0) * float(i + 1) / float(n));
+    if (nd.rt->route0 != 1 || nd.rt->route1 != 1) for (int i = 0; i < n; ++i) out[om.hwCh][i] += s[i] * (nd.rt->route0 + (nd.rt->route1 - nd.rt->route0) * float(i + 1) / float(n));
     else for (int i = 0; i < n; ++i) out[om.hwCh][i] += s[i];
   }
   metronomeBlock(g, n);

@@ -1,4 +1,5 @@
 #include "ui/midi_links.h"
+#include "ui/arrange/ops.h"
 #include "mixer.h"
 
 #include <QElapsedTimer>
@@ -507,7 +508,7 @@ void Strip::sync(const json& p, bool force) {
     const json& in = jo(*t, "input");
     const std::string k = js(in, "kind", "NONE");
     const int s0 = jv(jo(in, "hw"), "start", 0), n = jv(jo(in, "hw"), "count", 2);
-    if (kind == "AUDIO" || kind == "INSTRUMENT") in_->setText(k == "AUDIO_HW" ? (n == 1 ? QString("In %1").arg(s0 + 1) : QString("In %1+%2").arg(s0 + 1).arg(s0 + 2)) : k == "MIDI_ALL" ? "All MIDI" : k == "MIDI_DEVICE" ? jq(in, "midiDeviceId") : k == "TRACK" ? "From " + (Doc::track(p, js(in, "sourceTrackId")) ? jq(*Doc::track(p, js(in, "sourceTrackId")), "name").replace("&", "&&") : QString("?")) : "No input");
+    if (kind == "AUDIO" || kind == "INSTRUMENT") in_->setText(k == "AUDIO_HW" ? (n == 1 ? QString("In %1").arg(s0 + 1) : QString("In %1+%2").arg(s0 + 1).arg(s0 + 2)) : k == "MIDI_ALL" || k == "MIDI_DEVICE" ? (k == "MIDI_ALL" ? QString("All MIDI") : ops::midiPortName(jq(in, "midiDeviceId")).replace("&", "&&")) + (jv(in, "midiChannel", 0) ? QString(", ch %1").arg(jv(in, "midiChannel", 0)) : QString()) : k == "TRACK" ? "From " + (Doc::track(p, js(in, "sourceTrackId")) ? jq(*Doc::track(p, js(in, "sourceTrackId")), "name").replace("&", "&&") : QString("?")) : "No input");
     trim_->setValue(std::clamp(toDb(jv(*t, "trim", 1.0)), -24.0, 24.0));
     trim_->setToolTip("Input gain " + dbText(trim_->value()) + " dB");
     pol_->setState(jv(*t, "phaseInvert", false));
@@ -782,7 +783,14 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
   btn("mixer.show.io", -1, "I/O", true); btn("mixer.show.inserts", -1, "Inserts", true); btn("mixer.show.sends", -1, "Sends", true); btn("mixer.show.cues", -1, "Cues", true);
   bar->addSpacing(8);
   btn("mixer.mono", -1, "Mono", true)->setToolTip("Hear the main output in mono; exports stay as they are");
-  btn("mixer.solo.dim", -1, "Dim solo", true); btn("mixer.solo.clear", -1, "Clear S"); btn("mixer.mute.clear", -1, "Clear M");
+  auto* dim = btn("mixer.solo.dim", -1, "Dim solo", true); dim->setToolTip("Channels that are not soloed stay audible, turned down. Right-click for how much (Shift+D)");
+  dim->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(dim, &QWidget::customContextMenuRequested, this, [this, dim](QPoint at) {
+    QMenu* m = popup(); m->setObjectName("dimMenu");
+    for (int db : {-6, -12, -18, -24}) { auto* a = m->addAction(QString("%1 dB").arg(db)); a->setCheckable(true); a->setChecked(setting("dimSoloDb", -12).get<int>() == db); connect(a, &QAction::triggered, this, [this, db] { store("dimSoloDb", db); }); }
+    m->popup(dim->mapToGlobal(at));
+  });
+  btn("mixer.solo.clear", -1, "Clear S"); btn("mixer.mute.clear", -1, "Clear M");
   auto* mm = btn("mixer.meter.mode", int(Ico::Wave), "Peak"); mm->setObjectName("meterMode");
   setMeter(meterMode, QSettings().value("mixer/preFader", false).toBool());
   bar->addStretch();
@@ -1105,7 +1113,13 @@ void Console::inputMenu(const std::string& id, QPoint at) {
   }); }); };
   set(m, "No input", {{"kind", "NONE"}});
   const json* t = Doc::track(p(), id);
-  if (t && js(*t, "kind") == "INSTRUMENT") set(m, "All MIDI inputs", {{"kind", "MIDI_ALL"}});
+  if (t && js(*t, "kind") == "INSTRUMENT") {
+    auto midi = [this, id](QMenu* to, const QString& n, bool on, std::function<void(json&)> fn) { auto* a = to->addAction(n); a->setCheckable(true); a->setChecked(on); connect(a, &QAction::triggered, this, [this, id, fn] { edit("Input", [&](json& j) { for (const auto& i : together(id)) if (json* t = Doc::track(j, i); t && mix::kindOf(*t) == "INSTRUMENT") fn(*t); }); }); };
+    const QString now = ops::inputCode(*t);
+    midi(m, "All MIDI inputs", now == "MIDI_ALL", [](json& k) { ops::setInput(k, "MIDI_ALL"); });
+    if (ctx->links) { ctx->links->refreshInputs(); for (const auto& [name, port] : ctx->links->inputs) midi(m, QString(name).replace("&", "&&"), now == "midi:" + port, [port](json& k) { ops::setInput(k, "midi:" + port); }); }
+    if (now != "NONE") { QMenu* c = m->addMenu("MIDI channel"); for (int i = 0; i <= 16; ++i) midi(c, i ? QString::number(i) : QString("All"), jv(jo(*t, "input"), "midiChannel", 0) == i, [i](json& k) { ops::setMidiChannel(k, i); }); }
+  }
   // ponytail: first 8 hardware inputs; the engine does not publish the device channel count.
   QMenu *st = m->addMenu("Stereo"), *mo = m->addMenu("Mono"), *ch = t && mix::kindOf(*t) == "AUDIO" ? m->addMenu("From channel") : nullptr;
   for (int i = 0; i < 8; i += 2) set(st, QString("Input %1+%2").arg(i + 1).arg(i + 2), {{"kind", "AUDIO_HW"}, {"hw", {{"start", i}, {"count", 2}}}});

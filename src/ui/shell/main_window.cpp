@@ -136,7 +136,12 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   v->addWidget(createTransport(s_, workspace_));
   start_ = new StartPage(nullptr);
   stack_ = new QStackedWidget;
-  stack_->addWidget(start_);
+  auto* page = new QScrollArea;  // many pinned sessions scroll instead of making the window taller
+  page->setObjectName("startScroll");
+  page->setWidgetResizable(true);
+  page->setFrameShape(QFrame::NoFrame);
+  page->setWidget(start_);
+  stack_->addWidget(page);
   stack_->addWidget(workspace_);
   stack_->setCurrentWidget(workspace_);
   setCentralWidget(stack_);
@@ -167,6 +172,7 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   connect(ctx_, &AppContext::toolChanged, this, queue);
   connect(doc_, &Doc::changed, this, queue);
   connect(doc_, &Doc::dirtyChanged, this, &MainWindow::retitle);
+  ctx_->readable = [s = QPointer(s_)](const std::string& f) { return !s || QFileInfo(s->absPath(f)).isReadable(); };
   ctx_->loadSound = [s = QPointer(s_)](const QString& t, const QString& fx, int pad, const QString& f) { if (s) s->loadSound(t, fx, pad, f); };
   connect(session_, &Session::opened, this, [this] {
     for (const auto& d : dialogs_) if (d) d->close();  // they were showing the session that is gone
@@ -221,7 +227,7 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   if (!opt_.headless) {
     const QByteArray g = QSettings().value("window").toByteArray();
     if (g.isEmpty() || !restoreGeometry(g)) resize(1480, 900);
-    QTimer::singleShot(0, this, [this] { bridge_->engine().start(audioConfig().dump()); });
+    QTimer::singleShot(0, this, [this] { bridge_->engine().start(audioConfig().dump()); if (ctx_->links) ctx_->links->refreshInputs(); });
   } else resize(1480, 900);
 }
 MainWindow::~MainWindow() {
@@ -231,7 +237,7 @@ MainWindow::~MainWindow() {
 }
 
 bool MainWindow::idle() const { return !s_->busy() && s_->peaks.idle(); }
-void MainWindow::showStart(bool on) { if (on) start_->refresh(); stack_->setCurrentWidget(on ? static_cast<QWidget*>(start_) : workspace_); }
+void MainWindow::showStart(bool on) { if (on) start_->refresh(); stack_->setCurrentIndex(on ? 0 : 1); }
 void MainWindow::retitle() {
   const QString n = session_->path.isEmpty() ? tr("Untitled") : QFileInfo(session_->path).fileName();
   setWindowTitle(n + "[*] - OpenStudio");
@@ -253,6 +259,8 @@ void MainWindow::applySettings() {
   s_->tracksToLayers = q.value("edit/takesToLayers", true).toBool();
   s_->fadeMs = q.value("edit/fadeMs", 20).toDouble();
   session_->setAutosave(opt_.headless ? 0 : q.value("autosave", 60).toInt());
+  const std::string port = q.value("midi/clockPort").toString().toStdString();
+  bridge_->command({{"op", "setMidiClock"}, {"port", port}, {"enabled", !port.empty() && q.value("midi/clock", true).toBool()}, {"mtc", !port.empty() && q.value("midi/mtc", false).toBool()}, {"fps", q.value("midi/fps", 25).toInt()}});
   emit s_->flagsChanged();
 }
 
@@ -479,7 +487,7 @@ void MainWindow::commands() {
     QString e;
     if (!session_->save(f, &e)) complain(tr("The .song file was not saved"), e);
   });
-  add("file.startPage", "File", tr("Start page"), "", [this] { showStart(stack_->currentWidget() != start_); });
+  add("file.startPage", "File", tr("Start page"), "", [this] { showStart(stack_->currentIndex() != 0); });
   add("file.import", "File", tr("Import audio or MIDI..."), "Ctrl+Shift+O", [this] { for (const QString& f : QFileDialog::getOpenFileNames(this, tr("Import"), QSettings().value("browserDir").toString(), tr("Audio and MIDI (*.wav *.aif *.aiff *.flac *.mp3 *.ogg *.w64 *.mid *.midi)"))) openPath(f); });
   add("file.importSession", "File", tr("Import from another session..."), "", [this] {
     const QString f = QFileDialog::getOpenFileName(this, tr("Import from another session"), QSettings().value("browserDir").toString(), tr("Sessions (*.tram *.song)"));

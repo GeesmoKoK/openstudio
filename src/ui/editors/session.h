@@ -73,6 +73,7 @@ class View : public QWidget {
   virtual void playhead() { update(); }
   virtual QPointF pointAt(double, int) const { return {}; }  // widget position of (project time, pitch or row), for tests
   virtual QRectF laneArea(int) const { return {}; }
+  virtual QString savePdf(const QString&) { return "Only a score can be saved"; }  // empty when done
 
  protected:
   Session* s_;

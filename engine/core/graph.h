@@ -60,6 +60,8 @@ struct TrackRT {
   std::atomic<int> phaseMask{0}, monitor{0}, soloMode{0};
   std::map<std::string, std::unique_ptr<TouchRT>> touch;  // by target; control thread only, the graph keeps pointers
   Smoother gainSm, panSm, panRSm, widthSm, muteSm;
+  float route0 = 1, route1 = 1;   // gain of what it sends on over this block; 0 while it only keys a sidechain (audio thread)
+  uint8_t wasAudible = 1;
   Meter meter;
   PlayRing ring;
   SpscAudioRing capture;     // record capture (audio thread -> record thread)
@@ -206,8 +208,6 @@ struct Node {
   size_t midiCursor = 0;
   double midiNextT = -1e18;
   bool hasSidechain = false;
-  float route0 = 1, route1 = 1;   // gain of what it sends on over this block; 0 while it only keys a sidechain
-  uint8_t wasAudible = 1;
 };
 
 struct Graph {
@@ -233,6 +233,7 @@ struct Graph {
   int64_t preRecordFrames = 0;
   std::vector<float> listen[2];
   std::vector<uint8_t> audible;    // per node: 0 no, 1 yes, 2 only as the key of something heard (audio thread scratch, sized at build)
+  float soloDim = 0;               // gain of what is not soloed; 0 mutes it
   std::vector<uint64_t> soloSet;   // bitset over nodes (audio thread scratch)
   std::vector<std::shared_ptr<void>> keep;  // keeps persistent objects alive while graph lives
   uint64_t version = 0;

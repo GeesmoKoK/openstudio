@@ -8,6 +8,7 @@
 #include "sonora/processor_registry.h"
 #include "ui/mixer/mixer_ops.h"
 #include "ui/mixer/plugin_editor.h"
+#include "ui/midi_links.h"
 #include "ui/theme.h"
 #include "view.h"
 
@@ -222,6 +223,7 @@ void TrackList::paintEvent(QPaintEvent* e) {
         const QString code = ops::inputCode(t);
         QString now = tr("No input");
         if (code != "NONE") { now = code; for (const auto& [n, c] : s->inputChoices(kind, r.track)) if (c == code) now = n; }
+        if (const int ch = jx::i(jx::at(t, "input"), "midiChannel")) now += tr(", ch %1").arg(ch);
         g.setPen(Qt::NoPen); g.setBrush(bg); g.drawRoundedRect(in, radius, radius);
         g.setBrush(dim); const QPointF c(in.right() - 7, in.center().y() + .5); g.drawPolygon(QPolygonF{{c.x() - 3, c.y() - 1.5}, {c.x() + 3, c.y() - 1.5}, {c.x(), c.y() + 2.5}}); g.setBrush(Qt::NoBrush);
         g.setPen(code == "NONE" ? dim : text);
@@ -313,11 +315,21 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
     auto* m = new QMenu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
     m->setObjectName("inputMenu");
+    if (kind != "AUDIO" && c->links) c->links->refreshInputs();
     for (const auto& [n, code] : s->inputChoices(kind, r.track)) {
       QAction* a = m->addAction(QString(n).replace("&", "&&"));
       a->setCheckable(true);
       a->setChecked(code.toStdString() == now);
       connect(a, &QAction::triggered, this, [this, ids, code] { s->ctx->doc->edit(tr("Input"), [&](json& p) { for (const QString& k : ids) if (json* x = Doc::track(p, k.toStdString()); x && s->canTake(k.toStdString(), code)) ops::setInput(*x, code); }); });
+    }
+    if (kind != "AUDIO" && now != "NONE") {
+      QMenu* chan = m->addMenu(tr("MIDI channel"));
+      for (int i = 0; i <= 16; ++i) {
+        QAction* a = chan->addAction(i ? QString::number(i) : tr("All"));
+        a->setCheckable(true);
+        a->setChecked(jx::i(jx::at(*t, "input"), "midiChannel") == i);
+        connect(a, &QAction::triggered, this, [this, ids, i] { s->ctx->doc->edit(tr("Input channel"), [&](json& p) { for (const QString& k : ids) if (json* x = Doc::track(p, k.toStdString())) ops::setMidiChannel(*x, i); }); });
+      }
     }
     m->popup(mapToGlobal(in.bottomLeft()));
     return;

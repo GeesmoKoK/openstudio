@@ -5,6 +5,7 @@
 #include "ui/editors/audio_ops.h"
 #include "ui/mixer/mixer_ops.h"
 #include "ui/mixer/plugin_editor.h"
+#include "ui/midi_links.h"
 #include <QDirIterator>
 #include <QTemporaryDir>
 #include <QSaveFile>
@@ -249,7 +250,13 @@ bool ArrangeState::canTake(const std::string& track, const QString& code) const 
 }
 QList<std::pair<QString, QString>> ArrangeState::inputChoices(const std::string& kind, const std::string& track) const {
   QList<std::pair<QString, QString>> in{{tr("None"), "NONE"}};
-  if (kind != "AUDIO") return in << std::pair{tr("All MIDI inputs"), QStringLiteral("MIDI_ALL")};
+  if (kind != "AUDIO") {
+    in << std::pair{tr("All MIDI inputs"), QStringLiteral("MIDI_ALL")};
+    if (ctx->links) for (const auto& [name, id] : ctx->links->inputs) in << std::pair{name, "midi:" + id};
+    const json* t = Doc::track(p(), track);
+    if (const QString now = t ? ops::inputCode(*t) : QString(); now.startsWith("midi:") && std::none_of(in.begin(), in.end(), [&](const auto& x) { return x.second == now; })) in << std::pair{tr("%1 (not connected)").arg(ops::midiPortName(now.mid(5))), now};
+    return in;
+  }
   const int n = std::max(8, jx::i(jx::at(last, "state"), "inputChannels"));
   for (int i = 0; i + 1 < n; i += 2) in << std::pair{tr("Input %1-%2").arg(i + 1).arg(i + 2), QStringLiteral("hw:%1:2").arg(i)};
   for (int i = 0; i < n; ++i) in << std::pair{tr("Input %1").arg(i + 1), QStringLiteral("hw:%1:1").arg(i)};

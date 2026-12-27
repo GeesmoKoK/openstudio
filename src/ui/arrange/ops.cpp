@@ -1606,11 +1606,23 @@ std::set<std::string> hiddenTracks(const json& p) {
 QString inputCode(const json& t) {
   const json& i = jx::at(t, "input");
   if (jx::s(i, "kind") == "TRACK") return "ch:" + jx::q(i, "sourceTrackId");
+  if (jx::s(i, "kind") == "MIDI_DEVICE") return "midi:" + jx::q(i, "midiDeviceId");
   return jx::s(i, "kind", "NONE") == "AUDIO_HW" ? QStringLiteral("hw:%1:%2").arg(jx::i(jx::at(i, "hw"), "start")).arg(jx::i(jx::at(i, "hw"), "count", 2)) : jx::q(i, "kind", "NONE");
+}
+QString midiPortName(const QString& id) { return id == "keyboard" ? QObject::tr("Computer keyboard") : id.startsWith("in:") ? id.mid(3) : id; }
+void setMidiChannel(json& t, int channel) {
+  json& i = jx::obj(t, "input");
+  if (channel > 0 && jx::s(i, "kind").rfind("MIDI", 0) == 0) i["midiChannel"] = std::min(channel, 16); else i.erase("midiChannel");
 }
 void setInput(json& t, const QString& code) {
   const QStringList x = code.split(':');
   if (code.startsWith("ch:")) { t["input"] = {{"kind", "TRACK"}, {"sourceTrackId", code.mid(3).toStdString()}}; t["channels"] = 2; }
+  else if (code == "MIDI_ALL" || code.startsWith("midi:")) {
+    const int channel = jx::i(jx::at(t, "input"), "midiChannel");
+    t["input"] = {{"kind", code == "MIDI_ALL" ? "MIDI_ALL" : "MIDI_DEVICE"}};
+    if (code != "MIDI_ALL") t["input"]["midiDeviceId"] = code.mid(5).toStdString();
+    setMidiChannel(t, channel);
+  }
   else if (x.size() == 3) { t["input"] = {{"kind", "AUDIO_HW"}, {"hw", {{"start", x[1].toInt()}, {"count", x[2].toInt()}}}}; t["channels"] = x[2].toInt(); }
   else t["input"] = {{"kind", code.toStdString()}};
 }

@@ -30,6 +30,7 @@ class AppContext : public QObject {
   bool snap = true;
   std::function<QString(QPoint)> folderAt;  // the folder of the browser under a point of the screen, or nothing
   std::function<void(const QString& track, const QString& fx, int pad, const QString& file)> loadSound;  // into a sampler or a drum pad; no file: takes it out
+  std::function<bool(const std::string& path)> readable;  // whether a file of the pool is there
   QStringList soloed;               // what "clear the solos, or bring them back" brings back
   QHash<const QWidget*, std::function<double(QPoint)>> timeAt;  // views along the time line: the time under a point, or -1
   double gridQn = 0.25;

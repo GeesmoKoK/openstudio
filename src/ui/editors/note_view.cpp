@@ -450,14 +450,15 @@ class NoteView : public View {
       case Hits: {  // a hit on every step up to the pointer, on the row where it began
         const json first = noteBy(grab_);
         const double o = s_->origin(), g = s_->grid(), a = jv(first, "startQn", 0.0);
-        const int pitch = jv(first, "pitch", 60), n = int(std::floor((std::max(o, qnAt(p.x())) - o - a) / g + 1e-6));
+        const double from = a < 1e-6 && s_->ctx->snap ? s_->snapDown(o + a) - o : a;  // a first hit held at the start of the part is off the grid; the others are not
+        const int pitch = jv(first, "pitch", 60), n = int(std::floor((std::max(o, qnAt(p.x())) - o - from) / g + 1e-6));
         s_->ctx->doc->edit("Draw note", [&](json& j) {
           json* m = midiOf(j, s_->clip);
           *m = base_;
           s_->sel = {grab_};
           double end = 0;
           for (int k = std::min(n, 0); k <= std::max(n, 0); ++k) {
-            const double q = a + k * g;
+            const double q = from + k * g;
             if (q < -1e-6 || std::any_of((*m)["notes"].begin(), (*m)["notes"].end(), [&](const json& x) { return jv(x, "pitch", -1) == pitch && std::fabs(jv(x, "startQn", 0.0) - q) < g / 2 - 1e-6; })) continue;
             s_->sel.insert(addNote(*m, pitch, q, s_->entryLen(), s_->velocity));
             end = std::max(end, o + q + s_->entryLen());
@@ -617,12 +618,18 @@ class NoteView : public View {
     m->addSeparator();
     QMenu* maps = m->addMenu("Drum map");
     for (const char* k : {"gm", "pads"}) { const json pre = drumMap(k); connect(maps->addAction("New from " + jq(pre, "name")), &QAction::triggered, this, [this, pre] { const std::string tid = js(*s_->track(), "id"); s_->ctx->doc->edit("Drum map", [&](json& j) { arr(j, "drumMaps").push_back(pre); (*Doc::track(j, tid))["drumMapId"] = pre["id"]; }); }); }
-    for (const auto& x : ja(s_->p(), "drumMaps")) connect(maps->addAction(jq(x, "name")), &QAction::triggered, this, [this, id = js(x, "id")] { const std::string tid = js(*s_->track(), "id"); s_->ctx->doc->edit("Drum map", [&](json& j) { (*Doc::track(j, tid))["drumMapId"] = id; }); });
+    for (const auto& x : ja(s_->p(), "drumMaps")) connect(maps->addAction(jq(x, "name").replace("&", "&&")), &QAction::triggered, this, [this, id = js(x, "id")] { const std::string tid = js(*s_->track(), "id"); s_->ctx->doc->edit("Drum map", [&](json& j) { (*Doc::track(j, tid))["drumMapId"] = id; }); });
     maps->addSeparator();
     const json kept = presetLibrary("drum maps");
-    for (const auto& x : kept) if (!ja(x, "entries").empty()) connect(maps->addAction("Stored: " + jq(x, "name")), &QAction::triggered, this, [this, x] {
+    for (const auto& x : kept) if (!ja(x, "entries").empty()) connect(maps->addAction("Stored: " + jq(x, "name").replace("&", "&&")), &QAction::triggered, this, [this, x] {
       const std::string tid = js(*s_->track(), "id");
-      s_->ctx->doc->edit("Drum map", [&](json& j) { json k = x; k["id"] = newId("drm"); arr(j, "drumMaps").push_back(k); (*Doc::track(j, tid))["drumMapId"] = k["id"]; });
+      s_->ctx->doc->edit("Drum map", [&](json& j) {
+        json k = x;
+        json& all = arr(j, "drumMaps");
+        const auto same = std::find_if(all.begin(), all.end(), [&](json y) { y.erase("id"); return y == x; });  // the song has it already
+        if (same != all.end()) k = *same; else { k["id"] = newId("drm"); all.push_back(k); }
+        (*Doc::track(j, tid))["drumMapId"] = k["id"];
+      });
     });
     connect(maps->addAction("Store map..."), &QAction::triggered, this, [this] {
       auto* d = new QInputDialog(this); d->setAttribute(Qt::WA_DeleteOnClose); d->setLabelText("Name, for use in other songs. One with the same name is replaced"); d->setTextValue(map() ? jq(*map(), "name") : QString("General MIDI"));
@@ -637,7 +644,7 @@ class NoteView : public View {
       });
       d->open();
     });
-    if (!kept.empty()) { QMenu* del = maps->addMenu("Delete stored map"); for (const auto& x : kept) connect(del->addAction(jq(x, "name")), &QAction::triggered, this, [name = js(x, "name")] { json l = presetLibrary("drum maps"); l.erase(std::remove_if(l.begin(), l.end(), [&](const json& y) { return js(y, "name") == name; }), l.end()); storePresetLibrary("drum maps", l, nullptr); }); }
+    if (!kept.empty()) { QMenu* del = maps->addMenu("Delete stored map"); for (const auto& x : kept) connect(del->addAction(jq(x, "name").replace("&", "&&")), &QAction::triggered, this, [name = js(x, "name")] { json l = presetLibrary("drum maps"); l.erase(std::remove_if(l.begin(), l.end(), [&](const json& y) { return js(y, "name") == name; }), l.end()); storePresetLibrary("drum maps", l, nullptr); }); }
     m->popup(at);
   }
   void erase(const std::string& id) { s_->edit("Erase notes", [&](json& m) { removeNotes(m, {id}); }, "note.erase"); s_->sel.erase(id); }

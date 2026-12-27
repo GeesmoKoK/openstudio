@@ -1,5 +1,7 @@
 #include "midi_links.h"
+#include <QApplication>
 #include <QMenu>
+#include <QSettings>
 #include <map>
 #include "arrange/ops.h"
 #include "mixer/controls.h"
@@ -45,6 +47,8 @@ MidiLinks::MidiLinks(AppContext* ctx) : QObject(ctx), ctx_(ctx) {
   idle_.setInterval(400);  // a controller never says it was let go
   connect(&idle_, &QTimer::timeout, this, [this] { ++ride_; ctx_->doc->endMerge("midi"); });
   connect(ctx->engine, &EngineBridge::polled, this, &MidiLinks::polled);
+  const QVariantMap kept = QSettings().value("midiCommands").toMap();
+  for (auto it = kept.begin(); it != kept.end(); ++it) controls_[it.key()] = it.value().toString();
   for (auto [id, target, title] : {std::tuple{"midi.link.volume", "volume", tr("Link track volume to a MIDI control")}, {"midi.link.pan", "pan", tr("Link track pan to a MIDI control")}})
     ctx->add({id, "MIDI", title, {}, [this, target = std::string(target), title] {
       if (ctx_->tracks.isEmpty()) emit message(tr("Select a track first"));
@@ -71,7 +75,50 @@ void MidiLinks::remove(const std::string& track, const std::string& target) {
   });
 }
 
+void MidiLinks::storeControls() {
+  QVariantMap m;
+  for (auto it = controls_.begin(); it != controls_.end(); ++it) m[it.key()] = it.value();
+  QSettings().setValue("midiCommands", m);
+  emit controlsChanged();
+}
+void MidiLinks::learnCommand(const QString& id) {
+  command_ = id;
+  if (!id.isEmpty()) emit message(tr("Press a button or key on your controller to give it \"%1\"").arg(ctx_->commands.value(id).title));
+}
+QString MidiLinks::controlOf(const QString& command) const {
+  const QStringList k = controls_.key(command).split('.');
+  if (k.size() != 3) return {};
+  return (k[0] == "cc" ? tr("CC %1, channel %2") : tr("Note %1, channel %2")).arg(k[2]).arg(k[1].toInt() + 1);
+}
+void MidiLinks::forget(const QString& command) { controls_.removeIf([&](auto it) { return it.value() == command; }); storeControls(); }
+void MidiLinks::refreshInputs() {
+  inputs.resize(1);
+  const json r = ctx_->engine->command({{"op", "midiPorts"}});
+  for (const json& x : ja(r, "ports")) if (jv(x, "input", false)) inputs << std::pair{jq(x, "name"), jq(x, "id")};
+}
+// A button runs its command when it goes down; a knob or fader, when it passes the middle on its way up.
+void MidiLinks::buttons(const json& events) {
+  for (const json& e : events) {
+    const int kind = jv(e, "status", 0) & 0xF0, d1 = jv(e, "d1", 0), d2 = jv(e, "d2", 0);
+    const bool cc = kind == 0xB0 && d1 < 120, note = kind == 0x90 || kind == 0x80;
+    if (js(e, "type") != "MidiActivity" || js(e, "deviceId") == "keyboard" || !(cc || note)) continue;
+    const QString key = QStringLiteral("%1.%2.%3").arg(cc ? "cc" : "note").arg(jv(e, "channel", 0)).arg(d1);
+    if (!(cc ? d2 >= 64 : kind == 0x90 && d2 > 0)) { down_.remove(key); continue; }
+    if (down_.contains(key)) continue;
+    down_.insert(key);
+    if (!command_.isEmpty()) {
+      const QString id = std::exchange(command_, {});
+      controls_.removeIf([&](auto it) { return it.value() == id; });
+      controls_[key] = id;
+      storeControls();
+      emit message(tr("%1 runs \"%2\"").arg(controlOf(id), ctx_->commands.value(id).title));
+    } else if (const QString id = controls_.value(key); !id.isEmpty() && !learning() && !QApplication::activeModalWidget())
+      QMetaObject::invokeMethod(ctx_, [c = ctx_, id] { c->run(id); }, Qt::QueuedConnection);  // it may open a window
+  }
+}
+
 void MidiLinks::polled(const json& state) {
+  buttons(ja(state, "events"));
   std::map<std::pair<int, int>, int> moved;  // last value of each controller in this poll
   // ponytail: 7-bit controllers at the 30 Hz UI rate; use the engine's own CC map if zipper noise or NRPN matter.
   for (const json& e : ja(state, "events"))

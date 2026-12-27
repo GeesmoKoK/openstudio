@@ -42,6 +42,7 @@ setAutomationPoint removeAutomationPoint setTempoMap setPlugin. Extra: removePlu
 play pause stop record{armed} seek{seconds|qn} setLoop setPunch setMetronome{enabled,countInBars} varispeed{speed} shuttle{speed}
 touch{trackId,target,touching} sendMidi measureLatency setProjectRoot{dir} setRecordDir{dir,format,bits} setPanLaw{law}
 midiLearn{path} midiLearnCancel midiMap/midiUnmap{channel,cc|nrpn,param,path} setMidiClock{enabled,mtc,fps,port}
+midiPorts (-> `{ports:[{id,name,input}]}`; opens inputs plugged in since the start)
 testTone{enabled} (1 kHz -18 dBFS on hw out 1+2, independent of the transport) inputLevels (-> `{peaks:[linear per hw input ch, max since the last call]}`)
 monitorMono{on} (the main output is heard summed; renders are not affected)
 setMeterTap{preFader} (all meters read before fader, pan and mute; also the loudness values)
@@ -49,6 +50,7 @@ preview{path,gain,loop,bpm,fileBpm} (empty path stops; with both tempos it plays
 fxLoad{enabled} (-> `{loads:{effect id: share of the block time}}`, measured only while enabled)
 setStopAt{seconds,enabled} (auto-stop at a position, unless it is inside an active loop; block accurate; ignored if playback started <50 ms before it)
 render{request} (relative outputPath -> project root, parent dirs created) freeze{trackId,outputPath,startSeconds,endSeconds} importAudio{src,dst} peaks{audio,peaks} listProcessors{params?} (params:true adds each processor's ParamInfo).
+`project.extra.mixer.dimSolo` with `dimSoloDb` (-12): what is not soloed is turned down instead of muted, once per path; renders ignore it.
 Param paths: `<trackId>/<target>` with targets above plus solo soloSafe recArm phaseInvert.
 
 ## pollEvents()

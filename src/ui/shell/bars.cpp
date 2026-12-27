@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTimer>
 #include <QToolBar>
 #include <cmath>
 #include "icons.h"
@@ -248,6 +249,55 @@ QWidget* createMacroBar(ArrangeState* s, QWidget* parent) {
   return w;
 }
 
+namespace {
+// Lit while notes or controllers arrive, whatever the tracks do with them.
+class MidiLight : public QWidget {
+ public:
+  explicit MidiLight(ArrangeState* s) {
+    setObjectName("midiLight");
+    setFixedSize(38, 22);
+    setAccessibleName(QObject::tr("MIDI input"));
+    setToolTip(QObject::tr("No MIDI has arrived"));
+    off_.setSingleShot(true);
+    off_.setInterval(200);
+    connect(&off_, &QTimer::timeout, this, [this] { level_ = 0; update(); });
+    connect(s->ctx->engine, &EngineBridge::polled, this, [this](const json& st) {
+      const json* e = nullptr;
+      for (const json& x : jx::arr(st, "events")) if (jx::s(x, "type") == "MidiActivity" && jx::i(x, "status") < 0xF0) {
+        const int kind = jx::i(x, "status") & 0xF0;
+        if (kind == 0x80 || (kind == 0x90 && !jx::i(x, "d2"))) continue;  // letting go is not news
+        e = &x;
+        level_ = kind == 0x90 ? jx::i(x, "d2") : 90;
+      }
+      if (!e) return;
+      const int kind = jx::i(*e, "status") & 0xF0, d1 = jx::i(*e, "d1"), d2 = jx::i(*e, "d2");
+      const QString what = kind == 0x90 ? QObject::tr("note %1, velocity %2").arg(d1).arg(d2) : kind == 0xB0 ? QObject::tr("controller %1, value %2").arg(d1).arg(d2) : kind == 0xE0 ? QObject::tr("pitch bend") : kind == 0xC0 ? QObject::tr("program %1").arg(d1) : QObject::tr("pressure");
+      const QString t = QObject::tr("Last MIDI: %1, channel %2, from %3").arg(what).arg(jx::i(*e, "channel") + 1).arg(ops::midiPortName(jx::q(*e, "deviceId")));
+      setToolTip(t.toHtmlEscaped());
+      setAccessibleDescription(t);
+      off_.start();
+      update();
+    });
+  }
+  bool lit() const { return level_ > 0; }
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QPainter g(this);
+    g.setRenderHint(QPainter::Antialiasing);
+    QColor c = theme::accent;
+    if (level_) c.setAlphaF(.45 + .55 * level_ / 127.0); else c = theme::line;
+    g.setPen(Qt::NoPen); g.setBrush(c); g.drawEllipse(QRectF(width() / 2.0 - 4, 1, 8, 8));
+    QFont f = font(); f.setPixelSize(9); g.setFont(f); g.setPen(level_ ? theme::text : theme::dim);
+    g.drawText(QRect(0, 10, width(), 12), Qt::AlignCenter, "MIDI");
+  }
+
+ private:
+  QTimer off_;
+  int level_ = 0;
+};
+}  // namespace
+
 QWidget* createTransport(ArrangeState* s, QWidget* parent) {
   auto* w = new QWidget(parent);
   w->setObjectName("bar");
@@ -309,6 +359,7 @@ QWidget* createTransport(ArrangeState* s, QWidget* parent) {
   cmd("transport.countIn", "countin");
   cmd("transport.preRoll", "preroll");
   h->addStretch();
+  h->addWidget(new MidiLight(s));
   h->addWidget(new Meter(s));
   auto at = [s] { return s->playing ? s->posQn : s->ctx->cursorQn; };
   QObject::connect(tempo, &QDoubleSpinBox::valueChanged, w, [s, at](double v) { s->ctx->doc->edit(QObject::tr("Tempo"), [&](json& p) { ops::setTempoAt(p, at(), v); }); });

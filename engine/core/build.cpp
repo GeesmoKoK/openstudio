@@ -303,7 +303,6 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
           if (file == had && !frt->silent.count(k)) continue;
           if (file.empty()) frt->sounds.erase(k); else frt->sounds[k] = file;
           if (frt->proc->loadSound(k, file)) { frt->silent.erase(k); continue; }
-          if (file != had) frt->proc->loadSound(k, "");
           if (file != had) post({{"type", "EngineError"}, {"code", "soundMissing"}, {"message", "sound cannot be read: " + file}});
           frt->silent.insert(k);
         }
@@ -699,6 +698,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
   g->listen[0].assign(maxBlock, 0.f);
   g->listen[1].assign(maxBlock, 0.f);
   g->audible.assign(g->nodes.size(), 1);
+  if (const json& mx = jo(jo(P, "extra"), "mixer"); jv<bool>(mx, "dimSolo", false)) g->soloDim = (float)std::pow(10.0, std::clamp(jv<double>(mx, "dimSoloDb", -12), -60.0, 0.0) / 20);
   g->soloSet.assign((g->nodes.size() + 63) / 64, 0);
   return g;
 }

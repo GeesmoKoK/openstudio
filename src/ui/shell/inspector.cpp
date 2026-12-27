@@ -180,6 +180,11 @@ class Inspector : public QScrollArea {
     number(f, tr("Pan"), -100, 100, 0, 5, "", [=] { return jx::d(cur(), "pan") * 100; }, [this](double d) { editTrack(tr("Pan"), [&](json& k) { k["pan"] = d / 100; }, "ipan"); });
     if (kind == "AUDIO" || kind == "INSTRUMENT" || kind == "MIDI") {
       if (!jx::at(jx::at(t, "extra"), "frozen").is_object()) combo(f, tr("Input"), s_->inputChoices(kind, trackId_), [=] { return ops::inputCode(cur()); }, [this](const QString& d) { editTrack(tr("Input"), [&](json& k) { ops::setInput(k, d); }); });
+      if (kind != "AUDIO" && !jx::at(jx::at(t, "extra"), "frozen").is_object()) {
+        QList<std::pair<QString, QString>> ch{{tr("All"), "0"}};
+        for (int i = 1; i <= 16; ++i) ch << std::pair{QString::number(i), QString::number(i)};
+        combo(f, tr("MIDI channel"), ch, [=] { return QString::number(jx::i(jx::at(cur(), "input"), "midiChannel")); }, [this](const QString& d) { editTrack(tr("Input channel"), [&](json& k) { ops::setMidiChannel(k, d.toInt()); }); });
+      }
       combo(f, tr("Tempo"), {{tr("Follow"), "follow"}, {tr("Stretch audio"), "stretch"}, {tr("Fixed in time"), "fixed"}}, [=] { return jx::q(jx::at(cur(), "extra"), "tempoMode", "follow"); },
             [this](const QString& d) {
               s_->ctx->doc->edit(tr("Tempo mode"), [&](json& p) {

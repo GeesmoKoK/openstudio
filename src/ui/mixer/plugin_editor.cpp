@@ -650,7 +650,7 @@ class PluginEditor : public QWidget {
     const bool drums = pid_ == "sonora.drums";
     const std::string id = js(jo(jo(*slot(), "samples"), std::to_string(pad()).c_str()), "mediaId");
     QString name;
-    for (const auto& m : ja(jo(ctx_->doc->p(), "pool"), "sources")) if (js(m, "id") == id) name = jq(m, "name");
+    for (const auto& m : ja(jo(ctx_->doc->p(), "pool"), "sources")) if (js(m, "id") == id) name = jq(m, "name") + (ctx_->readable && !ctx_->readable(js(m, "path")) ? " (file missing)" : "");
     sound_->setText((drums ? QString("Pad %1: ").arg(pad() + 1) : QString()) + (!name.isEmpty() ? name : drums ? QString("built-in sound") : QString("No sound. Load one, or drop a file here")));
     unload_->setEnabled(!id.empty());
   }

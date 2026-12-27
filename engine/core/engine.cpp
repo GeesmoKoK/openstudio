@@ -331,6 +331,18 @@ std::string Engine::command(const std::string& text) {
     for (int k = 0; k < d->hwInCh.load(); ++k) pk.push_back(d->hwInPeak[k].exchange(0.f));
     json r = ok(); r["peaks"] = pk; return r.dump();
   }
+  if (op == "midiPorts") {  // {"ports":[{id,name,input}]}; inputs plugged in since the start are opened
+    std::lock_guard<std::mutex> l(d->drvMx);
+    json r = ok(); r["ports"] = json::array();
+    std::unique_ptr<IMidiDriver> own;
+    if (!d->midiDrv && !DriverRegistry::midi().empty()) own = DriverRegistry::midi().front().factory();
+    if (IMidiDriver* m = d->midiDrv ? d->midiDrv.get() : own.get()) for (auto& p : m->listPorts()) {
+      if (p.name.find("OpenStudio") != std::string::npos) continue;  // our own
+      if (p.isInput && d->midiDrv) d->midiDrv->openInput(p.id);
+      r["ports"].push_back({{"id", p.id}, {"name", p.name}, {"input", p.isInput}});
+    }
+    return r.dump();
+  }
   if (op == "setMidiClock") {  // drvMx, not ctlMx (openOutput takes the MIDI hub lock); port before enabling
     std::lock_guard<std::mutex> l(d->drvMx);
     if (c.contains("port")) d->midiClockPort = str("port");
@@ -768,7 +780,7 @@ bool Engine::start(const std::string& cfgText) {
     if (d->midiDrv) {
       Impl* dp = d.get();
       d->midiDrv->setInputCallback([dp](const std::string& port, const uint8_t* b, size_t n, int64_t ts) { dp->onMidiInput(port, b, n, ts); });
-      for (auto& p : d->midiDrv->listPorts()) if (p.isInput) d->midiDrv->openInput(p.id);
+      for (auto& p : d->midiDrv->listPorts()) if (p.isInput && p.name.find("OpenStudio") == std::string::npos) d->midiDrv->openInput(p.id);
       if (!d->midiClockPort.empty()) d->midiDrv->openOutput(d->midiClockPort);  // setMidiClock before start
     }
   }

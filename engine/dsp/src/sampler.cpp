@@ -73,9 +73,9 @@ class Sampler : public InstBase, public SampleLoadable {
   }
   bool loadSound(int slot, const std::string& path) override {
     if (slot) return false;
-    if (!path.empty()) return loadFile(path);
-    { std::lock_guard<std::mutex> g(mu_); path_.clear(); }
-    sf2Pending_.store(false); swap(new Patch); useSf2_ = false; return true;
+    if (!path.empty() && loadFile(path)) return true;
+    { std::lock_guard<std::mutex> g(mu_); if (!path.empty() && path_.empty()) return false; path_.clear(); }
+    sf2Pending_.store(false); swap(new Patch); useSf2_ = false; return path.empty();
   }
   // Single-sample convenience for hosts/tests: maps across [lo,hi] with the given root.
   void setSampleMap(const float* interleaved, int frames, int ch, double sr, int root, int lo = 0, int hi = 127) {
@@ -150,8 +150,13 @@ class DrumMachine : public InstBase, public PadLoadable {
   bool loadFile(const std::string& path) { return loadPadSample(0, path); }
   bool loadPadSample(int pad, const std::string& path) override { if (pad < 0 || pad >= NP) return false; auto s = std::make_shared<Sample>(); if (!loadSample(path, *s)) return false; { std::lock_guard<std::mutex> g(mu_); pending_[pad] = own_[pad] = s; } pendingFlag_.store(true); return true; }
   bool loadSound(int pad, const std::string& path) override {
-    if (!path.empty()) return loadPadSample(pad, path);
     if (pad < 0 || pad >= NP) return false;
+    if (!path.empty()) {
+      if (loadPadSample(pad, path)) return true;
+      static const auto none = std::make_shared<Sample>();  // no frames: the pad is silent, it does not go back to its built-in sound
+      if (own_[pad] != none) { { std::lock_guard<std::mutex> g(mu_); pending_[pad] = own_[pad] = none; } pendingFlag_.store(true); }
+      return false;
+    }
     auto s = synth(pad); { std::lock_guard<std::mutex> g(mu_); pending_[pad] = s; own_[pad].reset(); } pendingFlag_.store(true); return true; }
   void onPrepare() override { for (int i = 0; i < NP; ++i) smp_[i] = own_[i] ? own_[i] : synth(i); for (auto& v : v_) v.on = false; }
  protected:

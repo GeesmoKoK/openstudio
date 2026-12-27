@@ -1,7 +1,11 @@
 #include "score.h"
 
+#include <QBuffer>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QPainterPath>
+#include <QPdfWriter>
+#include <QSaveFile>
 #include <map>
 #include "session.h"
 
@@ -149,6 +153,7 @@ class ScoreView : public View {
   std::vector<Head> heads_;
   std::vector<Slot> slots_;
   std::string grab_;
+  bool print_ = false;
   int startStep_ = 0;
   double pressY_ = 0;
   json base_;
@@ -162,6 +167,7 @@ class ScoreView : public View {
     g.translate(x, bottom - line * sp_);
     g.scale(sp_, sp_);
     g.setPen(pen);
+    g.setBrush(Qt::NoBrush);  // the notes before it left theirs
     if (c == 0) {
       QPainterPath p({.35, .55});
       p.cubicTo(-.45, .55, -.5, -.6, .4, -.62); p.cubicTo(1.55, -.6, 1.5, 1.05, .25, 1.05); p.cubicTo(-1.35, 1.05, -1.4, -.8, -.35, -1.75);
@@ -199,11 +205,15 @@ class ScoreView : public View {
     heads_.clear(); slots_.clear();
     const json *m = s_->source(), *c = s_->clipJson();
     if (!m || !c) { g.setPen(ink()); g.drawText(rect(), Qt::AlignCenter, "Open an event with notes to see its score"); return; }
+    total_ = draw(g, width(), 5 * sp_ - scroll_, {}) + scroll_;
+  }
+  // Draws the part in lines as wide as `wide`, the first staff at y; `place` may move a line, given its place and height, to another page.
+  double draw(QPainter& g, double wide, double y, const std::function<double(double, double)>& place) {
+    const json *m = s_->source(), *c = s_->clipJson();
     const double cs = clipStartQn(s_->ctx, *c), ce = cs + clipLengthQn(s_->ctx, *c), u = sp_;
     const Score sc = engrave(s_->p(), *m, s_->origin(), cs, ce);
-    if (sc.measures.empty()) return;
-    const double left = 34, right = width() - 14, gap = 6 * u, sysH = sc.staves == 2 ? 4 * u * 2 + gap + 9 * u : 4 * u + 9 * u;
-    double y = 5 * u - scroll_;
+    if (sc.measures.empty()) return y;
+    const double left = 34, right = wide - 14, gap = 6 * u, sysH = sc.staves == 2 ? 4 * u * 2 + gap + 9 * u : 4 * u + 9 * u;
     // measure widths from their densest staff
     auto width1 = [&](const ScoreMeasure& me) { size_t n = 1; for (auto& s0 : me.staff) n = std::max(n, s0.size()); return std::max(7 * u, double(n) * 3.1 * u + 2 * u); };
     size_t i = 0;
@@ -215,6 +225,7 @@ class ScoreView : public View {
       while (j < sc.measures.size() && (j == i || need + width1(sc.measures[j]) < right - left - head)) need += width1(sc.measures[j++]);
       const double stretch = j == sc.measures.size() ? std::min(1.6, (right - left - head) / need) : (right - left - head) / need;
       const double lineEnd = left + head + need * stretch;
+      if (place) y = place(y, sysH);
       for (int st = 0; st < sc.staves; ++st) {
         const double bottom = y + 4 * u + st * (4 * u + gap);
         const int clef = sc.clef[st];
@@ -257,7 +268,41 @@ class ScoreView : public View {
       y += sysH;
       i = j;
     }
-    total_ = y + scroll_;
+    return y;
+  }
+  QString savePdf(const QString& file) override {
+    if (!s_->source() || !s_->clipJson()) return "Open an event with notes first";
+    QByteArray bytes;
+    QBuffer out(&bytes);
+    out.open(QIODevice::WriteOnly);
+    QPdfWriter pdf(&out);
+    pdf.setResolution(144);
+    pdf.setPageSize(QPageSize(QLocale().measurementSystem() == QLocale::ImperialUSSystem ? QPageSize::Letter : QPageSize::A4));
+    pdf.setPageMargins(QMarginsF(12, 14, 12, 14), QPageLayout::Millimeter);
+    const QString part = jq(*s_->track(), "name"), name = jq(*s_->clipJson(), "name").isEmpty() ? part : jq(*s_->clipJson(), "name");
+    pdf.setTitle(name);
+    pdf.setCreator("OpenStudio");
+    QPainter g;
+    if (!g.begin(&pdf)) return "The page could not be drawn";
+    g.setRenderHint(QPainter::Antialiasing);
+    const double was = std::exchange(sp_, 10.0), w = pdf.width(), h = pdf.height();
+    print_ = true;
+    auto put = [&](double y, int px, int align, const QString& t) { QFont f("serif"); f.setPixelSize(px); g.setFont(f); g.setPen(ink()); g.drawText(QRectF(0, y, w, px * 1.5), align, g.fontMetrics().elidedText(t, Qt::ElideRight, int(w))); };
+    int page = 1;
+    auto number = [&] { put(h - 24, 16, Qt::AlignHCenter, QString::number(page)); };
+    put(0, 34, Qt::AlignHCenter, name);
+    if (part != name) put(54, 20, Qt::AlignLeft, part);
+    number();
+    draw(g, w, 90 + 5 * sp_, [&](double y, double line) {
+      if (y - 5 * sp_ + line <= h - 30) return y;
+      pdf.newPage(); ++page; number();
+      return 5 * sp_;
+    });
+    g.end();
+    print_ = false; sp_ = was;
+    update();  // the places of the notes are those of the screen again
+    QSaveFile f(file);
+    return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size() && f.commit() ? QString() : f.errorString();
   }
   void arc(QPainter& g, QPointF a, QPointF b, bool up) const {
     const double h = (up ? -1 : 1) * sp_ * .9;
@@ -290,7 +335,7 @@ class ScoreView : public View {
         side = h.step - prev == 1 ? !side : false;  // seconds sit on opposite sides of the stem
         prev = h.step;
         const double hx = x + (side ? 1.15 * u * (dirUp ? 1 : -1) : 0), hy = Y(h.step);
-        const bool sel = s_->sel.count(h.id);
+        const bool sel = !print_ && s_->sel.count(h.id);
         const QColor col = sel ? theme::accent.darker(110) : ink();
         g.save(); g.translate(hx, hy); g.rotate(-18);
         g.setPen(QPen(col, u * .16)); g.setBrush(e.base >= 4 ? QBrush(col) : QBrush(Qt::NoBrush));
