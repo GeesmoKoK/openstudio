@@ -502,7 +502,7 @@ void Strip::sync(const json& p, bool force) {
   shown_ = std::move(key);
   name_ = jq(*t, "name", kind == "MAIN" ? "Main" : "");
   col_ = colorOf(*t);
-  setToolTip(name_);
+  setToolTip(plain(name_));
   if (in_) {
     const json& in = jo(*t, "input");
     const std::string k = js(in, "kind", "NONE");
@@ -546,7 +546,7 @@ void Strip::sync(const json& p, bool force) {
     for (const auto& i : ja(*t, "groupIds")) for (const auto& x : ja(p, "groups")) if (x.value("id", json()) == i) g << jq(x, "name");
     for (const auto& i : ja(*t, "vcaIds")) if (i.is_string()) if (const json* x = Doc::track(p, i.get<std::string>())) g << jq(*x, "name");
     group_->setText(g.isEmpty() ? QString("Group") : fontMetrics().elidedText(g.join(","), Qt::ElideRight, 32));
-    group_->setToolTip(g.isEmpty() ? "Groups and VCAs" : "Follows: " + g.join(", "));
+    group_->setToolTip(g.isEmpty() ? "Groups and VCAs" : plain("Follows: " + g.join(", ")));
   }
   update();
 }
@@ -672,7 +672,7 @@ void Overview::show(const std::string& id, const json& p) {
   shownId = id;
   while (QLayoutItem* i = row_->takeAt(0)) { if (i->widget()) { i->widget()->hide(); i->widget()->deleteLater(); } delete i; }
   const QColor col = colorOf(*t);
-  auto label = [&](Card* c, const QString& s) { auto* l = new QLabel(s, c); l->setWordWrap(true); l->setStyleSheet("color:" + theme::dim.name()); c->body->addWidget(l); };
+  auto label = [&](Card* c, const QString& s) { auto* l = new QLabel(c); l->setTextFormat(Qt::PlainText); l->setText(s); l->setWordWrap(true); l->setStyleSheet("color:" + theme::dim.name()); c->body->addWidget(l); };
   auto button = [&](Card* c, const QString& s, auto fn) { auto* b = new QToolButton(c); b->setText(s); b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); c->body->addWidget(b); connect(b, &QToolButton::clicked, c, [fn, b] { fn(b->mapToGlobal(QPoint(0, b->height()))); }); return b; };
   Console* con = con_;
   const std::string kind = mix::kindOf(*t);

@@ -1,6 +1,7 @@
 // Right panel: instruments, effects, files and the session pool, all searchable and draggable.
 #include "ui/mixer/plugin_editor.h"
 #include "ui/theme.h"
+#include <QTextDocument>
 #include <filesystem>
 #include <QDesktopServices>
 #include <QInputDialog>
@@ -445,7 +446,7 @@ class Browser : public QWidget {
       const bool there = QFileInfo(path).isReadable();
       auto* i = new QTreeWidgetItem(pool_, {(jx::q(x, "name").isEmpty() ? QFileInfo(path).fileName() : jx::q(x, "name")) + (there ? QString() : tr("  (missing)"))});
       i->setIcon(0, icon("audio"));
-      i->setToolTip(0, path);
+      i->setToolTip(0, Qt::mightBeRichText(path) ? "<span>" + path.toHtmlEscaped() + "</span>" : path);
       i->setData(0, Qt::UserRole, QString::fromStdString(json{{"type", "source"}, {"id", jx::s(x, "id")}}.dump()));
       i->setData(0, Qt::UserRole + 1, jx::q(x, "id"));
     }

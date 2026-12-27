@@ -506,7 +506,7 @@ class PluginEditor : public QWidget {
       if (now.size() < 2) return;
       for (const auto& o : now) {
         const QString id = q(o[0].get<std::string>());
-        auto* b = new ChainButton(this); b->place = chain->count() + 1; b->setStyleSheet("padding:3px 4px"); b->setMinimumWidth(28); b->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed); b->setToolTip(q(o[1].get<std::string>())); b->setObjectName("chain." + id); b->setText(q(o[1].get<std::string>()).replace("&", "&&")); b->setCheckable(true); b->setChecked(s(id) == fx_);
+        auto* b = new ChainButton(this); b->place = chain->count() + 1; b->setStyleSheet("padding:3px 4px"); b->setMinimumWidth(28); b->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed); b->setToolTip(plain(q(o[1].get<std::string>()))); b->setObjectName("chain." + id); b->setText(q(o[1].get<std::string>()).replace("&", "&&")); b->setCheckable(true); b->setChecked(s(id) == fx_);
         connect(b, &QToolButton::clicked, this, [this, b, id] { b->setChecked(s(id) == fx_); if (s(id) == fx_) return; if (show_) show_(id); else emit ctx_->openPlugin(q(track_), id); });
         chain->addWidget(b);
       }
@@ -515,7 +515,7 @@ class PluginEditor : public QWidget {
     auto* bar = new QHBoxLayout; bar->setSpacing(4);
     power_ = new Toggle("", theme::play, this); power_->setIconKind(Ico::Power); power_->setObjectName("power"); power_->setAccessibleName("Active"); power_->setFixedSize(26, 22);
     connect(power_, &QAbstractButton::clicked, this, [this] { bypass(); });
-    title_ = new QLabel; title_->setStyleSheet("font-weight:bold;font-size:13px");
+    title_ = new QLabel; title_->setTextFormat(Qt::PlainText); title_->setStyleSheet("font-weight:bold;font-size:13px");
     preset_ = new QComboBox; preset_->setObjectName("preset"); preset_->setMinimumWidth(140); preset_->setAccessibleName("Preset");
     connect(preset_, &QComboBox::activated, this, [this](int i) { loadPreset(i); });
     bar->addWidget(power_); bar->addWidget(title_); bar->addSpacing(8); bar->addWidget(preset_);
@@ -553,7 +553,7 @@ class PluginEditor : public QWidget {
     if (pid_ == "sonora.sampler" || pid_ == "sonora.drums") {
       setAcceptDrops(true);
       auto* h = new QHBoxLayout; h->setSpacing(6);
-      sound_ = new QLabel; sound_->setObjectName("sound"); h->addWidget(sound_, 1);
+      sound_ = new QLabel; sound_->setTextFormat(Qt::PlainText); sound_->setObjectName("sound"); h->addWidget(sound_, 1);
       auto* load = new QToolButton(this); load->setText("Load sound..."); load->setObjectName("loadSound"); h->addWidget(load);
       connect(load, &QToolButton::clicked, this, [this] {
         const QString f = QFileDialog::getOpenFileName(this, "Load sound", QSettings().value("browserDir").toString(), QString("Sounds (%1)").arg(sounds().join(' ')));

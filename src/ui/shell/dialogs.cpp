@@ -836,6 +836,7 @@ QDialog* createFreeze(ArrangeState* s, QWidget* parent, const QStringList& track
   tail->setSuffix(" s");
   tail->setValue(q.value("freezeTail", 10).toDouble());
   auto* name = new QLabel;
+  name->setTextFormat(Qt::PlainText);
   f->addRow(name, tail);
   auto label = [=] { name->setText(autoTail->isChecked() ? QObject::tr("Longest tail") : QObject::tr("Tail")); };
   QObject::connect(autoTail, &QCheckBox::toggled, d, label);

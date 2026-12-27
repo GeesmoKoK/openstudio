@@ -1,5 +1,6 @@
 // Small painted controls and helpers shared by the console, the plug-in editor and the event editors.
 #pragma once
+#include <QTextDocument>
 #include <QAbstractButton>
 #include <QIcon>
 #include <QKeyEvent>
@@ -27,6 +28,7 @@ const json& jo(const json& o, const char* k);  // object or an empty one
 json& arr(json& o, const char* k);             // creates the array when missing
 json& obj(json& o, const char* k);             // creates the object when missing
 inline std::string s(const QString& q) { return q.toStdString(); }
+inline QString plain(const QString& t) { return Qt::mightBeRichText(t) ? "<span>" + t.toHtmlEscaped() + "</span>" : t; }  // a name from a session, for a tooltip: never markup
 inline QString q(const std::string& x) { return QString::fromStdString(x); }
 
 // ---- levels

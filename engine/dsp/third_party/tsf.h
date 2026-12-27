@@ -705,6 +705,18 @@ static void tsf_region_envtosecs(struct tsf_envelope* p, TSF_BOOL sustainIsGain)
 	else p->sustain = 1.0f - (p->sustain / 1000.0f);
 }
 
+// OpenStudio: a file can come from anywhere, so every index in it is checked before it is followed.
+static int tsf_hydra_valid(const struct tsf_hydra *h)
+{
+	int i;
+	if (h->phdrNum < 1 || h->pbagNum < 1 || h->instNum < 1 || h->ibagNum < 1) return 0;
+	for (i = 0; i != h->phdrNum; i++) if (h->phdrs[i].presetBagNdx >= h->pbagNum || (i && h->phdrs[i].presetBagNdx < h->phdrs[i-1].presetBagNdx)) return 0;
+	for (i = 0; i != h->pbagNum; i++) if (h->pbags[i].genNdx > h->pgenNum || (i && h->pbags[i].genNdx < h->pbags[i-1].genNdx)) return 0;
+	for (i = 0; i != h->instNum; i++) if (h->insts[i].instBagNdx >= h->ibagNum || (i && h->insts[i].instBagNdx < h->insts[i-1].instBagNdx)) return 0;
+	for (i = 0; i != h->ibagNum; i++) if (h->ibags[i].instGenNdx > h->igenNum || (i && h->ibags[i].instGenNdx < h->ibags[i-1].instGenNdx)) return 0;
+	return 1;
+}
+
 static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int fontSampleCount)
 {
 	enum { GenInstrument = 41, GenKeyRange = 43, GenVelRange = 44, GenSampleID = 53 };
@@ -747,7 +759,7 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 				if (ppgen->genOper == GenKeyRange) { plokey = ppgen->genAmount.range.lo; phikey = ppgen->genAmount.range.hi; continue; }
 				if (ppgen->genOper == GenVelRange) { plovel = ppgen->genAmount.range.lo; phivel = ppgen->genAmount.range.hi; continue; }
 				if (ppgen->genOper != GenInstrument) continue;
-				if (ppgen->genAmount.wordAmount >= hydra->instNum) continue;
+				if (ppgen->genAmount.wordAmount >= hydra->instNum - 1) continue; // the last one only ends the list
 				pinst = hydra->insts + ppgen->genAmount.wordAmount;
 				for (pibag = hydra->ibags + pinst->instBagNdx, pibagEnd = hydra->ibags + pinst[1].instBagNdx; pibag != pibagEnd; pibag++)
 				{
@@ -786,7 +798,7 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 				{
 					struct tsf_region instRegion;
 					tsf_u16 whichInst = ppgen->genAmount.wordAmount;
-					if (whichInst >= hydra->instNum) continue;
+					if (whichInst >= hydra->instNum - 1) continue;
 
 					tsf_region_clear(&instRegion, TSF_FALSE);
 					pinst = &hydra->insts[whichInst];
@@ -800,6 +812,7 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 							if (pigen->genOper == GenSampleID)
 							{
 								struct tsf_hydra_shdr* pshdr;
+								if (pigen->genAmount.wordAmount >= hydra->shdrNum || region_index >= preset->regionNum) continue;
 
 								//preset region key and vel ranges are a filter for the zone regions
 								if (zoneRegion.hikey < presetRegion.lokey || zoneRegion.lokey > presetRegion.hikey) continue;
@@ -834,6 +847,10 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 								if (zoneRegion.end && zoneRegion.end < fontSampleCount) zoneRegion.end++;
 								else zoneRegion.end = fontSampleCount;
 
+								// The renderer reads one sample past the position it is at.
+								if (zoneRegion.end > fontSampleCount - 1) zoneRegion.end = fontSampleCount - 1;
+								if (zoneRegion.loop_end > fontSampleCount - 1) zoneRegion.loop_end = fontSampleCount - 1;
+								if (zoneRegion.offset > zoneRegion.end) zoneRegion.offset = zoneRegion.end;
 								preset->regions[region_index] = zoneRegion;
 								region_index++;
 								hadSampleID = 1;
@@ -860,6 +877,7 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 			if (ppbag == hydra->pbags + pphdr->presetBagNdx && !hadGenInstrument)
 				globalRegion = presetRegion;
 		}
+		preset->regionNum = region_index; // fewer than counted when an inherited range leaves some out
 	}
 	return 1;
 }
@@ -1389,6 +1407,7 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 						hydra.chunkName##Num = num; \
 						hydra.chunkName##s = (struct tsf_hydra_##chunkName*)TSF_MALLOC(num * sizeof(struct tsf_hydra_##chunkName)); \
 						if (!hydra.chunkName##s) goto out_of_memory; \
+						TSF_MEMSET(hydra.chunkName##s, 0, num * sizeof(struct tsf_hydra_##chunkName)); \
 						for (i = 0; i < num; ++i) tsf_hydra_read_##chunkName(&hydra.chunkName##s[i], stream); \
 					}
 				enum
@@ -1425,6 +1444,7 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 	{
 		//if (e) *e = TSF_INVALID_INCOMPLETE;
 	}
+	else if (!tsf_hydra_valid(&hydra)) {}
 	else if (!rawBuffer && !floatBuffer)
 	{
 		//if (e) *e = TSF_INVALID_NOSAMPLEDATA;

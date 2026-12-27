@@ -64,6 +64,11 @@ void test_sampler() {
     p->reset(); Buf e = play(*p, {non(30)}, 20000); CHECK(rms(e.d[0], 0, 20000) < 1e-5, "key-switch region silent without switch"); p->reset(); Buf g = play(*p, {non(12), non(30, 100, 500)}, 20000); CHECK(rms(g.d[0], 5000, 20000) > 0.01, "key switch enables region"); }
   { auto sf = makeSf2(s, sr, 69); FILE* f = fopen("/tmp/sonora_t.sf2", "wb"); fwrite(sf.data(), 1, sf.size(), f); fclose(f); auto p = mk("sonora.sampler"); auto* sl = dynamic_cast<SampleLoadable*>(p.get()); bool ok = sl->loadFile("/tmp/sonora_t.sf2"); CHECK(ok, "SF2 load (TinySoundFont)");
     if (ok) { Buf b = play(*p, {non(81)}, 40000); double f0 = yinHz(b.d[0], 10000, 200, 2000); CHECK(std::fabs(f0 - 880) < 8 && rms(b.d[0], 10000, 30000) > 0.01, "SF2 note 81 -> %f", f0); } }
+  { // damaged files are refused or play something, and never take the program with them
+    auto sf = makeSf2(std::vector<float>(s.begin(), s.begin() + 200), sr, 69); uint32_t seed = 7; int loaded = 0;
+    for (int k = 0; k < 400; ++k) { auto bad = sf; for (int n = 0; n < 1 + k % 4; ++n) { seed = seed * 1664525u + 1013904223u; bad[(seed >> 8) % bad.size()] = uint8_t(k % 2 ? 0xff : seed >> 24); } if (k % 10 == 9) bad.resize(bad.size() * (k % 7 + 1) / 8);
+      FILE* f = fopen("/tmp/sonora_t_bad.sf2", "wb"); fwrite(bad.data(), 1, bad.size(), f); fclose(f); auto p = mk("sonora.sampler"); if (p->loadSound(0, "/tmp/sonora_t_bad.sf2")) { ++loaded; play(*p, {non(81)}, 2000); } }
+    remove("/tmp/sonora_t_bad.sf2"); CHECK(loaded > 50 && loaded < 400, "damaged SF2: %d of 400 load", loaded); }
   { // state roundtrip restores the loaded file
     auto p = mk("sonora.sampler"); dynamic_cast<SampleLoadable*>(p.get())->loadFile("/tmp/sonora_t_a440.wav"); size_t n = p->saveState(nullptr, 0); std::vector<uint8_t> st(n); p->saveState(st.data(), n); auto q = mk("sonora.sampler"); CHECK(q->loadState(st.data(), n), "state"); Buf b = play(*q, {non(60)}, 20000); CHECK(rms(b.d[0], 5000, 20000) > 0.05, "sampler state restores sample"); }
   { auto p = mk("sonora.drums"); auto* pl = dynamic_cast<PadLoadable*>(p.get()); CHECK(pl && pl->loadPadSample(1, "/tmp/sonora_t_a440.wav"), "load pad sample"); Buf b = play(*p, {non(37)}, 20000); double f = yinHz(b.d[0], 6000, 100, 2000); CHECK(std::fabs(f - 440) < 4, "pad sample plays %f", f); }

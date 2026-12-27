@@ -133,6 +133,7 @@ class Inspector : public QScrollArea {
   }
   QFormLayout* section(QVBoxLayout* v, const QString& title) {
     auto* l = new QLabel(title);
+    l->setTextFormat(Qt::PlainText);
     l->setObjectName("section");
     l->setContentsMargins(0, 8, 0, 0);
     v->addWidget(l);
