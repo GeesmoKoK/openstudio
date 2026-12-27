@@ -133,6 +133,7 @@ struct SendNode {
   int target = -1;           // node index, -1 = hardware
   int point = 2;             // 0 PRE_FX, 1 PRE_FADER, 2 POST_FADER
   bool sidechain = false, phase = false, audio = true, midi = false;
+  bool followPan = false;    // panned like the channel, wherever it is tapped
   int srcStart = 0, srcCount = -1, dstStart = 0, hwStart = 0;
   int midiSrcCh = 0, midiDstCh = 0;
   DelayLine pdc;
@@ -169,6 +170,8 @@ struct Node {
   int hwOutStart = 0;
   int inKind = 0;                 // 0 none, 1 audio hw, 2 midi dev, 3 midi all, 4 track
   int hwInStart = 0, hwInCount = 0;
+  int srcNode = -1;               // inKind 4: the channel that is recorded and monitored
+  DelayLine srcPdc;
   std::string midiDev;
   int midiInCh = 0;               // 0 = all
   int midiChannelMask = 0;

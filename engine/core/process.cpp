@@ -145,12 +145,12 @@ void Engine::Impl::doSends(Graph& g, Node& nd, int point, int n) {
   for (auto& s : nd.sends) {
     if (s.point != point) continue;
     double lvl = s.rt->level.get(), pn = s.rt->pan.get();
-    bool mute = s.rt->mute.load(std::memory_order_relaxed);
+    bool mute = s.rt->mute.load(std::memory_order_relaxed), follow = s.followPan;
     for (auto& a : nd.autos) {
       if (a.index < 0 || &nd.sends[a.index] != &s) continue;
       double p = posArr[0];
       if (a.type == AutoTarget::SendLevel) lvl = autoVal(a, p, lvl, rolling);
-      else if (a.type == AutoTarget::SendPan) pn = autoVal(a, p, pn, rolling);
+      else if (a.type == AutoTarget::SendPan) { pn = autoVal(a, p, pn, rolling); follow &= a.mode == AutoMode::Off; }
       else if (a.type == AutoTarget::SendMute) mute = autoVal(a, p, mute, rolling) > 0.5;
     }
     if (mute) continue;
@@ -183,12 +183,28 @@ void Engine::Impl::doSends(Graph& g, Node& nd, int point, int n) {
     // copy + gain/pan into scratch, PDC, then accumulate
     int och = (cn == 1 && (dstCh >= 2 || !dst)) ? 2 : cn;
     float gl = 1, gr = 1;
+    double chanR = nd.rt->panR.get(), wide = nd.rt->width.get();
+    if (follow) {  // after the fader the pan is in the signal already
+      pn = point == 2 ? 0 : nd.rt->pan.get();
+      if (point < 2) for (auto& a : nd.autos) {
+        if (a.type == AutoTarget::Pan) pn = autoVal(a, posArr[0], pn, rolling);
+        else if (a.type == AutoTarget::PanR) chanR = autoVal(a, posArr[0], chanR, rolling);
+        else if (a.type == AutoTarget::Width) wide = autoVal(a, posArr[0], wide, rolling);
+      }
+    }
     if (cn == 1 && och == 2) panGains(g.panLaw, (float)pn, gl, gr);
     else if (och >= 2) { gl = pn > 0 ? (float)(1 - pn) : 1.f; gr = pn < 0 ? (float)(1 + pn) : 1.f; }
     for (int c = 0; c < och; ++c) {
       const float* src = nd.b[c0 + (cn == 1 ? 0 : c)];
       float gg = g0 * (c == 0 ? gl : c == 1 ? gr : 1.f);
       for (int i = 0; i < n; ++i) sp[c][i] = src[i] * gg;
+    }
+    if (follow && point < 2 && cn >= 2 && (nd.panMode == 1 || nd.panMode == 2 || nd.panMode == 4)) {  // the other pan modes mix left and right
+      float ll = .5f, lr = .5f, rl = .5f, rr = .5f;  // from left to left, from right to left...
+      if (nd.panMode == 1) { ll = rr = .5f * (1 + (float)wide); lr = rl = .5f * (1 - (float)wide); }
+      if (nd.panMode == 2) { panGains(g.panLaw, (float)pn, ll, rl); panGains(g.panLaw, (float)chanR, lr, rr); gl = gr = 1; }
+      const float *l = nd.b[c0], *r = nd.b[c0 + 1];
+      for (int i = 0; i < n; ++i) { sp[0][i] = (l[i] * ll + r[i] * lr) * gl * g0; sp[1][i] = (l[i] * rl + r[i] * rr) * gr * g0; }
     }
     if (!s.sidechain && (nd.route0 != 1 || nd.route1 != 1) && !(s.target >= 0 && g.audible[s.target] == 2))
       for (int c = 0; c < och; ++c) for (int i = 0; i < n; ++i) sp[c][i] *= nd.route0 + (nd.route1 - nd.route0) * float(i + 1) / float(n);
@@ -201,6 +217,13 @@ void Engine::Impl::doSends(Graph& g, Node& nd, int point, int n) {
       }
     }
   }
+}
+
+// What the source channel of a track gives, in as many channels as the track has.
+void Engine::Impl::sourceBlock(Graph& g, const Node& nd, float** to, int n) {
+  const Node& s = g.nodes[nd.srcNode];
+  for (int c = 0; c < nd.nch; ++c)
+    for (int i = 0; i < n; ++i) to[c][i] = nd.nch == 1 && s.outCh > 1 ? .5f * (s.b[0][i] + s.b[1][i]) : c < 2 ? s.b[std::min(c, s.outCh - 1)][i] : 0.f;
 }
 
 void Engine::Impl::runFxRange(Graph& g, Node& nd, int pos, int n, TransportInfo& ti, MidiBuf& mi, MidiBuf& mo) {
@@ -320,6 +343,13 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
       if (const int hc = nd.hwInStart + c; hc < nIn && in[hc]) for (int i = 0; i < n; ++i) unheard[c] = std::max(unheard[c], std::fabs(in[hc][i]));
   if (nd.hwInCount == 1) unheard[1] = unheard[0];
   if (nd.inLatency > 0) nd.ownPdc.process(nd.b, n);
+  if (nd.inKind == 4 && nd.srcNode >= 0 && (monitorIn || armed)) {  // another channel, after its fader; it comes earlier in the order
+    sourceBlock(g, nd, sp, n);
+    if (monitorIn) {
+      if (nd.srcPdc.delay > 0) nd.srcPdc.process(sp, n);
+      for (int c = 0; c < std::min(ch, 2); ++c) for (int i = 0; i < n; ++i) nd.b[c][i] += sp[c][i];
+    } else for (int c = 0; c < std::min(ch, 2); ++c) for (int i = 0; i < n; ++i) unheard[c] = std::max(unheard[c], std::fabs(sp[c][i]));
+  }
   // bus inputs (already latency aligned by senders)
   for (int c = 0; c < ch; ++c) for (int i = 0; i < n; ++i) nd.b[c][i] += nd.in[c][i];
 
@@ -655,6 +685,8 @@ void Engine::Impl::recordBlock(Graph& g, const float* const* in, int nIn, int n)
         src[c] = hc < nIn ? in[hc] : nullptr;
       }
     }
+    const bool channel = !useOut && nd.inKind == 4 && nd.srcNode >= 0;
+    if (channel) { sourceBlock(g, nd, wp, n); for (int c = 0; c < std::min(ch, nd.nch); ++c) src[c] = wp[c]; }
     // pre-record ring (interleaved)
     int64_t preCap = rt.preRec.empty() ? 0 : (int64_t)(rt.preRec.size() / ch);
     if (preCap > 0 && !midiTrack && !rt.recActive) {
@@ -682,6 +714,7 @@ void Engine::Impl::recordBlock(Graph& g, const float* const* in, int nIn, int n)
         RtEvent e; e.type = RtEvent::RecStart; e.ptr = &rt; e.frame = rt.capturePushed; e.t = posArr[i] - pre;
         e.a = midiTrack ? 1 : 0;
         e.b = nd.recMode == 1 ? 1 : nd.recMode == 2 ? 2 : 0;  // OUTPUT / OUTPUT_LATENCY_COMP: no device latency
+        if (channel) { const Node& s = g.nodes[nd.srcNode]; e.b = 3; e.c = s.outTarget == -2 && nd.srcNode != g.master ? std::max(s.outLatency, g.masterLatency) : s.outLatency; }  // late by the plug-ins before it, not by the device
         e.abs = rtFrames + i;
         recEvents.push(e);
         rt.recActive = true;
@@ -823,6 +856,7 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
       for (auto& s : nd.sends) if (s.target >= 0 && (g.audible[s.target] == 2 || (s.sidechain && g.audible[s.target]))) g.audible[k] = 2;
     }
     if (anySolo && g.audible[k]) for (auto& f : nd.fx) if (f.sidechainSrc >= 0 && !g.audible[f.sidechainSrc] && !f.rt->bypass.load(std::memory_order_relaxed)) g.audible[f.sidechainSrc] = 2;
+    if (anySolo && g.audible[k] && nd.inKind == 4 && nd.srcNode >= 0 && !g.audible[nd.srcNode]) g.audible[nd.srcNode] = 2;  // heard through the track that takes it in
     const float to = g.audible[k] == 2 ? 0.f : g.audible[k] ? 1.f : nd.route1;  // on its way to silence it stays as it was
     nd.route0 = nd.wasAudible ? nd.route1 : to;
     nd.route1 = to;

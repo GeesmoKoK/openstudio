@@ -237,9 +237,10 @@ QWidget* createMacroBar(ArrangeState* s, QWidget* parent) {
   auto* w = new QToolBar(QObject::tr("Macro bar"), parent);  // what does not fit goes behind its own arrow
   w->setObjectName("macroBar");
   w->setToolButtonStyle(Qt::ToolButtonTextOnly);
+  if (auto* more = w->findChild<QToolButton*>("qt_toolbar_ext_button")) { more->setIcon(icon("forward")); more->setStyleSheet("padding:0;margin:0;border:0"); more->setAccessibleName(QObject::tr("More macros")); }  // the arrow of the style is dark on dark
   auto fill = [s, w] {
     w->clear();
-    for (const Macro& m : loadMacros()) { const QString id = "macro." + m.id; w->addAction(m.name, w, [s, id] { s->ctx->run(id); })->setToolTip(m.name + (s->ctx->commands[id].key.isEmpty() ? QString() : " (" + s->ctx->commands[id].key.toString(QKeySequence::NativeText) + ')')); }
+    for (const Macro& m : loadMacros()) { const QString id = "macro." + m.id; w->addAction(QString(m.name).replace("&", "&&"), w, [s, id] { s->ctx->run(id); })->setToolTip(m.name + (s->ctx->commands[id].key.isEmpty() ? QString() : " (" + s->ctx->commands[id].key.toString(QKeySequence::NativeText) + ')')); }
     w->addAction(QObject::tr("Edit macros..."), w, [s] { s->ctx->run("tools.macros"); });
   };
   QObject::connect(s->ctx, &AppContext::commandsChanged, w, fill, Qt::QueuedConnection);  // not from inside the click of a button it would delete

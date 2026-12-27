@@ -192,7 +192,7 @@ class Panel : public QWidget {
     noteBar_ = new QWidget(this); noteBar_->setObjectName("noteBar");
     auto* h = new QHBoxLayout(noteBar_); h->setContentsMargins(theme::pad, 0, theme::pad, 3); h->setSpacing(4);
     settle_.setSingleShot(true); settle_.setInterval(500);
-    connect(&settle_, &QTimer::timeout, this, [this] { ctx_->doc->endMerge(); });
+    connect(&settle_, &QTimer::timeout, this, [this] { ctx_->doc->endMerge("note.field."); });
     which_ = new QLabel(noteBar_); which_->setMinimumWidth(78); h->addWidget(which_);
     auto add = [&](QWidget* w, const char* id, const char* text, int width) { w->setObjectName(id); w->setAccessibleName(QString("Note ") + QString(text).toLower()); w->setFixedWidth(width); w->setFocusPolicy(Qt::ClickFocus); h->addWidget(new QLabel(text, noteBar_)); h->addWidget(w); };
     auto place = [&](QLineEdit*& e, const char* id, const char* text, bool end) {

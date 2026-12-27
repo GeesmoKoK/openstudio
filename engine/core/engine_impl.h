@@ -258,6 +258,7 @@ struct Engine::Impl {
   void handleCmd(const TCmd& c);
   void locate(int64_t pos, int direction);
   void processNode(Graph& g, int idx, const float* const* in, int nIn, int n, bool rolling);
+  void sourceBlock(Graph& g, const Node& nd, float** to, int n);
   void runFxRange(Graph& g, Node& nd, int pos, int n, TransportInfo& ti, MidiBuf& mi, MidiBuf& mo);
   void doSends(Graph& g, Node& nd, int point, int n);
   void writeAutos(Node& nd, bool rolling);

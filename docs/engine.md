@@ -97,3 +97,8 @@ tempo automation lane, LFO/modulators, param links, sysex playback: not implemen
   `rebuild` (when it prepares) and every `loadProjectJson`, so a restart after a failed first start (or `setRouting` before
   the first load) recovers. Tests: `core_drivers` (order, explicit usb, no-stream error + auto-restart, restart after a failed
   start, rebuild-before-load disk thread, input levels + test tone).
+
+## Channels as inputs, sends that follow the pan
+`input: {kind: "TRACK", sourceTrackId}`: the track monitors and records that channel after its fader. Its takes come with
+`latencyCompensationFrames` = the latency of the source, not of the device. `sends[].followPan`: the send is panned like its channel at any tap
+point and its own `pan` is not used, unless `pan` of the send is automated.

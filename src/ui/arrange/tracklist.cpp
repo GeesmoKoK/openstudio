@@ -214,7 +214,7 @@ void TrackList::paintEvent(QPaintEvent* e) {
       if (const QRect in = input(r); !in.isEmpty()) {
         const QString code = ops::inputCode(t);
         QString now = tr("No input");
-        if (code != "NONE") { now = code; for (const auto& [n, c] : s->inputChoices(kind)) if (c == code) now = n; }
+        if (code != "NONE") { now = code; for (const auto& [n, c] : s->inputChoices(kind, r.track)) if (c == code) now = n; }
         g.setPen(Qt::NoPen); g.setBrush(bg); g.drawRoundedRect(in, radius, radius);
         g.setBrush(dim); const QPointF c(in.right() - 7, in.center().y() + .5); g.drawPolygon(QPolygonF{{c.x() - 3, c.y() - 1.5}, {c.x() + 3, c.y() - 1.5}, {c.x(), c.y() + 2.5}}); g.setBrush(Qt::NoBrush);
         g.setPen(code == "NONE" ? dim : text);
@@ -300,11 +300,11 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
     auto* m = new QMenu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
     m->setObjectName("inputMenu");
-    for (const auto& [n, code] : s->inputChoices(kind)) {
-      QAction* a = m->addAction(n);
+    for (const auto& [n, code] : s->inputChoices(kind, r.track)) {
+      QAction* a = m->addAction(QString(n).replace("&", "&&"));
       a->setCheckable(true);
       a->setChecked(code.toStdString() == now);
-      connect(a, &QAction::triggered, this, [this, ids, code] { s->ctx->doc->edit(tr("Input"), [&](json& p) { for (const QString& k : ids) if (json* x = Doc::track(p, k.toStdString())) ops::setInput(*x, code); }); });
+      connect(a, &QAction::triggered, this, [this, ids, code] { s->ctx->doc->edit(tr("Input"), [&](json& p) { for (const QString& k : ids) if (json* x = Doc::track(p, k.toStdString()); x && s->canTake(k.toStdString(), code)) ops::setInput(*x, code); }); });
     }
     m->popup(mapToGlobal(in.bottomLeft()));
     return;

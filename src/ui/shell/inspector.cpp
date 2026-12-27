@@ -175,7 +175,7 @@ class Inspector : public QScrollArea {
     number(f, tr("Volume"), -100, 6, 1, .5, " dB", [=] { return toDb(jx::d(cur(), "volume", 1)); }, [this](double d) { editTrack(tr("Volume"), [&](json& k) { k["volume"] = fromDb(d); }, "ivol"); });
     number(f, tr("Pan"), -100, 100, 0, 5, "", [=] { return jx::d(cur(), "pan") * 100; }, [this](double d) { editTrack(tr("Pan"), [&](json& k) { k["pan"] = d / 100; }, "ipan"); });
     if (kind == "AUDIO" || kind == "INSTRUMENT" || kind == "MIDI") {
-      if (!jx::at(jx::at(t, "extra"), "frozen").is_object()) combo(f, tr("Input"), s_->inputChoices(kind), [=] { return ops::inputCode(cur()); }, [this](const QString& d) { editTrack(tr("Input"), [&](json& k) { ops::setInput(k, d); }); });
+      if (!jx::at(jx::at(t, "extra"), "frozen").is_object()) combo(f, tr("Input"), s_->inputChoices(kind, trackId_), [=] { return ops::inputCode(cur()); }, [this](const QString& d) { editTrack(tr("Input"), [&](json& k) { ops::setInput(k, d); }); });
       combo(f, tr("Tempo"), {{tr("Follow"), "follow"}, {tr("Stretch audio"), "stretch"}, {tr("Fixed in time"), "fixed"}}, [=] { return jx::q(jx::at(cur(), "extra"), "tempoMode", "follow"); },
             [this](const QString& d) {
               s_->ctx->doc->edit(tr("Tempo mode"), [&](json& p) {
@@ -269,7 +269,7 @@ class Inspector : public QScrollArea {
       connect(sa, &QPushButton::clicked, this, [this, sa] {
         QMenu m(sa);
         for (const json& o : jx::arr(p(), "tracks")) if (const std::string k = jx::s(o, "kind"); (k == "AUX" || k == "BUS") && jx::s(o, "id") != trackId_)
-          m.addAction(jx::q(o, "name"), this, [this, to = jx::s(o, "id")] { editTrack(tr("Add send"), [&](json& k) { jx::arr(k, "sends").push_back({{"id", newId("snd")}, {"targetTrackId", to}, {"level", 1.0}, {"point", "POST_FADER"}}); }); });
+          m.addAction(jx::q(o, "name"), this, [this, to = jx::s(o, "id")] { editTrack(tr("Add send"), [&](json& k) { jx::arr(k, "sends").push_back({{"id", newId("snd")}, {"targetTrackId", to}, {"level", 1.0}, {"point", "POST_FADER"}, {"followPan", true}}); }); });
         if (m.isEmpty()) m.addAction(tr("Add an effects channel first"), this, [this] { s_->ctx->run("track.addFx"); });
         m.exec(sa->mapToGlobal(QPoint(0, sa->height())));
       });

@@ -2,6 +2,7 @@
 #include "format/interchange.h"
 #include "sonora/dsp_api.h"
 #include "ui/editors/audio_ops.h"
+#include "ui/mixer/mixer_ops.h"
 #include <QTemporaryDir>
 #include <QSaveFile>
 #include <QProcess>
@@ -238,12 +239,19 @@ void ArrangeState::quantizeClips(const ops::Ids& ids, double strength) {
     ctx->doc->edit(tr("Quantize"), [&](json& p) { ops::quantize(p, ids, ctx->gridQn, strength, swing, TimeMap(p), [this](const json& c) { return hits_.value(fileOf(c)); }); });
   });
 }
-QList<std::pair<QString, QString>> ArrangeState::inputChoices(const std::string& kind) const {
+bool ArrangeState::canTake(const std::string& track, const QString& code) const {
+  if (!code.startsWith("ch:")) return true;
+  const std::string from = code.mid(3).toStdString();
+  return from != track && !mix::feeds(p(), track, from);
+}
+QList<std::pair<QString, QString>> ArrangeState::inputChoices(const std::string& kind, const std::string& track) const {
   QList<std::pair<QString, QString>> in{{tr("None"), "NONE"}};
   if (kind != "AUDIO") return in << std::pair{tr("All MIDI inputs"), QStringLiteral("MIDI_ALL")};
   const int n = std::max(8, jx::i(jx::at(last, "state"), "inputChannels"));
   for (int i = 0; i + 1 < n; i += 2) in << std::pair{tr("Input %1-%2").arg(i + 1).arg(i + 2), QStringLiteral("hw:%1:2").arg(i)};
   for (int i = 0; i < n; ++i) in << std::pair{tr("Input %1").arg(i + 1), QStringLiteral("hw:%1:1").arg(i)};
+  if (!track.empty()) for (const json& t : jx::arr(p(), "tracks"))
+    if (const QString code = "ch:" + jx::q(t, "id"); mix::isChannel(t) && jx::s(t, "kind") != "VCA" && canTake(track, code)) in << std::pair{tr("From %1").arg(jx::q(t, "name")), code};
   return in;
 }
 ops::Ids ArrangeState::filtered() const {
@@ -295,10 +303,15 @@ void ArrangeState::toTransient(int dir, bool span) {
     const double a = ops::secStart(c, tm_), len = ops::secLen(c, tm_);
     if (dir > 0 ? a + len <= now : a >= now) continue;
     if (!hits_.contains(file)) { files << file; continue; }
+    const double rate = std::max(1e-3, jx::d(*k, "playRate", 1)), turn = jx::b(c, "loopSource") ? ops::sourceSeconds(p(), c) / rate : 0;  // a looped event goes round the whole file
     for (const double h : hits_[file]) {
-      const double u = ops::heardAt(*k, h, len), x = a + u;
-      if (u < 0 || u >= len) continue;
-      if (dir > 0 ? x > now + .001 && x < best : x < now - .001 && x > best) best = x;
+      double u = turn > 1e-3 ? (h - jx::d(*k, "startOffset")) / rate : ops::heardAt(*k, h, len);
+      if (turn > 1e-3) { if (jx::b(*k, "reverse")) u = len - u; u -= std::floor(u / turn) * turn; }
+      for (; u >= 0 && u < len; u += turn) {
+        const double x = a + u;
+        if (dir > 0 ? x > now + .001 && x < best : x < now - .001 && x > best) best = x;
+        if (turn <= 1e-3) break;
+      }
     }
   }
   if (!files.isEmpty()) { withHits(files, [=, this] { toTransient(dir, span); }); return; }
@@ -787,6 +800,7 @@ void ArrangeState::followSelection() {
 }
 bool ArrangeState::pointsShown() const {
   const json* t = Doc::track(p(), points.track);
+  if (trackFilter_.isEmpty()) for (const json* up = t; up && !jx::s(*up, "parentId").empty();) if ((up = Doc::track(p(), jx::s(*up, "parentId"))) && jx::s(*up, "folderCompact") == "COLLAPSED") return false;
   return t && points.lane >= 0 && points.lane < int(jx::arr(*t, "automation").size()) && jx::b((*t)["automation"][size_t(points.lane)], "visible") && !away().count(points.track);
 }
 bool ArrangeState::dropPoints(json& p) const {
@@ -861,10 +875,16 @@ void ArrangeState::takeRecorded(const json& ev) {
       t->at("clips").push_back(std::move(k));
       jx::obj(*t, "extra")["layersOpen"] = true;
     }
-    ops::eraseRange(*t, -1, a, b, m);
+    // Audio that goes on past an edge of the take keeps a few milliseconds under it, for a crossfade like any other.
+    const double in = m.qn(m.sec(a) + .01), out = m.qn(m.sec(b) - .01);
+    ops::Ids past, rest;
+    for (const json& k : jx::arr(std::as_const(*t), "clips")) (in < out && !ops::isMidi(k) && (ops::q0(k, m) < a - 1e-4 || ops::q1(k, m) > b + 1e-4) ? past : rest).insert(jx::q(k, "id"));
+    ops::eraseRange(*t, -1, a, b, m, past);
+    if (!past.isEmpty()) ops::eraseRange(*t, -1, in, out, m, rest);
     ops::endLayerSolo(*t);  // a new take is to be heard
     made = jx::q(c, "id");
     jx::arr(*t, "clips").push_back(std::move(c));
+    if (!past.isEmpty()) ops::resolveOverlaps(p, {made}, true, m);
   }, "record");
   if (!made.isEmpty()) ctx->select(ctx->tracks, {made});
 }

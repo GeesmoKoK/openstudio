@@ -208,7 +208,9 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     nd.hwInCount = jv<int>(hw, "count", nd.nch);
     nd.midiDev = js(in, "midiDeviceId");
     nd.midiInCh = jv<int>(in, "midiChannel", 0);
-    if (nd.inKind == 4) edge(idx.count(js(in, "sourceTrackId")) ? idx[js(in, "sourceTrackId")] : -1, i);
+    if (nd.inKind == 4 && idx.count(js(in, "sourceTrackId"))) nd.srcNode = idx[js(in, "sourceTrackId")];
+    if (nd.srcNode == i) nd.srcNode = -1;
+    edge(nd.srcNode, i);
   }
   // routing.inputs overrides track hw inputs
   for (auto& m : ja(routing, "inputs")) {
@@ -260,6 +262,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
       sn.audio = k != "MIDI"; sn.midi = k != "AUDIO";
       sn.sidechain = jv<bool>(s, "sidechain", false);
       sn.phase = jv<bool>(s, "phaseInvert", false);
+      sn.followPan = jv<bool>(s, "followPan", false);
       if (jo(s, "srcChannels").is_object() && !jo(s, "srcChannels").empty()) { sn.srcStart = jv<int>(jo(s, "srcChannels"), "start", 0); sn.srcCount = jv<int>(jo(s, "srcChannels"), "count", 2); }
       if (jo(s, "dstChannels").is_object() && !jo(s, "dstChannels").empty()) sn.dstStart = jv<int>(jo(s, "dstChannels"), "start", 0);
       sn.midiSrcCh = jv<int>(s, "midiSrcChannel", 0);
@@ -327,6 +330,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
   for (int k = 0; k < N; ++k) {
     Node nd = std::move(nodes[order[k]]);
     nd.outTarget = remap(nd.outTarget);
+    nd.srcNode = remap(nd.srcNode);
     for (auto& v : nd.vcas) v = remap(v);
     for (auto& s : nd.sends) s.target = remap(s.target);
     for (auto& f : nd.fx) f.sidechainSrc = remap(f.sidechainSrc);
@@ -365,12 +369,14 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
   auto tapLatency = [&](Node& s, int point) { return s.inLatency + (point == 0 ? 0 : point == 1 ? s.preFaderLatency : s.ownLatency); };
   for (int u = 0; u < N; ++u) {  // in topo order: all inputs of u are already final
     auto& nd = g->nodes[u];
+    if (nd.srcNode >= 0) nd.inLatency = std::max(nd.inLatency, g->nodes[nd.srcNode].outLatency);
     nd.outLatency = nd.inLatency + nd.ownLatency;
     if (nd.outTarget >= 0) { auto& t = g->nodes[nd.outTarget]; t.inLatency = std::max(t.inLatency, nd.outLatency); }
     for (auto& s : nd.sends) if (s.target >= 0 && !s.sidechain) { auto& t = g->nodes[s.target]; t.inLatency = std::max(t.inLatency, tapLatency(nd, s.point)); }
   }
   for (int u = 0; u < N; ++u) {  // inLatency of u may have grown after u computed outLatency -> recompute forward
     auto& nd = g->nodes[u];
+    if (nd.srcNode >= 0) nd.inLatency = std::max(nd.inLatency, g->nodes[nd.srcNode].outLatency);
     nd.outLatency = nd.inLatency + nd.ownLatency;
     if (nd.outTarget >= 0) { auto& t = g->nodes[nd.outTarget]; t.inLatency = std::max(t.inLatency, nd.outLatency); }
     for (auto& s : nd.sends) if (s.target >= 0 && !s.sidechain) { auto& t = g->nodes[s.target]; t.inLatency = std::max(t.inLatency, tapLatency(nd, s.point)); }
@@ -380,6 +386,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     auto& nd = g->nodes[u];
     int och = nd.outCh;
     nd.ownPdc.init(nd.nch, nd.inLatency, maxBlock);
+    if (nd.srcNode >= 0) nd.srcPdc.init(nd.nch, std::max(0, nd.inLatency - g->nodes[nd.srcNode].outLatency), maxBlock);
     if (nd.outTarget >= 0) nd.outPdc.init(och, g->nodes[nd.outTarget].inLatency - nd.outLatency, maxBlock);
     else if (nd.outTarget == -2 && u != g->master && (int)u != g->monitor) nd.outPdc.init(och, std::max(0, g->masterLatency - nd.outLatency), maxBlock);
     for (auto& s : nd.sends) {

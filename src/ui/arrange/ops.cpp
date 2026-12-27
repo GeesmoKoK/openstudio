@@ -1257,6 +1257,7 @@ void insertTrack(json& p, json t, const std::string& after) {
 static void detach(json& t, const std::function<bool(const std::string&)>& gone) {
   eraseIf(jx::arr(t, "sends"), [&](const json& s) { return gone(jx::s(s, "targetTrackId")); });
   if (t.contains("output") && gone(jx::s(t["output"], "targetTrackId"))) t["output"] = {{"kind", "PARENT"}};
+  if (t.contains("input") && gone(jx::s(t["input"], "sourceTrackId"))) t["input"] = {{"kind", "NONE"}};
   if (t.contains("vcaIds")) eraseIf(jx::arr(t, "vcaIds"), [&](const json& v) { return v.is_string() && gone(v); });
   if (t.contains("fx")) for (json& f : jx::arr(jx::obj(t, "fx"), "slots")) if (gone(jx::s(f, "sidechainSource"))) f.erase("sidechainSource");
 }
@@ -1461,11 +1462,13 @@ std::set<std::string> hiddenTracks(const json& p) {
 }
 QString inputCode(const json& t) {
   const json& i = jx::at(t, "input");
+  if (jx::s(i, "kind") == "TRACK") return "ch:" + jx::q(i, "sourceTrackId");
   return jx::s(i, "kind", "NONE") == "AUDIO_HW" ? QStringLiteral("hw:%1:%2").arg(jx::i(jx::at(i, "hw"), "start")).arg(jx::i(jx::at(i, "hw"), "count", 2)) : jx::q(i, "kind", "NONE");
 }
 void setInput(json& t, const QString& code) {
   const QStringList x = code.split(':');
-  if (x.size() == 3) { t["input"] = {{"kind", "AUDIO_HW"}, {"hw", {{"start", x[1].toInt()}, {"count", x[2].toInt()}}}}; t["channels"] = x[2].toInt(); }
+  if (code.startsWith("ch:")) { t["input"] = {{"kind", "TRACK"}, {"sourceTrackId", code.mid(3).toStdString()}}; t["channels"] = 2; }
+  else if (x.size() == 3) { t["input"] = {{"kind", "AUDIO_HW"}, {"hw", {{"start", x[1].toInt()}, {"count", x[2].toInt()}}}}; t["channels"] = x[2].toInt(); }
   else t["input"] = {{"kind", code.toStdString()}};
 }
 

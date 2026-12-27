@@ -1,6 +1,7 @@
 #include "ui/midi_links.h"
 #include "mixer.h"
 
+#include <QElapsedTimer>
 #include <QTimer>
 #include <QMessageBox>
 #include <QApplication>
@@ -217,6 +218,10 @@ class Strip : public QWidget {
   PanBox* pan_ = nullptr;
   Toggle *mute_ = nullptr, *solo_ = nullptr, *rec_ = nullptr, *mon_ = nullptr, *pol_ = nullptr;
   QLabel* peak_ = nullptr;
+  QToolButton* overs_ = nullptr;  // Main: how many times it went over
+  int over_ = 0;
+  QElapsedTimer sinceOver_;
+  void overs(int n);
   QLineEdit* read_ = nullptr;
   QString name_;
   QColor col_;
@@ -440,7 +445,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   meter->menu = [this](QPoint at) { con_->meterMenu(at); };
   meter->setContextMenuPolicy(Qt::PreventContextMenu);
   fader->pressed = [this] { con_->grab(); con_->touch(id, "volume", true); };
-  fader->changed = [this](double g) { con_->value(id, "volume", g); };
+  fader->changed = [this](double g) { con_->value(id, "volume", g); if (overs_ && over_) overs(0); };
   fader->done = [this] { con_->touch(id, "volume", false); con_->release(); };
   fr->addWidget(fader, 1); fr->addWidget(meter);
   if (vca) meter->setVisible(false);
@@ -467,6 +472,13 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   rd->addWidget(read_);
   if (!narrow) { peak_ = new QLabel(this); peak_->setAlignment(Qt::AlignCenter); peak_->setStyleSheet("font-size:10px;color:" + theme::dim.name()); peak_->setFixedWidth(32); rd->addWidget(peak_); }
   v->addLayout(rd);
+  if (id == "master") {
+    overs_ = new QToolButton(this); overs_->setObjectName("overs"); overs_->setAccessibleName("Clip counter"); overs_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); overs_->setFixedHeight(16);
+    overs_->setToolTip("Times that Main went over 0 dB. Click, or move the fader, to start again");
+    connect(overs_, &QToolButton::clicked, this, [this] { overs(0); });
+    v->addWidget(overs_);
+    overs(0);
+  }
 }
 
 void Strip::sync(const json& p, bool force) {
@@ -493,7 +505,7 @@ void Strip::sync(const json& p, bool force) {
     const json& in = jo(*t, "input");
     const std::string k = js(in, "kind", "NONE");
     const int s0 = jv(jo(in, "hw"), "start", 0), n = jv(jo(in, "hw"), "count", 2);
-    if (kind == "AUDIO" || kind == "INSTRUMENT") in_->setText(k == "AUDIO_HW" ? (n == 1 ? QString("In %1").arg(s0 + 1) : QString("In %1+%2").arg(s0 + 1).arg(s0 + 2)) : k == "MIDI_ALL" ? "All MIDI" : k == "MIDI_DEVICE" ? jq(in, "midiDeviceId") : k == "TRACK" ? "Channel" : "No input");
+    if (kind == "AUDIO" || kind == "INSTRUMENT") in_->setText(k == "AUDIO_HW" ? (n == 1 ? QString("In %1").arg(s0 + 1) : QString("In %1+%2").arg(s0 + 1).arg(s0 + 2)) : k == "MIDI_ALL" ? "All MIDI" : k == "MIDI_DEVICE" ? jq(in, "midiDeviceId") : k == "TRACK" ? "From " + (Doc::track(p, js(in, "sourceTrackId")) ? jq(*Doc::track(p, js(in, "sourceTrackId")), "name").replace("&", "&&") : QString("?")) : "No input");
     trim_->setValue(std::clamp(toDb(jv(*t, "trim", 1.0)), -24.0, 24.0));
     trim_->setToolTip("Input gain " + dbText(trim_->value()) + " dB");
     pol_->setState(jv(*t, "phaseInvert", false));
@@ -536,11 +548,17 @@ void Strip::sync(const json& p, bool force) {
   }
   update();
 }
+void Strip::overs(int n) {
+  over_ = n;
+  overs_->setText(n == 1 ? QString("1 clip") : QString("%1 clips").arg(n));
+  overs_->setStyleSheet(QString("padding:0;font-size:10px;color:%1;background:%2").arg((n ? theme::text : theme::dim).name(), (n ? theme::rec : theme::bg).name()));
+}
 void Strip::feed(const json& meters) {
   auto it = meters.find(id);
   if (it == meters.end()) return;
   meter->setMode(con_->meterMode);
   meter->feed(*it);
+  if (overs_) { const bool now = jv(*it, "clip", false); if (now && (!sinceOver_.isValid() || sinceOver_.elapsed() > 150)) overs(over_ + 1); if (now) sinceOver_.start(); }  // large audio buffers leave polls with nothing new in between
   if (peak_) peak_->setText(con_->meterMode == Meter::Lufs ? dbText(jv(*it, "lufsIntegrated", -200.0)) : dbText(meter->holdDb()));
 }
 void Strip::paintEvent(QPaintEvent*) {
@@ -717,8 +735,8 @@ void Overview::show(const std::string& id, const json& p) {
       auto* h = new QHBoxLayout;
       auto* kn = new Knob(0, 1, faderPos(0), sd); kn->setLabel(d ? jq(*d, "name") : "Hardware"); kn->setValue(faderPos(toDb(jv(x, "level", 1.0)))); kn->format = [](double v) { return dbText(faderDb(v)); };
       kn->changed = [con, id, sid](double v) { con->edit("Send level", [&](json& j) { (*mix::send(*Doc::track(j, id), sid))["level"] = toGain(faderDb(v)); }, "mix.send." + q(sid)); };
-      auto* pn = new Knob(-1, 1, 0, sd); pn->setLabel(js(x, "point", "POST_FADER") == "POST_FADER" ? "Pan (post)" : "Pan (pre)"); pn->setBipolar(true); pn->setValue(jv(x, "pan", 0.0));
-      pn->changed = [con, id, sid](double v) { con->edit("Send pan", [&](json& j) { (*mix::send(*Doc::track(j, id), sid))["pan"] = v; }, "mix.sendpan." + q(sid)); };
+      const bool tied = jv(x, "followPan", false); auto* pn = new Knob(-1, 1, 0, sd); pn->setLabel(tied ? "Pan (channel)" : js(x, "point", "POST_FADER") == "POST_FADER" ? "Pan (post)" : "Pan (pre)"); pn->setBipolar(true); pn->setValue(jv(tied ? *t : x, "pan", 0.0));
+      pn->changed = [con, id, sid](double v) { con->edit("Send pan", [&](json& j) { json& x = *mix::send(*Doc::track(j, id), sid); x["pan"] = v; x.erase("followPan"); }, "mix.sendpan." + q(sid)); };
       kn->done = pn->done = [con] { con->release(); };
       kn->menu = pn->menu = [con, id, sid](QPoint at) { con->sendMenu(id, sid, at, false); };
       h->addWidget(kn); h->addWidget(pn);
@@ -1049,7 +1067,8 @@ void Console::sendMenu(const std::string& track, const std::string& snd, QPoint 
     }
     MidiLinks::addTo(m, ctx, track, "send:" + snd + ":level", "send level");
     QMenu* pan = m->addMenu("Pan");
-    for (int v : {-100, -50, 0, 50, 100}) connect(pan->addAction(v ? QString("%1 %2").arg(v < 0 ? "Left" : "Right").arg(std::abs(v)) : "Centre"), &QAction::triggered, this, [this, track, snd, v] { edit("Send pan", [&](json& j) { if (json* x = mix::send(*Doc::track(j, track), snd)) (*x)["pan"] = v / 100.0; }); });
+    for (int v : {-100, -50, 0, 50, 100}) connect(pan->addAction(v ? QString("%1 %2").arg(v < 0 ? "Left" : "Right").arg(std::abs(v)) : "Centre"), &QAction::triggered, this, [this, track, snd, v] { edit("Send pan", [&](json& j) { if (json* x = mix::send(*Doc::track(j, track), snd)) { (*x)["pan"] = v / 100.0; x->erase("followPan"); } }); });
+    { const json* x = nullptr; for (const auto& o : ja(*t, "sends")) if (js(o, "id") == snd) x = &o; QAction* tie = new QAction("Follow the channel", pan); tie->setCheckable(true); tie->setChecked(x && jv(*x, "followPan", false)); pan->insertAction(pan->actions().first(), tie); connect(tie, &QAction::triggered, this, [this, track, snd] { focusSend(track, snd); ctx->run("mixer.send.followPan"); }); }
   }
   m->popup(at);
 }
@@ -1065,16 +1084,16 @@ void Console::inputMenu(const std::string& id, QPoint at) {
   }
   auto set = [this, id](QMenu* to, const QString& n, json in) { connect(to->addAction(n), &QAction::triggered, this, [this, id, in] { edit("Input", [&](json& j) {
     const std::string kind = mix::kindOf(*Doc::track(j, id)), from = js(in, "sourceTrackId");
-    for (const auto& i : together(id)) if (json* t = Doc::track(j, i); t && mix::kindOf(*t) == kind && (from.empty() || !mix::feeds(j, i, from))) (*t)["input"] = in;
+    for (const auto& i : together(id)) if (json* t = Doc::track(j, i); t && mix::kindOf(*t) == kind && (from.empty() || !mix::feeds(j, i, from))) { (*t)["input"] = in; if (!from.empty()) (*t)["channels"] = 2; }
   }); }); };
   set(m, "No input", {{"kind", "NONE"}});
   const json* t = Doc::track(p(), id);
   if (t && js(*t, "kind") == "INSTRUMENT") set(m, "All MIDI inputs", {{"kind", "MIDI_ALL"}});
   // ponytail: first 8 hardware inputs; the engine does not publish the device channel count.
-  QMenu *st = m->addMenu("Stereo"), *mo = m->addMenu("Mono"), *ch = m->addMenu("From channel");
+  QMenu *st = m->addMenu("Stereo"), *mo = m->addMenu("Mono"), *ch = t && mix::kindOf(*t) == "AUDIO" ? m->addMenu("From channel") : nullptr;
   for (int i = 0; i < 8; i += 2) set(st, QString("Input %1+%2").arg(i + 1).arg(i + 2), {{"kind", "AUDIO_HW"}, {"hw", {{"start", i}, {"count", 2}}}});
   for (int i = 0; i < 8; ++i) set(mo, QString("Input %1").arg(i + 1), {{"kind", "AUDIO_HW"}, {"hw", {{"start", i}, {"count", 1}}}});
-  for (const auto& o : ja(p(), "tracks")) if (js(o, "id") != id && mix::isChannel(o) && js(o, "kind") != "VCA" && !mix::feeds(p(), id, js(o, "id"))) set(ch, jq(o, "name"), {{"kind", "TRACK"}, {"sourceTrackId", js(o, "id")}});
+  if (ch) for (const auto& o : ja(p(), "tracks")) if (js(o, "id") != id && mix::isChannel(o) && js(o, "kind") != "VCA" && !mix::feeds(p(), id, js(o, "id"))) set(ch, jq(o, "name"), {{"kind", "TRACK"}, {"sourceTrackId", js(o, "id")}});
   m->popup(at);
 }
 void Console::outputMenu(const std::string& id, QPoint at) {
@@ -1274,6 +1293,7 @@ void Console::commands() {
   add("mixer.send.add", "Add send...", "Shift+I", [this, cursor] { const auto t = targets(false); if (!t.empty()) sendMenu(t[0], "", cursor(), false); });
   add("mixer.send.mute", "Mute send", "Shift+E", [onSend] { onSend("Mute send", [](json& x) { x["mute"] = !jv(x, "mute", false); }); });
   add("mixer.send.point", "Next send point (post, pre fader, pre inserts)", "E", [onSend] { onSend("Send point", [](json& x) { const auto k = js(x, "point", "POST_FADER"); x["point"] = k == "POST_FADER" ? "PRE_FADER" : k == "PRE_FADER" ? "PRE_FX" : "POST_FADER"; }); });
+  add("mixer.send.followPan", "Send pan follows the channel", "", [onSend] { onSend("Send pan lock", [](json& x) { if (jv(x, "followPan", false)) x.erase("followPan"); else x["followPan"] = true; }); });
   add("mixer.send.sidechain", "Send to the sidechain input", "Alt+E", [onSend] { onSend("Send to sidechain", [](json& x) { x["sidechain"] = !jv(x, "sidechain", false); }); });
   add("mixer.send.polarity", "Reverse send polarity", "Ctrl+Shift+P", [onSend] { onSend("Send polarity", [](json& x) { x["phaseInvert"] = !jv(x, "phaseInvert", false); }); });
   add("mixer.send.lock", "Lock cue send to the main mix", "Shift+K", [this, onSend] { onSend("Lock cue send", [this](json& x) { json& e = obj(x, "extra"); const bool on = !jv(e, "followMain", false); e["followMain"] = on; if (const json* t = Doc::track(p(), sndTrack_); on && t) { x["level"] = jv(*t, "volume", 1.0); x["pan"] = jv(*t, "pan", 0.0); } }); });

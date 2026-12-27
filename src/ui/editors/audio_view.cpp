@@ -270,6 +270,7 @@ class AudioView : public View {
     AudioRef a;
     if (!audioRef(s_->ctx, s_->p(), s_->clip, a)) return;
     fit();
+    s_->ctx->doc->endMerge();
     const double t = tAt(e->position().x());
     bend_ = -1; drawing_ = false;
     if (e->position().y() < kRuler) { ruler_ = true; zoomY_ = rulerY_ = e->position().y(); zoomT_ = t; s_->playQn = s_->ctx->secToQn(start() + std::max(0.0, t)); s_->ctx->engine->command({{"op", "seek"}, {"qn", s_->playQn}}); update(); return; }

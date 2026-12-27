@@ -217,6 +217,7 @@ bool feeds(const json& p, const std::string& from, const std::string& to) {
       else if (k == "PARENT" || k == "MASTER") todo.push_back("master");
       for (const auto& x : ja(*t, "sends")) if (!js(x, "targetTrackId").empty()) todo.push_back(js(x, "targetTrackId"));
     }
+    for (const auto& t : ja(p, "tracks")) if (const json& in = jo(t, "input"); js(in, "kind") == "TRACK" && js(in, "sourceTrackId") == id) todo.push_back(js(t, "id"));
     auto sc = [&](const json& t) { for (const auto& x : ja(jo(t, "fx"), "slots")) if (js(x, "sidechainSource") == id) todo.push_back(js(t, "id")); };
     for (const auto& t : ja(p, "tracks")) sc(t);
     if (p.contains("master")) sc(p["master"]);
@@ -226,6 +227,7 @@ bool feeds(const json& p, const std::string& from, const std::string& to) {
 std::string addSend(json& p, const std::string& track, const std::string& target, const char* point) {
   if (track == target || track == "master" || feeds(p, target, track)) return {};
   json x = {{"id", newId("snd")}, {"targetTrackId", target}, {"level", 1.0}, {"pan", 0.0}, {"point", point}};
+  if (const json* to = Doc::track(p, target); to && kindOf(*to) != "CUE") x["followPan"] = true;  // a cue send is tied to the whole main mix, or to nothing
   arr(need(p, track), "sends").push_back(x);
   return x["id"];
 }

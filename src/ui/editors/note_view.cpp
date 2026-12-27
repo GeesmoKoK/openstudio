@@ -303,6 +303,7 @@ class NoteView : public View {
     const QPointF p = e->position();
     const json* src = s_->source();
     if (!src) return;
+    s_->ctx->doc->endMerge();  // what went before is a step of its own, and Escape leaves it alone
     press_ = now_ = p;
     drag_ = None;
     base_ = *src;

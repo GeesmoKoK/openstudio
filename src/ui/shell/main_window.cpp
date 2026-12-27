@@ -546,6 +546,7 @@ void MainWindow::commands() {
       return d;
     });
   });
+  add("tools.find", "Tools", tr("Find a command..."), "Ctrl+K", [=, this] { dialog("find", [this] { return createFinder(s_, this); }); });
   add("tools.keys", "Tools", tr("Key commands..."), "", [=, this] { dialog("keys", [this] { return createKeyEditor(s_, this); }); });
   add("tools.macros", "Tools", tr("Macros..."), "", [=, this] { dialog("macros", [this] { return createMacroEditor(s_, this); }); });
   add("tools.audioRestart", "Tools", tr("Restart audio"), "", [this] { s_->beforeRender(); bridge_->engine().start(audioConfig().dump()); });
@@ -610,8 +611,8 @@ void MainWindow::menus() {
   submenu(o, tr("Grid"), "grid.");
   o->addSeparator();
   macroMenu_ = o->addMenu(tr("Macros"));
-  connect(macroMenu_, &QMenu::aboutToShow, this, [this] { macroMenu_->clear(); for (const Command& c : ctx_->commands) if (c.id.startsWith("macro.")) macroMenu_->addAction(c.title, this, [this, id = c.id] { ctx_->run(id); }); if (macroMenu_->isEmpty()) macroMenu_->addAction(tr("Nothing yet"))->setEnabled(false); });
-  more(o, {"tools.macros", "tools.keys", "-", "pool.removeUnused", "tools.audioRestart", "tools.options"});
+  connect(macroMenu_, &QMenu::aboutToShow, this, [this] { macroMenu_->clear(); for (const Command& c : ctx_->commands) if (c.id.startsWith("macro.")) macroMenu_->addAction(QString(c.title).replace("&", "&&"), this, [this, id = c.id] { ctx_->run(id); }); if (macroMenu_->isEmpty()) macroMenu_->addAction(tr("Nothing yet"))->setEnabled(false); });
+  more(o, {"tools.find", "tools.macros", "tools.keys", "-", "pool.removeUnused", "tools.audioRestart", "tools.options"});
   build(tr("&Help"), {"help.about"});
   syncActions();
 }

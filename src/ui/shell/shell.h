@@ -39,6 +39,7 @@ class StartPage : public QWidget {
 
 QDialog* createOptions(ArrangeState*, QWidget* parent);   // emits accepted() after storing QSettings
 QDialog* createKeyEditor(ArrangeState*, QWidget* parent);
+QDialog* createFinder(ArrangeState*, QWidget* parent);  // type a few letters, Enter runs the command
 QDialog* createMacroEditor(ArrangeState*, QWidget* parent);
 QDialog* createHistory(ArrangeState*, QWidget* parent);
 // Renders `request` and encodes the result. WAV and FLAC come from the engine; MP3, OGG, M4A and AIFF need the ffmpeg program.

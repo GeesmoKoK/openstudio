@@ -130,7 +130,7 @@ QStringList linked(const json& p, const QString& trackId, const char* param);  /
 double srcAt(const json& take, double t, double len);  // source second heard t seconds into a clip of len seconds
 double heardAt(const json& take, double src, double len);  // the other way round
 std::set<std::string> hiddenTracks(const json& p);     // also those inside a hidden folder
-QString inputCode(const json& track);                  // "NONE", "MIDI_ALL" or "hw:<first>:<count>"
+QString inputCode(const json& track);                  // "NONE", "MIDI_ALL", "hw:<first>:<count>" or "ch:<track>"
 void setInput(json& track, const QString& code);
 
 int addLayer(json& track, const std::string& name);

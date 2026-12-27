@@ -19,6 +19,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QTimer>
+#include <QKeyEvent>
 #include <QLocale>
 #include <QFile>
 #include <QScrollArea>
@@ -248,6 +249,58 @@ QDialog* createKeyEditor(ArrangeState* s, QWidget* parent) {
   fill();
   return d;
 }
+
+// ---------------------------------------------------------------- find a command
+namespace {
+struct Finder : QDialog {
+  QLineEdit* words = new QLineEdit(this);
+  QListWidget* list = new QListWidget(this);
+  Finder(AppContext* c, QWidget* parent) : QDialog(parent) {
+    setWindowTitle(QObject::tr("Find a command"));
+    setAttribute(Qt::WA_DeleteOnClose);
+    resize(520, 420);
+    auto* v = new QVBoxLayout(this);
+    words->setObjectName("words"); words->setPlaceholderText(QObject::tr("Name, group or key")); words->setAccessibleName(windowTitle());
+    list->setObjectName("found"); list->setFocusPolicy(Qt::NoFocus);
+    v->addWidget(words); v->addWidget(list, 1);
+    words->installEventFilter(this);
+    connect(words, &QLineEdit::textChanged, this, [this, c] { fill(c); });
+    auto run = [this, c] {
+      const QListWidgetItem* i = list->currentItem();
+      if (!i) return;
+      close();
+      QTimer::singleShot(0, c, [c, id = i->data(Qt::UserRole).toString()] { c->run(id); });  // once the focus is back where it was
+    };
+    connect(words, &QLineEdit::returnPressed, this, run);
+    connect(list, &QListWidget::itemClicked, this, run);
+    fill(c);
+  }
+  void fill(AppContext* c) {
+    const QStringList w = words->text().split(' ', Qt::SkipEmptyParts);
+    std::vector<std::pair<int, const Command*>> l;
+    for (const Command& k : std::as_const(c->commands)) {
+      const QString all = k.title + ' ' + k.group + ' ' + k.id + ' ' + k.key.toString(QKeySequence::NativeText);
+      if (k.id == "tools.find" || !std::all_of(w.begin(), w.end(), [&](const QString& x) { return all.contains(x, Qt::CaseInsensitive); })) continue;
+      l.push_back({w.isEmpty() || k.title.startsWith(w[0], Qt::CaseInsensitive) ? 0 : k.title.contains(w[0], Qt::CaseInsensitive) ? 1 : 2, &k});
+    }
+    std::sort(l.begin(), l.end(), [](const auto& a, const auto& b) { return std::tie(a.first, a.second->title) < std::tie(b.first, b.second->title); });
+    list->clear();
+    for (const auto& [n, k] : l) {
+      auto* i = new QListWidgetItem(k->title + (k->key.isEmpty() ? QString() : "    " + k->key.toString(QKeySequence::NativeText)), list);
+      i->setData(Qt::UserRole, k->id);
+      i->setToolTip(k->group);
+    }
+    list->setCurrentRow(0);
+  }
+  bool eventFilter(QObject*, QEvent* e) override {
+    if (e->type() != QEvent::KeyPress) return false;
+    const int k = static_cast<QKeyEvent*>(e)->key(), by = k == Qt::Key_Down ? 1 : k == Qt::Key_Up ? -1 : k == Qt::Key_PageDown ? 10 : k == Qt::Key_PageUp ? -10 : 0;
+    if (by && list->count()) list->setCurrentRow(std::clamp(list->currentRow() + by, 0, list->count() - 1));
+    return by;
+  }
+};
+}  // namespace
+QDialog* createFinder(ArrangeState* s, QWidget* parent) { return new Finder(s->ctx, parent); }
 
 // ---------------------------------------------------------------- macros
 QList<Macro> loadMacros() {
