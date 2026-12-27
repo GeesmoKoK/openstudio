@@ -778,7 +778,12 @@ void Canvas::mouseMoveEvent(QMouseEvent* e) {
       if (!grab) break;
       const double o = ops::q0(*grab, m);
       double d = free ? dq : s->snapDelta(o, dq, ids_);
-      if (!free && s->snapEnds && !s->relativeSnap) { const double e = ops::q1(*grab, m), de = s->snap(e + dq, ids_) - e; if (std::abs(de - dq) < std::abs(d - dq)) d = de; }  // whichever end is nearer to where it would go
+      if (!free && s->snapEnds && !s->relativeSnap) {  // the end that something catches, else the one nearer to a line of the grid
+        bool front = false, back = false;
+        s->snap(o + dq, ids_, &front);
+        const double e = ops::q1(*grab, m), de = s->snap(e + dq, ids_, &back) - e;
+        if (back != front ? back : std::abs(de - dq) < std::abs(d - dq)) d = de;
+      }
       for (const QString& id : ids_) if (const json* k = ops::findClip(base_, id.toStdString())) d = std::max(d, -ops::q0(*k, m));
       // vertical: whole selection moves by the same number of playable tracks
       std::vector<std::string> order;

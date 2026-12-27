@@ -182,6 +182,7 @@ void registerArrangeCommands(ArrangeState* s) {
   for (const auto& [id, title, mode] : {std::tuple{"transport.follow.turn", "Follow by turning the page", 0}, {"transport.follow.centre", "Follow with the playhead in the middle", 1}, {"transport.follow.left", "Follow with the playhead at the left", 2}})
     r.add(id, "Transport", T(title), "", [=, mode = mode] { s->followMode = mode; s->follow = true; QSettings().setValue("edit/followMode", mode); emit s->flagsChanged(); }, [=, mode = mode] { return s->followMode == mode; });
   r.add("transport.follow", "Transport", T("Follow the playhead"), "F", [=] { s->follow = !s->follow; emit s->flagsChanged(); }, [=] { return s->follow; });
+  r.add("transport.renderClick", "Transport", T("Render the click to a track"), "", [=] { s->renderClick(); });
   // Metronome state lives in the document; the engine takes it as a command.
   auto sent = std::make_shared<int>(0);
   auto metro = [=] {
@@ -490,8 +491,11 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("event.crossfade", "Event", T("Crossfade"), "X", [=] {
     const Ids ids = c->clips;
     int n = 0;
-    d->edit(QObject::tr("Crossfade"), [&](json& p) { n = ops::crossfade(p, ids, s->fadeMs / 1000, TimeMap(p)); });
-    if (!n) emit s->message(QObject::tr("Select touching or overlapping audio events on one track"));
+    json now = d->p();  // tried aside: with no seam there is nothing to undo
+    if (s->range.valid()) n = ops::crossfadeRange(now, s->range.tracks, s->range.a, s->range.b, TimeMap(now));
+    if (!n) n = ops::crossfade(now, ids, s->fadeMs / 1000, TimeMap(now));
+    if (n) d->edit(QObject::tr("Crossfade"), [&](json& p) { p = std::move(now); });
+    if (!n) emit s->message(QObject::tr("Select touching or overlapping audio events on one track, or a range over their seam"));
   });
   auto fade = [=](const char* key, const QString& name) {
     const double q = R->at();

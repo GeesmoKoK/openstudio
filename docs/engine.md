@@ -39,7 +39,7 @@ their id in the pool. They are read when the project is loaded; one that cannot 
 ## Commands (`command(json)` -> `{"ok":true}` | `{"ok":false,"error"}`)
 EngineCommands ops: addTrack removeTrack updateTrack (also "master") setParam addClip removeClip moveClip updateClip
 setAutomationPoint removeAutomationPoint setTempoMap setPlugin. Extra: removePlugin, patch{patch: JSON merge-patch on project},
-play pause stop record{armed} seek{seconds|qn} setLoop setPunch setMetronome{enabled,countInBars} varispeed{speed} shuttle{speed}
+play pause stop record{armed} seek{seconds|qn} setLoop setPunch setMetronome{enabled,countInBars} setRecordOffset{frames,midiMs} varispeed{speed} shuttle{speed}
 touch{trackId,target,touching} sendMidi measureLatency setProjectRoot{dir} setRecordDir{dir,format,bits} setPanLaw{law}
 midiLearn{path} midiLearnCancel midiMap/midiUnmap{channel,cc|nrpn,param,path} setMidiClock{enabled,mtc,fps,port}
 midiPorts (-> `{ports:[{id,name,input}]}`; opens inputs plugged in since the start)
@@ -54,7 +54,7 @@ render{request} (relative outputPath -> project root, parent dirs created) freez
 Solo on a VCA solos its members. Tracks with `extra.cue` and the sends to them are left out of solo.
 `setChase{enabled}`: notes that began before the position sound on play, seek and loop wrap (on by default).
 `setMidiClock` during play: enabling sends position, "continue" and clocks; disabling sends stop; another port: stop to the old one, position and "continue" to the new.
-The sustain pedal (CC 64) is lifted by stop, pause, seek and the end of a part, unless the part after it goes on with it; one held by a player goes down again.
+The sustain pedal (CC 64) is lifted by stop, pause, seek and the end of a part, unless the part after it goes on with it; one held by a player goes down again. Parts that overlap and the player each hold it on their own: it goes up when nobody does.
 An envelope with `bypass` is kept and not applied.
 Controllers above zero when a MIDI take opens are written at its start (`events`, position 0), as are bend and what is held when a loop pass begins; a pedal still down at its end is released there.
 `MidiRecorded` has `countIn` (notes played and released in the count-in, before 0) and, on a note held into the take, `early` (qn before its start).

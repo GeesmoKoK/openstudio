@@ -48,6 +48,11 @@ void Engine::Impl::recordDrain(bool final) {
   // Messages are booked into takes by absolute audio frame (abs), not by drain order.
   MidiRecMsg m;
   while (midiRec.pop(m)) midiTakes[m.rt].push_back(m);
+  for (auto& [rt, v] : midiTakes) if (v.size() > 4096 && !recFiles[rt] && recPending[rt].empty()) {  // played without recording: only what is held matters
+    const auto held = standing(v, v.back().abs + 1, v.back().gen, [](auto&, auto&) {});
+    v.clear();
+    for (const auto& [key, x] : held) v.push_back(x);
+  }
   std::vector<float> buf;
   static int takeCounter = 0;
   for (auto& [rt, q] : recPending) {
@@ -80,6 +85,7 @@ void Engine::Impl::recordDrain(bool final) {
         }
         // INPUT: device round trip + PDC. OUTPUT (ev.b 1): timeline aligned, 0. OUTPUT_LATENCY_COMP (2): PDC only.
         rf->comp = ev.b >= 3 ? ev.c + (ev.b == 3 ? 0 : outLat.load() + lat + (ev.b == 4 ? inLat.load() : 0)) : ev.b == 1 ? 0 : ev.b == 2 ? lat : inLat.load() + outLat.load() + lat;
+        if (ev.b == 0 || ev.b == 4) rf->comp -= recShift.load();
         rf->startAbs = ev.abs;
         std::string recordDir, recordFormat;
         int recordBits;
@@ -123,8 +129,11 @@ void Engine::Impl::recordDrain(bool final) {
           auto qn = [&](double t) { return g ? g->tempo.qnAt(t / sr) : t / sr * 2; };
           double q0 = qn(rf->startT);
           auto& msgs = midiTakes[rt];
+          const double late = recShiftMidi.load() * sr / 1000;
+          auto place = [&](double t) { return t <= rf->startT ? 0 : std::max(0.0, qn(t + late) - q0); };  // what stood when the take opened stays there
           auto put = [&](int key, const std::pair<double, int>& n, double end) {
-            const double a = qn(n.first) - q0, b = qn(end) - q0;
+            const double a = place(n.first), b = qn(end + late) - q0;
+            if (b <= 0) return;
             if (rf->over.erase(key) && b - a < .25) return;  // the tail of the pass before, let go just after the loop went round
             notes.push_back({{"pitch", key & 127}, {"velocity", n.second}, {"startQn", a}, {"lengthQn", std::max(1e-3, b - a)}, {"channel", key >> 8}});
             if (auto it = rf->early.find(key); it != rf->early.end()) { notes.back()["early"] = q0 - qn(it->second); rf->early.erase(it); }  // how long before the downbeat it was played
@@ -142,8 +151,8 @@ void Engine::Impl::recordDrain(bool final) {
               if (it == on.end()) continue;
               put(key, it->second, t);
               on.erase(it);
-            } else if (type == 0xB0) evs.push_back({{"kind", "CC"}, {"positionQn", qn(t) - q0}, {"channel", c}, {"data1", d1}, {"value", d2}});
-            else if (type == 0xE0) evs.push_back({{"kind", "PITCH_BEND"}, {"positionQn", qn(t) - q0}, {"channel", c}, {"value", (d2 << 7 | d1) - 8192}});
+            } else if (type == 0xB0) evs.push_back({{"kind", "CC"}, {"positionQn", place(t)}, {"channel", c}, {"data1", d1}, {"value", d2}});
+            else if (type == 0xE0) evs.push_back({{"kind", "PITCH_BEND"}, {"positionQn", place(t)}, {"channel", c}, {"value", (d2 << 7 | d1) - 8192}});
           }
           const double end = rf->startT + (double)(ev.abs - rf->startAbs);
           for (const auto& [key, n] : on) put(key, n, end);  // still down at the end of the take

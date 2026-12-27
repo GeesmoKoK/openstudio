@@ -152,6 +152,8 @@ struct Engine::Impl {
   DelayLine clickPdc;
   // MIDI clock
   std::atomic<bool> chase{true};  // notes that began earlier sound when playback starts in them
+  std::atomic<int> recShift{0};        // frames recorded audio is moved by, and ms for MIDI: what a device does not report
+  std::atomic<double> recShiftMidi{0};
   std::atomic<bool> clockOut{false}, mtcOut{false};
   std::atomic<int> mtcFps{25};
   double lastClockQn = -1e9, clockPos = -1e18; int mtcQf = 0; int64_t mtcFrame = 0;  // clockPos: timeline position sent up to

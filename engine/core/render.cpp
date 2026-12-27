@@ -30,6 +30,7 @@ std::string Engine::Impl::renderImpl(const json& req, std::function<void(double)
   double tail = S.value("tailSeconds", 0.0);
   bool normalize = S.value("normalize", false), dither = S.value("dither", false), realtime = S.value("realtime", false);
   std::string source = S.value("source", "MASTER");
+  const bool click = source == "CLICK";  // the metronome alone, as it is set up
   json projCopy;
   { std::lock_guard<std::mutex> l(ctlMx); projCopy = project; }
   if (t1 <= t0) {  // project bounds: end of last clip
@@ -54,6 +55,11 @@ std::string Engine::Impl::renderImpl(const json& req, std::function<void(double)
   if (const std::string only = req.value("solo", std::string()); !only.empty() || source == "STEMS")
     for (auto& t : projCopy["tracks"]) { t["solo"] = !only.empty() && t.value("id", "") == only; t["soloMode"] = "IN_PLACE"; t["soloSafe"] = false; }
   if (projCopy.contains("extra") && projCopy["extra"].contains("mixer")) projCopy["extra"]["mixer"].erase("dimSolo");  // only for listening
+  if (click) {
+    projCopy["tracks"] = json::array();
+    if (projCopy.contains("master")) projCopy["master"].erase("fx");
+    if (projCopy.contains("transport")) for (const char* k : {"clickDuringRecordOnly", "clickCountInOnly"}) projCopy["transport"].erase(k);
+  }
   std::string err;
   if (!off.loadProjectJson(projCopy.dump(), &err)) return json({{"error", err}}).dump();
 
@@ -104,6 +110,7 @@ std::string Engine::Impl::renderImpl(const json& req, std::function<void(double)
   }
   // stems: solo-in-place the selected tracks so the master isn't needed; stem taps are post-fader anyway
 
+  off.setMetronome(click, 0);
   off.seekSeconds(t0);
   off.play();
   const int B = 1024;
@@ -128,12 +135,12 @@ std::string Engine::Impl::renderImpl(const json& req, std::function<void(double)
       inter.resize((size_t)(b - a) * ch);
       for (int64_t i = a; i < b; ++i)
         for (int c = 0; c < ch; ++c) {
-          float v = nd.b[c][i];
+          float v = click ? off.d->clickBuf[(size_t)i] : nd.b[c][i];
           inter[(size_t)((i - a) * ch + c)] = v;
           o->peak = std::max(o->peak, std::fabs(v));
         }
       const float* mp[kMaxCh];
-      for (int c = 0; c < ch; ++c) mp[c] = nd.b[c] + a;
+      for (int c = 0; c < ch; ++c) mp[c] = (click ? off.d->clickBuf.data() : nd.b[c]) + a;
       o->meter.process(mp, ch, (int)(b - a));
       o->w->write(inter.data(), (size_t)(b - a));
     }

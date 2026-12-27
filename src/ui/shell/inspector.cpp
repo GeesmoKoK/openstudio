@@ -121,6 +121,7 @@ class Inspector : public QScrollArea {
     if (const json* t = track(); t && jx::arr(*t, "groupIds").size() > 1) k += "several";
     return k;
   }
+  static bool grouped() { return !(QApplication::keyboardModifiers() & Qt::AltModifier); }  // Alt suspends the group
   void editTrack(const QString& n, const std::function<void(json&)>& f, const QString& merge = {}) {
     const std::string id = trackId_;
     s_->ctx->doc->edit(n, [&](json& p) { if (json* t = Doc::track(p, id)) f(*t); }, merge.isEmpty() ? merge : merge + QString::fromStdString(id));
@@ -269,7 +270,7 @@ class Inspector : public QScrollArea {
       auto item = [=]() -> const json& { static const json none = json::object(); for (const json& k : jx::arr(jx::at(cur(), "fx"), "slots")) if (jx::q(k, "id") == fid) return k; return none; };
       refresh_.push_back([=] { const QSignalBlocker b(on); on->setChecked(!jx::b(item(), "bypass")); });
       auto edit = [this, fid](const QString& n, const std::function<void(json&, size_t)>& fn) { editTrack(n, [&](json& k) { json& a = jx::arr(jx::obj(k, "fx"), "slots"); for (size_t i = 0; i < a.size(); ++i) if (jx::q(a[i], "id") == fid) { fn(a, i); return; } }); };
-      connect(on, &QCheckBox::toggled, this, [=](bool b) { edit(tr("Bypass"), [&](json& a, size_t i) { a[i]["bypass"] = !b; }); });
+      connect(on, &QCheckBox::toggled, this, [=, this](bool b) { s_->ctx->doc->edit(tr("Bypass"), [&](json& j) { mix::onTwins(j, trackId_, fid.toStdString(), false, grouped(), [&](json& x) { x["bypass"] = !b; }); }); });
       auto* name = new QPushButton(jx::q(x, "name").isEmpty() ? jx::q(x, "pluginId") : jx::q(x, "name"));
       name->setToolTip(tr("Open the editor"));
       connect(name, &QPushButton::clicked, this, [this, fid] { emit s_->ctx->openPlugin(QString::fromStdString(trackId_), fid); });
@@ -281,7 +282,7 @@ class Inspector : public QScrollArea {
         QMenu m(more);
         m.addAction(tr("Move up"), this, [&] { edit(tr("Move insert"), [](json& a, size_t i) { if (i) std::swap(a[i], a[i - 1]); }); });
         m.addAction(tr("Move down"), this, [&] { edit(tr("Move insert"), [](json& a, size_t i) { if (i + 1 < a.size()) std::swap(a[i], a[i + 1]); }); });
-        m.addAction(tr("Remove"), this, [&] { edit(tr("Remove insert"), [](json& a, size_t i) { a.erase(a.begin() + i); }); });
+        m.addAction(tr("Remove"), this, [&] { s_->ctx->doc->edit(tr("Remove insert"), [&](json& j) { mix::removeTwins(j, trackId_, fid.toStdString(), false, grouped()); }); });
         m.exec(QCursor::pos());
       });
       h->addWidget(on); h->addWidget(name, 1); h->addWidget(more);
@@ -308,14 +309,14 @@ class Inspector : public QScrollArea {
         const QString sid = jx::q(x, "id");
         const json* to = Doc::track(p(), jx::s(x, "targetTrackId"));
         auto snd = [=]() -> const json& { static const json none = json::object(); for (const json& k : jx::arr(cur(), "sends")) if (jx::q(k, "id") == sid) return k; return none; };
-        auto* b = number(sf, to ? jx::q(*to, "name") : tr("Output"), -100, 6, 1, .5, " dB", [=] { return toDb(jx::d(snd(), "level", 1)); }, [this, sid](double d) { editTrack(tr("Send level"), [&](json& k) { for (json& e : jx::arr(k, "sends")) if (jx::q(e, "id") == sid) e["level"] = fromDb(d); }, "isend" + sid); });
+        auto* b = number(sf, to ? jx::q(*to, "name") : tr("Output"), -100, 6, 1, .5, " dB", [=] { return toDb(jx::d(snd(), "level", 1)); }, [this, sid](double d) { const json was = p(); s_->ctx->doc->edit(tr("Send level"), [&](json& j) { mix::sendLevel(j, was, trackId_, sid.toStdString(), fromDb(d), grouped()); }, turning_ = "isend" + sid); settle_.start(); });
         b->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(b, &QWidget::customContextMenuRequested, this, [this, sid, b](const QPoint& at) {
           QMenu m(b);
-          auto each = [&](const QString& n, const std::function<void(json&)>& fn) { editTrack(n, [&](json& k) { for (json& e : jx::arr(k, "sends")) if (jx::q(e, "id") == sid) fn(e); }); };
+          auto each = [&](const QString& n, const std::function<void(json&)>& fn) { s_->ctx->doc->edit(n, [&](json& j) { mix::onTwins(j, trackId_, sid.toStdString(), true, grouped(), fn); }); };
           m.addAction(tr("Pre fader"), this, [&] { each(tr("Send point"), [](json& e) { e["point"] = "PRE_FADER"; }); });
           m.addAction(tr("Post fader"), this, [&] { each(tr("Send point"), [](json& e) { e["point"] = "POST_FADER"; }); });
-          m.addAction(tr("Remove send"), this, [&] { editTrack(tr("Remove send"), [&](json& k) { json& a = jx::arr(k, "sends"); for (size_t i = 0; i < a.size(); ++i) if (jx::q(a[i], "id") == sid) { a.erase(a.begin() + i); return; } }); });
+          m.addAction(tr("Remove send"), this, [&] { s_->ctx->doc->edit(tr("Remove send"), [&](json& j) { mix::removeTwins(j, trackId_, sid.toStdString(), true, grouped()); }); });
           m.exec(b->mapToGlobal(at));
         });
       }
@@ -323,7 +324,7 @@ class Inspector : public QScrollArea {
       connect(sa, &QPushButton::clicked, this, [this, sa] {
         QMenu m(sa);
         for (const json& o : jx::arr(p(), "tracks")) if (const std::string k = jx::s(o, "kind"); (k == "AUX" || k == "BUS") && jx::s(o, "id") != trackId_)
-          m.addAction(jx::q(o, "name"), this, [this, to = jx::s(o, "id")] { editTrack(tr("Add send"), [&](json& k) { jx::arr(k, "sends").push_back({{"id", newId("snd")}, {"targetTrackId", to}, {"level", 1.0}, {"point", "POST_FADER"}, {"followPan", true}}); }); });
+          m.addAction(jx::q(o, "name"), this, [this, to = jx::s(o, "id")] { s_->ctx->doc->edit(tr("Add send"), [&](json& j) { mix::addSends(j, trackId_, to, "POST_FADER", grouped()); }); })->setEnabled(!mix::feeds(p(), jx::s(o, "id"), trackId_));  // not one that would close a loop
         if (m.isEmpty()) m.addAction(tr("Add an effects channel first"), this, [this] { s_->ctx->run("track.addFx"); });
         m.exec(sa->mapToGlobal(QPoint(0, sa->height())));
       });

@@ -433,8 +433,9 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
   for (auto& s : ja(P, "midiPool")) midiPool[js(s, "id")] = &s;
   for (auto& nd : g->nodes) {
     const json& t = *tj[idx[nd.id == masterId ? masterId : nd.id]];
-    std::vector<MidiEv> lifts;                    // pedals still down where a part ends
-    std::set<std::pair<int, int64_t>> pressed;    // and down where one begins: channel, time
+    struct Foot { const json* clip; int ch; int64_t a, b; };
+    std::vector<Foot> feet;                            // while a part holds the sustain pedal down
+    std::vector<std::pair<const json*, MidiEv>> lifts;  // and where it lets go
     std::unordered_map<std::string, std::vector<std::pair<double, double>>> bends;  // clip -> {timeline samples from its start, source frame}
     // lanes (comping)
     std::vector<bool> laneOk;
@@ -509,7 +510,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
         bool loop = jv<bool>(c, "loopSource", false);
         auto smp = [&](double qn) { return (int64_t)std::llround(g->tempo.secondsAt(qn) * sr) + nd.playbackOffset; };
         int reps = loop ? (int)std::ceil((cq1 - cq0 + off) / srcLen) + 1 : 1;
-        std::map<int, std::pair<double, bool>> foot;  // sustain pedal by channel: when it last moved, and where to
+        std::map<int, std::vector<std::pair<double, int>>> foot;  // sustain pedal by channel: when it moved, and where to
         for (int r = 0; r < reps; ++r) {
           double shift = cq0 - off + r * (loop ? srcLen : 0);
           for (auto& n : ja(*ms, "notes")) {
@@ -528,8 +529,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
           for (auto& e : ja(*ms, "events")) {
             if (jv<bool>(e, "muted", false)) continue;
             double a = jv<double>(e, "positionQn", 0) + shift;
-            if (a < cq1 && js(e, "kind") == "CC" && jv<int>(e, "data1", 0) == 64)
-              if (auto [it, first] = foot.try_emplace(jv<int>(e, "channel", 0) & 15, a, false); first || a >= it->second.first) it->second = {a, jv<int>(e, "value", 0) >= 64};
+            if (js(e, "kind") == "CC" && jv<int>(e, "data1", 0) == 64) { if (a < cq1) foot[jv<int>(e, "channel", 0) & 15].push_back({a, jv<int>(e, "value", 0) & 127}); continue; }
             if (a < cq0 - 1e-9 || a >= cq1) continue;
             int ch = jv<int>(e, "channel", 0) & 15, d1 = jv<int>(e, "data1", 0), v = jv<int>(e, "value", 0);
             std::string k = js(e, "kind");
@@ -542,17 +542,28 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
             else continue;  // ponytail: sysex/text/meta not scheduled
             nd.midi.push_back(m);
           }
-          if (r == 0) for (auto& [ch, x] : foot) {  // down where the part begins: it was pressed in what is cut off
-            bool down = false; double at = -1e18;
-            for (auto& e : ja(*ms, "events")) if (!jv<bool>(e, "muted", false) && js(e, "kind") == "CC" && jv<int>(e, "data1", 0) == 64 && (jv<int>(e, "channel", 0) & 15) == ch)
-              if (const double a = jv<double>(e, "positionQn", 0) + shift; a < cq0 - 1e-9 && a >= at) { at = a; down = jv<int>(e, "value", 0) >= 64; }
-            if (down) { nd.midi.push_back({smp(cq0), (uint8_t)(0xB0 | ch), 64, 127}); pressed.insert({ch, smp(cq0)}); }
-          }
         }
-        for (auto& [ch, x] : foot) if (x.second) lifts.push_back({smp(cq1) - 1, (uint8_t)(0xB0 | ch), 64, 0});
+        for (auto& [ch, moves] : foot) {
+          std::stable_sort(moves.begin(), moves.end(), [](auto& x, auto& y) { return x.first < y.first; });
+          const uint8_t st = (uint8_t)(0xB0 | ch);
+          int last = 0;  // pressed in what is cut off, it is down where the part begins
+          size_t k = 0;
+          for (; k < moves.size() && moves[k].first < cq0 - 1e-9; ++k) last = moves[k].second;
+          int64_t since = smp(cq0);
+          if (last >= 64) nd.midi.push_back({since, st, 64, (uint8_t)last});
+          for (; k < moves.size(); ++k) {
+            const int64_t t = smp(moves[k].first);
+            const int v = moves[k].second;
+            if (v >= 64) { nd.midi.push_back({t, st, 64, (uint8_t)v}); if (last < 64) since = t; }
+            else { lifts.push_back({&c, {t + (last >= 64 && t == since), st, 64, (uint8_t)v}}); if (last >= 64) feet.push_back({&c, ch, since, t}); }
+            last = v;
+          }
+          if (last >= 64) { lifts.push_back({&c, {smp(cq1) - 1, st, 64, 0}}); feet.push_back({&c, ch, since, smp(cq1)}); }
+        }
       }
     }
-    for (const MidiEv& x : lifts) if (!pressed.count({x.st & 15, x.t + 1})) nd.midi.push_back(x);  // a part leaves the pedal up, unless the one after it goes on with it
+    for (const auto& [clip, x] : lifts)  // a part leaves the pedal up, unless another holds it there or goes on with it
+      if (std::none_of(feet.begin(), feet.end(), [&, clip = clip, &x = x](const Foot& h) { return h.clip != clip && h.ch == (x.st & 15) && h.a <= x.t + 1 && h.b > x.t + 1; })) nd.midi.push_back(x);
     // auto crossfades: overlap with neighbour
     std::sort(nd.clips.begin(), nd.clips.end(), [](auto& a, auto& b) { return a.start < b.start; });
     for (size_t k = 0; k < nd.clips.size(); ++k) {
@@ -601,7 +612,8 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     }
     std::stable_sort(nd.midi.begin(), nd.midi.end(), [](const MidiEv& a, const MidiEv& b) {
       if (a.t != b.t) return a.t < b.t;
-      return (a.st & 0xF0) == 0x80 && (b.st & 0xF0) != 0x80;  // note-offs first at same time
+      auto rank = [](const MidiEv& x) { return (x.st & 0xF0) == 0x80 ? 0 : (x.st & 0xF0) == 0xB0 && x.d1 == 64 && x.d2 < 64 ? 1 : 2; };
+      return rank(a) < rank(b);  // at the same time: note-offs, then the pedal up, then the rest
     });
     // automation
     AutoMode tmode = autoModeOf(js(t, "automationMode", "READ"), AutoMode::Read);

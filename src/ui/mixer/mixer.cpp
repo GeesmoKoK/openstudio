@@ -2,6 +2,7 @@
 #include "ui/arrange/ops.h"
 #include "mixer.h"
 
+#include <QListWidget>
 #include <QElapsedTimer>
 #include <QTimer>
 #include <QMessageBox>
@@ -307,43 +308,9 @@ class Console : public QWidget {
     edit(title, [&](json& j) { mix::setFlag(j, ids, key, on, linkGroup); });
   }
   static bool grouped() { return !(QApplication::keyboardModifiers() & Qt::AltModifier); }  // Alt suspends the group
-  // Does something to an insert or a send, and what it changed there to those of its group.
-  void onTwins(json& j, const std::string& track, const std::string& id, bool sends, bool link, const std::function<void(json&)>& fn) {
-    auto at = [&](const std::string& t, const std::string& x) -> json* { json* k = Doc::track(j, t); return !k ? nullptr : sends ? mix::send(*k, x) : mix::slot(*k, x); };
-    const auto all = link ? mix::twins(j, track, id, sends) : std::vector{std::pair{track, id}};
-    json* me = at(track, id);
-    if (!me) return;
-    const json was = *me;
-    fn(*me);
-    const json now = *me;
-    for (const auto& [t, x] : all) if (json* o = t == track ? nullptr : at(t, x)) {
-      for (const auto& [k, v] : now.items()) if (!was.contains(k) || was[k] != v) (*o)[k] = v;
-      for (const auto& [k, v] : was.items()) if (!now.contains(k)) o->erase(k);
-    }
-  }
-  std::string addInserts(json& j, const std::string& track, const std::string& pid, const std::string& name, bool instrument, int index = -1) {
-    const auto all = grouped() && !instrument ? mix::wide(j, {track}, "inserts") : mix::Ids{track};
-    for (const auto& o : all) if (o != track) mix::addInsert(j, o, pid, name, false, index);
-    return mix::addInsert(j, track, pid, name, instrument, index);
-  }
-  std::string addSends(json& j, const std::string& track, const std::string& to, const char* point = "POST_FADER") {
-    const std::string id = mix::addSend(j, track, to, point);
-    if (!id.empty() && grouped()) for (const auto& o : mix::wide(j, {track}, "sends")) if (o != track) {
-      const json& l = ja(*Doc::track(std::as_const(j), o), "sends");
-      if (std::none_of(l.begin(), l.end(), [&](const json& x) { return js(x, "targetTrackId") == to; })) mix::addSend(j, o, to, point);
-    }
-    return id;
-  }
-  void sendLevel(const std::string& track, const std::string& snd, double g) {  // those of the group keep their distance
+  void sendLevel(const std::string& track, const std::string& snd, double g) {
     if (base_.is_null()) grab();
-    auto of = [&](const std::string& t, const std::string& x) { const json* k = Doc::track(std::as_const(base_), t); const json* s = k ? mix::send(*k, x) : nullptr; return s ? jv(*s, "level", 1.0) : 1.0; };
-    edit("Send level", [&](json& j) {
-      const double from = of(track, snd);
-      for (const auto& [t, x] : grouped() ? mix::twins(j, track, snd, true) : std::vector{std::pair{track, snd}}) if (json* n = mix::send(*Doc::track(j, t), x)) {
-        (*n)["level"] = t == track ? g : from > 1e-5 ? std::clamp(of(t, x) * g / from, 0.0, toGain(kTopDb)) : of(t, x);
-        if (n->contains("extra")) (*n)["extra"].erase("followMain");
-      }
-    }, "mix.send." + q(snd));
+    edit("Send level", [&](json& j) { mix::sendLevel(j, base_, track, snd, g, grouped()); }, "mix.send." + q(snd));
   }
   void focusInsert(const std::string& track, const std::string& fx) { insTrack_ = track; insFx_ = fx; }
   void focusSend(const std::string& track, const std::string& snd) { sndTrack_ = track; sndId_ = snd; }
@@ -370,6 +337,7 @@ class Console : public QWidget {
   void sync();
   Meter::Mode meterMode = Meter::Peak;
   bool meterPre = false;  // read before the fader; a setting of the program
+  void linkMenu(QMenu* o, const std::string& group, const QString& prefix);
   void setMeter(Meter::Mode m, bool pre);
   void meterMenu(QPoint at, bool main);
   int kScale = 0;  // of the main meter
@@ -388,6 +356,9 @@ class Console : public QWidget {
     edit(what ? "Remove all sends" : "Remove all inserts", [&](json& j) { for (const auto& t : all) if (what) mix::clearSends(j, t, what == 2); else mix::clearInserts(j, t); });
   }
   void insertStep(int d);
+  void syncGroups();
+  QListWidget* groups_ = nullptr;
+  json shownGroups_;  // what the list of groups holds
   void polled(const json& s);
   KeyRouter keys_;
   mix::Ids override_;
@@ -852,7 +823,34 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
 
   auto* h = new QHBoxLayout; h->setSpacing(2);
   list_ = new ChannelList(this, this); list_->setObjectName("channelList");
-  h->addWidget(list_);
+  groups_ = new QListWidget(this); groups_->setObjectName("groupList"); groups_->setAccessibleName("Groups");
+  groups_->setFixedWidth(150); groups_->setContextMenuPolicy(Qt::CustomContextMenu);
+  groups_->setToolTip("Tick: the group links its channels. Double-click: rename. Right click: what it links");
+  auto* side = new QVBoxLayout; side->setSpacing(2); side->addWidget(list_, 1); side->addWidget(groups_);
+  h->addLayout(side);
+  connect(groups_, &QListWidget::itemChanged, this, [this](QListWidgetItem* i) {
+    const std::string id = s(i->data(Qt::UserRole).toString()), name = s(i->text().trimmed());
+    const bool on = i->checkState() == Qt::Checked;
+    QTimer::singleShot(0, this, [=, this] {  // the edit fills the list again
+      edit("Group", [&](json& j) { for (json& g : arr(j, "groups")) if (js(g, "id") == id) { g["active"] = on; if (!name.empty()) g["name"] = name; } });
+      shownGroups_ = nullptr; syncGroups();
+    });
+  });
+  connect(groups_, &QListWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+    auto* i = groups_->itemAt(at);
+    if (!i) return;
+    const std::string id = s(i->data(Qt::UserRole).toString());
+    auto of = [this, id] { QSet<QString> v; for (const json& t : ja(p(), "tracks")) { const json& l = ja(t, "groupIds"); if (std::find(l.begin(), l.end(), json(id)) != l.end()) v.insert(jq(t, "id")); } return v; };
+    QMenu* m = popup(); m->setObjectName("groupListMenu");
+    connect(m->addAction("Select its channels"), &QAction::triggered, this, [this, of] { ctx->select(of(), {}); });
+    connect(m->addAction("Rename..."), &QAction::triggered, this, [this, id] { for (int k = 0; k < groups_->count(); ++k) if (s(groups_->item(k)->data(Qt::UserRole).toString()) == id) groups_->editItem(groups_->item(k)); });
+    connect(m->addAction("Remove the group"), &QAction::triggered, this, [this, id] { edit("Remove group", [&](json& j) { mix::dropGroup(j, id); }); });
+    m->addSeparator();
+    linkMenu(m, id, {});
+    m->addSeparator();
+    connect(m->addAction(ctx->commands.value("mixer.group.suspend").title), &QAction::triggered, this, [this] { ctx->run("mixer.group.suspend"); });
+    m->popup(groups_->viewport()->mapToGlobal(at));
+  });
   stack_ = new QStackedWidget(this);
   scroll_ = new QScrollArea(this); scroll_->setWidgetResizable(true); scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
   bed_ = new QWidget; bed_->setObjectName("bed"); bed_->setStyleSheet("#bed{background:transparent}"); bedRow_ = new QHBoxLayout(bed_); bedRow_->setContentsMargins(0, 0, 0, 0); bedRow_->setSpacing(2);
@@ -879,6 +877,28 @@ void Console::polled(const json& s) {
   if (!isVisible()) return;
   for (Strip* x : strips_) x->feed(m);
 }
+void Console::syncGroups() {
+  json now = json::array();
+  for (const json& g : ja(p(), "groups")) {
+    QStringList in;
+    for (const json& t : ja(p(), "tracks")) { const json& l = ja(t, "groupIds"); if (std::find(l.begin(), l.end(), json(js(g, "id"))) != l.end()) in << jq(t, "name"); }
+    now.push_back({js(g, "id"), js(g, "name"), jv(g, "active", true), s(in.join(", "))});
+  }
+  if (now == shownGroups_) return;  // not under a name being typed
+  shownGroups_ = now;
+  const QSignalBlocker b(groups_);
+  const int row = groups_->currentRow();
+  groups_->clear();
+  for (const json& g : now) {
+    auto* i = new QListWidgetItem(QString::fromStdString(g[1]), groups_);
+    i->setData(Qt::UserRole, QString::fromStdString(g[0]));
+    i->setFlags(i->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsEditable);
+    i->setCheckState(g[2].get<bool>() ? Qt::Checked : Qt::Unchecked);
+    i->setToolTip(QString::fromStdString(g[3]));
+  }
+  groups_->setCurrentRow(std::min(row, groups_->count() - 1));
+  groups_->setFixedHeight(std::clamp(groups_->count(), 1, 6) * std::max(18, groups_->sizeHintForRow(0)) + 6);
+}
 void Console::sync() {
   if (inSync_) return;
   inSync_ = true;
@@ -886,6 +906,8 @@ void Console::sync() {
   const Sections sec{setting("io", true).get<bool>(), setting("inserts", true).get<bool>(), setting("sends", true).get<bool>(), setting("cues", false).get<bool>()};
   const bool allNarrow = setting("narrow", false).get<bool>(), listOn = setting("list", true).get<bool>();
   list_->setVisible(listOn);
+  syncGroups();
+  groups_->setVisible(listOn && groups_->count());
   for (auto& [id, on] : std::map<std::string, bool>{{"mixer.show.list", listOn}, {"mixer.width.all", allNarrow}, {"mixer.show.io", sec.io}, {"mixer.show.inserts", sec.inserts}, {"mixer.show.sends", sec.sends}, {"mixer.show.cues", sec.cues}, {"mixer.solo.dim", dim_}, {"mixer.mono", mono_}, {"mixer.overview", stack_->currentIndex() == 1}})
     if (flags_.count(id)) flags_[id]->setChecked(on);
 
@@ -968,7 +990,7 @@ void Strip::dropEvent(QDropEvent* e) {
   if (sends && sends->isVisible() && sends->isEnabled() && sends->geometry().contains(e->position().toPoint()) && !jv(j, "instrument", false)) {  // a return of its own, and a send to it
     e->acceptProposedAction();
     Console* con = con_;
-    con->edit("Add effects channel", [&, from = id](json& p) { const std::string fx = mix::addChannel(p, "AUX", js(j, "name")); mix::addInsert(p, fx, js(j, "id"), js(j, "name"), false); con->addSends(p, from, fx); });
+    con->edit("Add effects channel", [&, from = id](json& p) { const std::string fx = mix::addChannel(p, "AUX", js(j, "name")); mix::addInsert(p, fx, js(j, "id"), js(j, "name"), false); mix::addSends(p, from, fx, "POST_FADER", Console::grouped()); });
     return;
   }
   int index = -1;  // anywhere on the strip appends; over the list, the nearest gap
@@ -977,7 +999,7 @@ void Strip::dropEvent(QDropEvent* e) {
   e->acceptProposedAction();
   Console* con = con_;  // the edit may rebuild the strips
   const std::string to = id;
-  con->edit("Add insert", [&](json& p) { con->focusInsert(to, con->addInserts(p, to, js(j, "id"), js(j, "name"), jv(j, "instrument", false), index)); });
+  con->edit("Add insert", [&](json& p) { con->focusInsert(to, mix::addInserts(p, to, js(j, "id"), js(j, "name"), jv(j, "instrument", false), index, Console::grouped())); });
 }
 void Console::dropSend(const std::string& track, const std::string& snd, QPoint global, bool take) {
   for (Strip* x : strips_) {
@@ -1049,7 +1071,7 @@ void Console::insertMenu(const std::string& track, const std::string& fx, QPoint
       pluginMenu(m->addMenu("Instrument"), [this, track](const PluginInfo& i) {
         edit("Set instrument", [&](json& j) { mix::setInstrument(j, track, i.id, s(i.name)); });
       }, 1);
-    pluginMenu(m, [this, track](const PluginInfo& i) { edit("Add " + i.name, [&](json& j) { focusInsert(track, addInserts(j, track, i.id, s(i.name), false)); }); }, -1);
+    pluginMenu(m, [this, track](const PluginInfo& i) { edit("Add " + i.name, [&](json& j) { focusInsert(track, mix::addInserts(j, track, i.id, s(i.name), false, -1, grouped())); }); }, -1);
     m->addSeparator();
     auto* a = m->addAction("Paste insert"); a->setEnabled(!clip_.is_null());
     connect(a, &QAction::triggered, this, [this, track] { focusInsert(track, insFx_); act(track, "mixer.insert.paste"); });
@@ -1144,12 +1166,12 @@ void Console::sendMenu(const std::string& track, const std::string& snd, QPoint 
       if (id == track || (cue ? k != "CUE" : (k != "FX" && k != "BUS"))) continue;
       auto* a = m->addAction(jq(o, "name"));
       a->setEnabled(!mix::feeds(p(), id, track));
-      connect(a, &QAction::triggered, this, [this, track, id, cue] { edit("Add send", [&](json& j) { const auto sid = addSends(j, track, id, cue ? "PRE_FADER" : "POST_FADER"); if (!sid.empty()) focusSend(track, sid); if (cue && !sid.empty()) (*mix::send(*Doc::track(j, track), sid))["extra"] = {{"cue", true}}; }); });
+      connect(a, &QAction::triggered, this, [this, track, id, cue] { edit("Add send", [&](json& j) { const auto sid = mix::addSends(j, track, id, cue ? "PRE_FADER" : "POST_FADER", grouped()); if (!sid.empty()) focusSend(track, sid); if (cue && !sid.empty()) (*mix::send(*Doc::track(j, track), sid))["extra"] = {{"cue", true}}; }); });
     }
     if (!m->isEmpty()) m->addSeparator();
     connect(m->addAction("Remove all sends"), &QAction::triggered, this, [this, track, cue] { clearRack(together(track), 1 + cue); });
     if (cue) connect(m->addAction("New cue mix"), &QAction::triggered, this, [this] { ctx->run("mixer.add.cue"); });
-    else connect(m->addAction("New effects channel"), &QAction::triggered, this, [this, track] { edit("Add effects channel", [&](json& j) { addSends(j, track, mix::addChannel(j, "AUX", "Effects")); }); });
+    else connect(m->addAction("New effects channel"), &QAction::triggered, this, [this, track] { edit("Add effects channel", [&](json& j) { mix::addSends(j, track, mix::addChannel(j, "AUX", "Effects"), "POST_FADER", grouped()); }); });
   } else {
     focusSend(track, snd);
     for (const char* id : {"mixer.send.mute", "mixer.send.point", "mixer.send.sidechain", "mixer.send.polarity", "mixer.send.lock", "mixer.send.remove"}) {
@@ -1160,7 +1182,7 @@ void Console::sendMenu(const std::string& track, const std::string& snd, QPoint 
     connect(m->addAction("Remove all sends"), &QAction::triggered, this, [this, track, cue] { clearRack(together(track), 1 + cue); });
     MidiLinks::addTo(m, ctx, track, "send:" + snd + ":level", "send level");
     QMenu* pan = m->addMenu("Pan");
-    for (int v : {-100, -50, 0, 50, 100}) connect(pan->addAction(v ? QString("%1 %2").arg(v < 0 ? "Left" : "Right").arg(std::abs(v)) : "Centre"), &QAction::triggered, this, [this, track, snd, v] { edit("Send pan", [&](json& j) { onTwins(j, track, snd, true, grouped(), [&](json& x) { x["pan"] = v / 100.0; x.erase("followPan"); }); }); });
+    for (int v : {-100, -50, 0, 50, 100}) connect(pan->addAction(v ? QString("%1 %2").arg(v < 0 ? "Left" : "Right").arg(std::abs(v)) : "Centre"), &QAction::triggered, this, [this, track, snd, v] { edit("Send pan", [&](json& j) { mix::onTwins(j, track, snd, true, grouped(), [&](json& x) { x["pan"] = v / 100.0; x.erase("followPan"); }); }); });
     { const json* x = nullptr; for (const auto& o : ja(*t, "sends")) if (js(o, "id") == snd) x = &o; QAction* tie = new QAction("Follow the channel", pan); tie->setCheckable(true); tie->setChecked(x && jv(*x, "followPan", false)); pan->insertAction(pan->actions().first(), tie); connect(tie, &QAction::triggered, this, [this, track, snd] { focusSend(track, snd); ctx->run("mixer.send.followPan"); }); }
   }
   m->popup(at);
@@ -1217,6 +1239,19 @@ void Console::autoMenu(const std::string& id, QPoint at) {
   }
   m->popup(at);
 }
+void Console::linkMenu(QMenu* o, const std::string& gid, const QString& prefix) {
+  const json& all = ja(p(), "groups");
+  const auto g = std::find_if(all.begin(), all.end(), [&](const json& x) { return js(x, "id") == gid; });
+  if (g == all.end()) return;
+  auto on = [](const json& l, const std::string& k) { return std::find(l.begin(), l.end(), json(k)) != l.end(); };
+  for (auto [n, k] : {std::pair{"Active", ""}, {"Level", "VOLUME"}, {"Pan", "PAN"}, {"Mute", "MUTE"}, {"Solo", "SOLO"}, {"Record arm", "REC_ARM"}, {"Monitoring", "MONITOR"}, {"Polarity", "POLARITY"}, {"Inserts", "INSERTS"}, {"Sends", "SENDS"}, {"Selection", "SELECTION"}, {"Editing", "EDIT"}}) {
+    auto* a = o->addAction(prefix + n); a->setCheckable(true);
+    a->setChecked(*k ? on(ja(*g, "params"), k) : jv(*g, "active", true));
+    connect(a, &QAction::triggered, this, [this, gid, key = std::string(k)](bool now) {
+      edit("Group options", [&](json& j) { for (auto& x : arr(j, "groups")) if (js(x, "id") == gid) { if (key.empty()) { x["active"] = now; continue; } json& l = arr(x, "params"); const auto f = std::find(l.begin(), l.end(), json(key)); if (now && f == l.end()) l.push_back(key); else if (!now && f != l.end()) l.erase(f); } });
+    });
+  }
+}
 void Console::groupMenu(const std::string& id, QPoint at) {
   QMenu* m = popup();
   const json* t = Doc::track(p(), id);
@@ -1230,16 +1265,7 @@ void Console::groupMenu(const std::string& id, QPoint at) {
   }
   if (!ja(p(), "groups").empty()) {
     QMenu* o = m->addMenu("Linked controls");
-    for (const auto& g : ja(p(), "groups")) {
-      if (!has(ja(*t, "groupIds"), js(g, "id"))) continue;
-      for (auto [n, k] : {std::pair{"Active", ""}, {"Level", "VOLUME"}, {"Pan", "PAN"}, {"Mute", "MUTE"}, {"Solo", "SOLO"}, {"Record arm", "REC_ARM"}, {"Monitoring", "MONITOR"}, {"Polarity", "POLARITY"}, {"Inserts", "INSERTS"}, {"Sends", "SENDS"}, {"Selection", "SELECTION"}}) {
-        auto* a = o->addAction(jq(g, "name") + ": " + n); a->setCheckable(true);
-        a->setChecked(*k ? has(ja(g, "params"), k) : jv(g, "active", true));
-        connect(a, &QAction::triggered, this, [this, gid = js(g, "id"), key = std::string(k)](bool on) {
-          edit("Group options", [&](json& j) { for (auto& x : arr(j, "groups")) if (js(x, "id") == gid) { if (key.empty()) { x["active"] = on; continue; } json& l = arr(x, "params"); auto f = std::find(l.begin(), l.end(), json(key)); if (on && f == l.end()) l.push_back(key); else if (!on && f != l.end()) l.erase(f); } });
-        });
-      }
-    }
+    for (const auto& g : ja(p(), "groups")) if (has(ja(*t, "groupIds"), js(g, "id"))) linkMenu(o, js(g, "id"), jq(g, "name") + ": ");
   }
   m->addSeparator();
   bool any = false;
@@ -1387,10 +1413,10 @@ void Console::commands() {
   auto cursor = [this] { return strips_.empty() || !isVisible() ? QPoint() : QCursor::pos(); };
   add("mixer.insert.add", "Add insert...", "I", [this, cursor] { const auto t = targets(); if (!t.empty()) insertMenu(t[0], "", cursor()); });
   add("mixer.insert.open", "Open insert editor", "Return", [this] { if (!insFx_.empty()) emit ctx->openPlugin(q(insTrack_), q(insFx_)); });
-  auto onSlot = [this](const QString& name, std::function<void(json&)> fn) { edit(name, [&](json& j) { onTwins(j, insTrack_, insFx_, false, grouped(), fn); }); };
+  auto onSlot = [this](const QString& name, std::function<void(json&)> fn) { edit(name, [&](json& j) { mix::onTwins(j, insTrack_, insFx_, false, grouped(), fn); }); };
   add("mixer.insert.bypass", "Bypass insert", "B", [onSlot] { onSlot("Bypass insert", [](json& x) { x["bypass"] = !jv(x, "bypass", false); }); });
   add("mixer.insert.position", "Insert before or after the fader", "Shift+F", [onSlot] { onSlot("Insert position", [](json& x) { x["position"] = js(x, "position", "POST_FADER") == "POST_FADER" ? "PRE_FADER" : "POST_FADER"; }); });
-  add("mixer.insert.remove", "Remove insert", "Del", [this] { if (Doc::track(p(), insTrack_)) edit("Remove insert", [&](json& j) { for (const auto& [t, x] : grouped() ? mix::twins(j, insTrack_, insFx_, false) : std::vector{std::pair{insTrack_, insFx_}}) mix::removeInsert(j, t, x); }); });
+  add("mixer.insert.remove", "Remove insert", "Del", [this] { if (Doc::track(p(), insTrack_)) edit("Remove insert", [&](json& j) { mix::removeTwins(j, insTrack_, insFx_, false, grouped()); }); });
   add("mixer.insert.clear", "Remove all inserts of the channel", "", [this] { clearRack(targets(), 0); });
   add("mixer.insert.up", "Move insert up", "Alt+Up", [this] { insertStep(-1); });
   add("mixer.insert.down", "Move insert down", "Alt+Down", [this] { insertStep(1); });
@@ -1409,7 +1435,7 @@ void Console::commands() {
   add("mixer.insert.bypassAll", "Bypass all inserts of the channel", "Shift+B", [this] { const auto t = targets(); edit("Bypass chain", [&](json& j) { for (auto& i : t) if (json* x = Doc::track(j, i)) { json& f = obj(*x, "fx"); f["bypass"] = !jv(f, "bypass", false); } }); });
   add("mixer.chain.copy", "Copy whole chain to the other selected channels", "Ctrl+Shift+C", [this] { mix::Ids t; for (Strip* x : strips_) if (ctx->tracks.contains(q(x->id)) && x->kind != "VCA") t.push_back(x->id); const std::string from = override_.empty() ? (insTrack_.empty() && !t.empty() ? t[0] : insTrack_) : override_[0]; if (Doc::track(p(), from)) edit("Copy chain", [&](json& j) { mix::copyChain(j, from, t); }); });
   // sends
-  auto onSend = [this](const QString& name, std::function<void(json&)> fn, bool alone = false) { edit(name, [&](json& j) { onTwins(j, sndTrack_, sndId_, true, !alone && grouped(), fn); }); };
+  auto onSend = [this](const QString& name, std::function<void(json&)> fn, bool alone = false) { edit(name, [&](json& j) { mix::onTwins(j, sndTrack_, sndId_, true, !alone && grouped(), fn); }); };
   add("mixer.send.add", "Add send...", "Shift+I", [this, cursor] { const auto t = targets(false); if (!t.empty()) sendMenu(t[0], "", cursor(), false); });
   add("mixer.send.mute", "Mute send", "Shift+E", [onSend] { onSend("Mute send", [](json& x) { x["mute"] = !jv(x, "mute", false); }); });
   add("mixer.send.point", "Next send point (post, pre fader, pre inserts)", "E", [onSend] { onSend("Send point", [](json& x) { const auto k = js(x, "point", "POST_FADER"); x["point"] = k == "POST_FADER" ? "PRE_FADER" : k == "PRE_FADER" ? "PRE_FX" : "POST_FADER"; }); });
@@ -1417,7 +1443,7 @@ void Console::commands() {
   add("mixer.send.sidechain", "Send to the sidechain input", "Alt+E", [onSend] { onSend("Send to sidechain", [](json& x) { x["sidechain"] = !jv(x, "sidechain", false); }); });
   add("mixer.send.polarity", "Reverse send polarity", "Ctrl+Shift+P", [onSend] { onSend("Send polarity", [](json& x) { x["phaseInvert"] = !jv(x, "phaseInvert", false); }); });
   add("mixer.send.lock", "Lock cue send to the main mix", "Shift+K", [this, onSend] { onSend("Lock cue send", [this](json& x) { json& e = obj(x, "extra"); const bool on = !jv(e, "followMain", false); e["followMain"] = on; if (const json* t = Doc::track(p(), sndTrack_); on && t) { x["level"] = jv(*t, "volume", 1.0); x["pan"] = jv(*t, "pan", 0.0); } }, true); });
-  add("mixer.send.remove", "Remove send", "Ctrl+Del", [this] { if (Doc::track(p(), sndTrack_)) edit("Remove send", [&](json& j) { for (const auto& [t, x] : grouped() ? mix::twins(j, sndTrack_, sndId_, true) : std::vector{std::pair{sndTrack_, sndId_}}) mix::removeSend(j, t, x); }); });
+  add("mixer.send.remove", "Remove send", "Ctrl+Del", [this] { if (Doc::track(p(), sndTrack_)) edit("Remove send", [&](json& j) { mix::removeTwins(j, sndTrack_, sndId_, true, grouped()); }); });
   add("mixer.send.clear", "Remove all sends of the channel", "", [this] { clearRack(targets(false), 1); });
   // channels, groups, cues, scenes
   auto make = [this](const char* kind, const char* base) { int n = 1; for (const auto& t : ja(p(), "tracks")) n += js(t, "kind") == kind; std::string id; edit(QString("Add ") + base, [&](json& j) { id = mix::addChannel(j, kind, std::string(base) + " " + std::to_string(n)); }); ctx->select({q(id)}, {}); };

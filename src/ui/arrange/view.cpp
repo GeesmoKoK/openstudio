@@ -125,6 +125,7 @@ ArrangeView::ArrangeView(ArrangeState* st, QWidget* parent) : QWidget(parent), s
   auto cmd = [this](const char* id, const QString& t, const char* key, std::function<void()> fn) { s->ctx->add({id, "View", t, QKeySequence(QString::fromLatin1(key)), std::move(fn)}); };
   cmd("view.zoomFit", tr("Zoom to the whole session"), "Shift+F", [this] { zoomToFit(); });
   cmd("view.zoomSelection", tr("Zoom to the selection"), "Shift+S", [this] { zoomToSelection(); });
+  cmd("view.zoomLoop", tr("Zoom to the loop"), "Shift+L", [this] { zoomToLoop(); });
   layoutRows();
   QTimer::singleShot(0, this, [this] { sync(); });
 }
@@ -201,6 +202,15 @@ void ArrangeView::zoomToSelection() {
     a = 1e18; b = 0;
     for (const QString& id : s->ctx->clips) if (const json* c = ops::findClip(s->p(), id.toStdString())) { a = std::min(a, ops::q0(*c, s->tm())); b = std::max(b, ops::q1(*c, s->tm())); }
   }
+  zoomTo(a, b);
+}
+void ArrangeView::zoomToLoop() {
+  const json& l = jx::at(s->p(), "loop");
+  if (!l.is_object()) return;
+  auto at = [&](const char* k) { return jx::s(l, "timeBase", "TIME") == "BEATS" ? jx::d(l, k) : s->tm().qn(jx::d(l, k)); };
+  zoomTo(at("start"), at("end"));
+}
+void ArrangeView::zoomTo(double a, double b) {
   if (b <= a) return;
   s->pxQn = std::clamp((canvas->width() - 80) / (b - a), .05, 4000.0);
   s->scrollTo(a - 40 / s->pxQn, s->y0);

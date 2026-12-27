@@ -482,6 +482,40 @@ static void openEdge(json& c, bool right, double sec, const TimeMap& m) {
     if (right ? x < edge && y >= edge - 2e-3 && y < to : x <= edge + 2e-3 && y > edge && x > to) setBounds(k, flat.qn(right ? x : to), flat.qn(right ? to : y), flat);
   }
 }
+int crossfadeRange(json& p, const Ids& tracks, double qa, double qb, const TimeMap& m) {
+  const double ra = m.sec(qa), rb = m.sec(qb);
+  auto spare = [&](const json& c, bool before) {  // seconds of recording beyond an edge
+    const json* t = activeTake(c);
+    if (!t) return 0.;
+    if (isPart(c)) return before ? roomBefore(c) : 1e9;
+    if (jx::b(c, "loopSource")) return 1e9;
+    const double off = jx::d(*t, "startOffset"), rate = std::max(.01, jx::d(*t, "playRate", 1)), all = sourceSeconds(p, c), rest = all > 0 ? all - off - secLen(c, m) * rate : 1e9;
+    return std::max(0.0, (before != jx::b(*t, "reverse") ? off : rest) / rate);
+  };
+  int n = 0;
+  for (json& t : jx::arr(p, "tracks")) if (tracks.contains(jx::q(t, "id"))) {
+    std::map<int, std::vector<json*>> lanes;
+    for (json& c : jx::arr(t, "clips")) if (!isMidi(c)) lanes[jx::i(c, "lane", -1)].push_back(&c);
+    for (auto& [lane, v] : lanes) {
+      std::sort(v.begin(), v.end(), [&](json* a, json* b) { return q0(*a, m) < q0(*b, m); });
+      for (size_t i = 1; i < v.size(); ++i) {
+        json &a = *v[i - 1], &b = *v[i];
+        const double sa = secStart(a, m), ea = sa + secLen(a, m), sb = secStart(b, m), eb = sb + secLen(b, m);
+        if (jx::b(a, "locked") || jx::b(b, "locked") || sb - ea > 2e-3 || sb > rb || ea < ra) continue;
+        const double from = std::max({ra, sb - spare(b, true), sa + .005}), to = std::min({rb, ea + spare(a, false), eb - .005});
+        if (to - from < 1e-3) continue;
+        openEdge(a, true, to - ea, m);
+        openEdge(b, false, sb - from, m);
+        setBounds(a, q0(a, m), m.qn(to), m);
+        setBounds(b, m.qn(from), q1(b, m), m);
+        a["fadeOut"] = {{"length", to - from}, {"shape", "EQUAL_POWER"}, {"auto", true}};
+        b["fadeIn"] = a["fadeOut"];
+        ++n;
+      }
+    }
+  }
+  return n;
+}
 int crossfade(json& p, const Ids& ids, double seconds, const TimeMap& m) {
   int n = 0;
   for (json& t : jx::arr(p, "tracks")) {

@@ -282,7 +282,8 @@ class NoteView : public View {
   }
 
   // ---------------------------------------------------------------- mouse
-  QPointF home(QPointF p) const { return {p.x() - s_->turnAt(qnAt(p.x()) - s_->origin()) * ppq_, p.y()}; }  // the same place in the first pass of a looped part, where the notes are
+  bool past(double qn) const { const json* c = s_->clipJson(); return c && jv(*c, "loopSource", false) && qn >= clipStartQn(s_->ctx, *c) + clipLengthQn(s_->ctx, *c) - 1e-9; }  // after the last repeat
+  QPointF home(QPointF p) const { return past(qnAt(p.x())) ? p : QPointF(p.x() - s_->turnAt(qnAt(p.x()) - s_->origin()) * ppq_, p.y()); }  // the same place in the first pass of a looped part, where the notes are
   struct Hit { std::string id; int edge = 0; };  // edge -1 left, 0 body, 1 right
   Hit hit(QPointF p, const std::string& clip) const {
     const json* m = midiOf(s_->p(), clip);
@@ -343,6 +344,7 @@ class NoteView : public View {
   }
   double turn_ = 0;  // the pass a note is being drawn in, from the first
   void insert(QPointF p, bool free) {
+    if (past(qnAt(p.x()))) { emit s_->ctx->message("The looped part ends before this place"); return; }
     if (!hit(home(p), s_->clip).id.empty()) return;  // the repeat of a note: it is there already
     const double o = s_->origin(), q = std::max(o, s_->snapDown(qnAt(p.x()), free));
     const int pitch = drums_ ? pitchAt(p.y()) : s_->fitPitch(pitchAt(p.y()));

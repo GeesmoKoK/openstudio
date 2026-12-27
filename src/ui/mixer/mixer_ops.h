@@ -1,5 +1,6 @@
 // Document operations of the console. Pure functions on the project JSON, so commands, widgets and tests share them.
 #pragma once
+#include <functional>
 #include <QStringList>
 #include <string>
 #include <vector>
@@ -40,6 +41,12 @@ std::string addSend(json& p, const std::string& track, const std::string& target
 std::string copySend(json& p, const std::string& from, const std::string& sendId, const std::string& to);  // with its level, pan and point; empty where it cannot go
 std::string moveSend(json& p, const std::string& from, const std::string& sendId, const std::string& to);  // with its automation
 std::string moveInsertTo(json& p, const std::string& from, const std::string& fx, const std::string& to, int index = -1);
+// The same for the console and the inspector. link: also for the channels of its group.
+void onTwins(json& p, const std::string& track, const std::string& id, bool sends, bool link, const std::function<void(json&)>& fn);  // changes an insert or send, and what changed in its like
+void removeTwins(json& p, const std::string& track, const std::string& id, bool sends, bool link);
+std::string addInserts(json& p, const std::string& track, const std::string& pluginId, const std::string& name, bool instrument, int index, bool link);
+std::string addSends(json& p, const std::string& track, const std::string& target, const char* point, bool link);  // the one that is there, if there is one; empty where it would feed back
+void sendLevel(json& p, const json& base, const std::string& track, const std::string& sendId, double gain, bool link);  // those of the group keep their distance to it in base
 void clearInserts(json& p, const std::string& track);  // all but the instrument
 void clearSends(json& p, const std::string& track, bool cue);
 Ids wide(const json& p, const Ids& ids, const char* key);  // with the channels grouped to them for that ("inserts", "sends")
@@ -60,6 +67,7 @@ void cueFromMain(json& p, const std::string& cue);
 bool inLoop(const json& p, const std::string& id);  // the channel hears itself
 // --- groups and scenes
 std::string addGroup(json& p, const Ids& ids, const std::string& name);
+void dropGroup(json& p, const std::string& group);
 void ungroup(json& p, const Ids& ids);
 enum SceneParts { Levels = 1, Switches = 2, Sends = 4, Inserts = 8, Visibility = 16, Everything = 31 };
 std::string storeScene(json& p, const std::string& name, const std::string& id = {});  // id = overwrite

@@ -404,7 +404,11 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
       rt.activeNotes[to >> 7][(to & 127) >> 6] &= ~(1ull << (to & 63));
       midiPush(mi, MidiEvent{frame, (uint8_t)(0x80 | to >> 7), (uint8_t)(to & 127), 64, nullptr, 0});
     }
-    if (type == 0xB0 && d1 == 64) for (uint16_t* w : {&rt.pedal, fromLive ? &rt.livePedal : &rt.pedal}) *w = (uint16_t)(d2 >= 64 ? *w | 1 << chn : *w & ~(1 << chn));
+    if (type == 0xB0 && d1 == 64) {
+      uint16_t &mine = fromLive ? rt.livePedal : rt.pedal, &other = fromLive ? rt.pedal : rt.livePedal;
+      mine = (uint16_t)(d2 >= 64 ? mine | 1 << chn : mine & ~(1 << chn));
+      if (d2 < 64 && other >> chn & 1) return;  // the other one still holds it
+    }
     if (down) { rt.activeNotes[chn][d1 >> 6] |= 1ull << (d1 & 63); *as = (uint16_t)((chn << 7 | (d1 & 127)) + 1); }
     else if (key) rt.activeNotes[chn][d1 >> 6] &= ~(1ull << (d1 & 63));
     midiPush(mi, MidiEvent{frame, st, d1, d2, nullptr, 0});
@@ -424,13 +428,13 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
             int note = w * 64 + std::countr_zero(bits);
             midiPush(mi, MidiEvent{0, (uint8_t)(0x80 | c), (uint8_t)note, 0, nullptr, 0});
           }
+      const int down = rt.pedal | rt.livePedal;
       if (panicAll) rt.livePedal = 0;
-      for (int c = 0; c < 16; ++c) if (rt.pedal >> c & 1) {  // an instrument goes on sounding what its pedal holds; one under a foot is down again for what comes next
+      for (int c = 0; c < 16; ++c) if (down >> c & 1) {  // an instrument goes on sounding what its pedal holds; one under a foot is down again for what comes next
         midiPush(mi, MidiEvent{0, (uint8_t)(0xB0 | c), 64, 0, nullptr, 0});
         if (rt.livePedal >> c & 1) midiPush(mi, MidiEvent{0, (uint8_t)(0xB0 | c), 64, 127, nullptr, 0});
       }
-      rt.pedal = rt.livePedal;
-      rt.clipPedal = 0;
+      rt.pedal = rt.clipPedal = 0;
       std::memset(rt.activeNotes, 0, sizeof(rt.activeNotes));
       std::memset(rt.clipNotes, 0, sizeof(rt.clipNotes));
       std::memset(rt.sent, 0, sizeof(rt.sent));
@@ -499,8 +503,8 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
         uint32_t fr = (uint32_t)m.ts;  // frame offset computed at block start
         pushEv(fr, m.b[0], m.len > 1 ? m.b[1] : 0, m.len > 2 ? m.b[2] : 0, true);
         const bool counting = tstate == TState::CountIn;
-        if (recording && armed && (rolling || counting) && midiRec.size() < midiRec.capacity() - 1)
-          midiRec.push(MidiRecMsg{&rt, counting ? std::min(countInEnd, countInPos + fr) : posArr[std::min<int>((int)fr, n - 1)], rtFrames + (int64_t)fr, {m.b[0], m.b[1], m.b[2]}, counting, gen});
+        if (armed && (rolling || (counting && recording)) && midiRec.size() < midiRec.capacity() - 1)
+          midiRec.push(MidiRecMsg{&rt, counting ? std::min(countInEnd, countInPos + fr) : posArr[std::min<int>((int)fr, n - 1)], rtFrames + (int64_t)fr, {m.b[0], m.b[1], m.b[2]}, counting, rt.armRun * 1000003u + gen});  // also while not recording: a take may open with it down, or after it was let go
       }
     }
     for (int e = 0; e < nd.midiInN; ++e) midiPush(mi, nd.midiIn[e]);
@@ -746,6 +750,7 @@ void Engine::Impl::recordBlock(Graph& g, const float* const* in, int nIn, int n)
   }
   for (auto& nd : g.nodes) {
     TrackRT& rt = *nd.rt;
+    if (!rt.recArm.load(std::memory_order_acquire)) ++rt.armRun;
     if (!rt.recArm.load(std::memory_order_acquire) || rt.capture.channels() == 0) {
       if (rt.recActive) { RtEvent e; e.type = RtEvent::RecStop; e.ptr = &rt; e.frame = rt.capturePushed; e.abs = rtFrames; recEvents.push(e); rt.recActive = false; }
       continue;
@@ -792,7 +797,7 @@ void Engine::Impl::recordBlock(Graph& g, const float* const* in, int nIn, int n)
         e.b = nd.recMode == 1 ? 1 : nd.recMode == 2 ? 2 : 0;  // OUTPUT / OUTPUT_LATENCY_COMP: no device latency
         if (channel) { const Node& s = g.nodes[nd.srcNode]; const int live = liveSource(g, nd.srcNode); e.b = 3 + live; e.c = s.outTarget == -2 && nd.srcNode != g.master ? std::max(s.outLatency, g.masterLatency) : s.outLatency; }  // late by the plug-ins before it; by the device too when someone is playing
         e.abs = rtFrames + i;
-        e.v = gen;
+        e.v = rt.armRun * 1000003u + (uint32_t)gen;
         recEvents.push(e);
         rt.recActive = true;
         if (pre > 0) {  // flush pre-record buffer first

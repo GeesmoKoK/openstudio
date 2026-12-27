@@ -4,8 +4,10 @@
 #include "sonora/processor_registry.h"
 #include "ui/editors/audio_ops.h"
 #include "ui/mixer/mixer_ops.h"
+#include "ui/arrange/view.h"
 #include "ui/mixer/plugin_editor.h"
 #include "ui/midi_links.h"
+#include <QApplication>
 #include <QDirIterator>
 #include <QTemporaryDir>
 #include <QSaveFile>
@@ -163,10 +165,11 @@ void ArrangeState::setRange(double a, double b, QSet<QString> t) {
   emit flagsChanged();
 }
 
-double ArrangeState::snap(double q, const ops::Ids& ignore) const {
+double ArrangeState::snap(double q, const ops::Ids& ignore) const { return snap(q, ignore, nullptr); }
+double ArrangeState::snap(double q, const ops::Ids& ignore, bool* caught) const {
   if (!ctx->snap) return std::max(0.0, q);
   double best = q, dist = 1e18;
-  auto offer = [&](double t, double weight = 1) { const double d = std::abs(t - q) * weight; if (d < dist) { dist = d; best = t; } };
+  auto offer = [&](double t, double weight = 1) { const double d = std::abs(t - q) * weight; if (d < dist) { dist = d; best = t; if (caught) *caught = weight < 1; } };
   if (ctx->gridQn > 0) {
     const double bar = tm_.barQn(tm_.bar(q)), next = tm_.barQn(tm_.bar(q) + 1);
     const double g = ctx->gridQn >= tm_.sig(q).barLen() - 1e-9 ? next - bar : ctx->gridQn;  // bar grids follow the signature
@@ -491,12 +494,12 @@ json importFile(sonora::Engine& e, const QString& from, const QString& to) {
   if (!work.isValid() || !p.waitForStarted() || !p.waitForFinished(-1) || p.exitStatus() != QProcess::NormalExit || p.exitCode()) return {{"error", "ffmpeg: " + QString::fromUtf8(p.readAllStandardError()).trimmed().toStdString()}};
   return json::parse(e.importAudio(wav.toStdString(), to.toStdString()), nullptr, false);
 }
-json renderIsolated(const json& prj, const QString& out, double t0, double t1, double tail) {
+json renderIsolated(const json& prj, const QString& out, double t0, double t1, double tail, const char* source = "MASTER") {
   sonora::Engine e;
   e.prepare(jx::d(prj, "sampleRate", 48000), 1024);
   std::string err;
   if (!e.loadProjectJson(ops::flattened(prj).dump(), &err)) return {{"error", err}};
-  return json::parse(e.render(json{{"settings", {{"format", "WAV"}, {"bitDepth", 32}, {"channels", 2}, {"tailSeconds", tail}}}, {"startSeconds", t0}, {"endSeconds", t1},
+  return json::parse(e.render(json{{"settings", {{"format", "WAV"}, {"bitDepth", 32}, {"channels", 2}, {"tailSeconds", tail}, {"source", source}}}, {"startSeconds", t0}, {"endSeconds", t1},
                                    {"outputPath", out.toStdString()}}.dump()), nullptr, false);
 }
 QString jobError(const json& r) { return r.is_object() && r.contains("error") ? jx::q(r, "error") : r.is_object() ? QString() : QStringLiteral("render failed"); }
@@ -742,6 +745,29 @@ void ArrangeState::exportEvents(const ops::Ids& ids, const QString& folder) {
   });
 }
 
+void ArrangeState::renderClick() {
+  double a = 0, b = arrange::projectEnd(p(), tm_);
+  if (const json& l = jx::at(p(), "loop"); l.is_object() && jx::b(l, "enabled", true)) {
+    auto at = [&](const char* k) { return jx::s(l, "timeBase", "TIME") == "BEATS" ? jx::d(l, k) : tm_.qn(jx::d(l, k)); };
+    a = at("start"); b = at("end");
+  } else if (b > 0) b = tm_.barQn(tm_.bar(b - 1e-6) + 1);  // to the end of its last bar
+  if (b <= a + 1e-6) { emit message(tr("There is nothing in the song yet: set a loop to say how long the click is to be")); return; }
+  const double t0 = tm_.sec(a), t1 = tm_.sec(b);
+  const QString out = freeName(mediaDir(), "click");
+  auto r = std::make_shared<json>();
+  job(tr("Rendering the click"), [=, prj = p()] { *r = renderIsolated(prj, out, t0, t1, 0, "CLICK"); }, [=, this] {
+    if (const QString e = jobError(*r); !e.isEmpty()) { emit message(tr("Render failed: %1").arg(e)); return; }
+    QString made;
+    ctx->doc->edit(tr("Render the click"), [&](json& p) {
+      const double sr = jx::d(p, "sampleRate", 48000);
+      json n = ops::newTrack("AUDIO", tr("Click"), int(jx::arr(p, "tracks").size()));
+      made = jx::q(n, "id");
+      n["clips"].push_back(ops::newAudioClip(addSource(p, out, tr("Click"), sr, (t1 - t0) * sr, 2), t0, t1 - t0, "Click"));
+      ops::insertTrack(p, std::move(n), "");
+    });
+    ctx->select({made}, {});
+  });
+}
 void ArrangeState::bounceTracks(const ops::Ids& tracks) {
   beforeRender();
   struct Item { std::string track; json prj, r; QString out, name; double t0, t1; };
@@ -887,7 +913,9 @@ void ArrangeState::addPlugin(const QString& pid, const QString& name, bool instr
   }
   if (!target) { emit message(tr("Select a track or drop the effect on one")); return; }
   if (jx::s(*target, "kind") == "VCA") { emit message(tr("A VCA carries no sound, so it takes no effects")); return; }
+  const bool link = !(QApplication::keyboardModifiers() & Qt::AltModifier);
   ctx->doc->edit(instrument ? tr("Change instrument") : tr("Insert effect"), [&](json& p) {
+    if (!instrument && link) for (const auto& o : mix::wide(p, {trackId.toStdString()}, "inserts")) if (o != trackId.toStdString()) { json x = slot; x["id"] = newId("fx"); jx::arr(jx::obj(*Doc::track(p, o), "fx"), "slots").push_back(x); }
     json& chain = jx::arr(jx::obj(*Doc::track(p, trackId.toStdString()), "fx"), "slots");
     if (instrument) {
       for (json& s : chain) if (jx::s(s, "position") == "INPUT" || jx::b(jx::at(s, "extra"), "instrument")) { s = slot; return; }

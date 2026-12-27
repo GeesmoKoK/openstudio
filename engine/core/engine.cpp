@@ -344,6 +344,11 @@ std::string Engine::command(const std::string& text) {
     return r.dump();
   }
   if (op == "setChase") { d->chase.store(c.value("enabled", true)); return ok().dump(); }
+  if (op == "setRecordOffset") {
+    d->recShift.store((int)std::clamp(num("frames"), -96000.0, 96000.0));
+    d->recShiftMidi.store(std::clamp(num("midiMs"), -1000.0, 1000.0));
+    return ok().dump();
+  }
   if (op == "setMidiClock") {  // drvMx, not ctlMx (openOutput takes the MIDI hub lock); port before enabling
     std::lock_guard<std::mutex> l(d->drvMx);
     if (c.contains("port") && str("port") != d->midiClockPort) {

@@ -523,7 +523,7 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
     return b;
   };
   auto check = [&](QFormLayout* f, const QString& name, const char* key, bool def) { auto* b = new QCheckBox(name); b->setChecked(st.value(key, def).toBool()); f->addRow(QString(), b); save->push_back([b, key](QSettings& q) { q.setValue(key, b->isChecked()); }); };
-  auto spin = [&](QFormLayout* f, const QString& name, const char* key, int lo, int hi, int def, const QString& suf) { auto* b = new QSpinBox; b->setRange(lo, hi); b->setValue(st.value(key, def).toInt()); b->setSuffix(suf); b->setAccessibleName(name); f->addRow(name, b); save->push_back([b, key](QSettings& q) { q.setValue(key, b->value()); }); };
+  auto spin = [&](QFormLayout* f, const QString& name, const char* key, int lo, int hi, int def, const QString& suf) { auto* b = new QSpinBox; b->setRange(lo, hi); b->setValue(st.value(key, def).toInt()); b->setSuffix(suf); b->setAccessibleName(name); f->addRow(name, b); save->push_back([b, key](QSettings& q) { q.setValue(key, b->value()); }); return b; };
 
   auto* a = page(QObject::tr("Audio"));
   QList<std::pair<QString, QVariant>> outs{{QObject::tr("System default"), QString()}}, ins = outs;
@@ -548,6 +548,8 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
   const QString err = jx::q(jx::at(s->last, "state"), "error");
   if (!err.isEmpty()) { auto* l = new QLabel(err); l->setWordWrap(true); l->setObjectName("dim"); a->addRow(QString(), l); }
 
+  spin(a, QObject::tr("Move recorded audio by"), "audio/recordOffset", -20000, 20000, 0, QObject::tr(" samples"))->setToolTip(QObject::tr("For a device that reports its delay wrongly. Below zero: earlier"));
+
   auto* mi = page(QObject::tr("MIDI"));
   QList<std::pair<QString, QVariant>> ports{{QObject::tr("None"), QString()}};
   const json found = s->ctx->engine->command({{"op", "midiPorts"}});
@@ -559,6 +561,7 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
   combo(mi, QObject::tr("Time code frame rate"), "midi/fps", {{"24", 24}, {"25", 25}, {"30", 30}}, 25);
   check(mi, QObject::tr("Play notes that began before the playback position"), "midi/chase", true);
   check(mi, QObject::tr("Keep notes played during the count-in"), "midi/keepCountIn", false);
+  spin(mi, QObject::tr("Move recorded notes by"), "midi/recordOffset", -500, 500, 0, " ms")->setToolTip(QObject::tr("Below zero: earlier"));
 
   auto* g = page(QObject::tr("General"));
   check(g, QObject::tr("Show the start page when the program opens"), "startPage", true);
@@ -1084,6 +1087,11 @@ QDialog* createMetronome(ArrangeState* s, QWidget* parent) {
   QObject::connect(only, &QCheckBox::toggled, d, [=](bool on) { put("clickCountInOnly", on); });
   follow(only, [=](const json& t) { only->setChecked(jx::b(t, "clickCountInOnly")); play->setEnabled(!only->isChecked()); });
   f->addRow(QString(), only);
+  auto* print = new QPushButton(QObject::tr("Render to a track"));
+  print->setObjectName("renderClick"); print->setAutoDefault(false);
+  print->setToolTip(QObject::tr("The click as audio: over the loop when it is on, else over the whole song"));
+  QObject::connect(print, &QPushButton::clicked, d, [s] { s->renderClick(); });
+  f->addRow(QString(), print);
   auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
   QObject::connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
   f->addRow(bb);

@@ -89,6 +89,7 @@ class ArrangeState : public QObject {
   void exportEvents(const ops::Ids& ids, const QString& folder);  // one WAV or MIDI file each, before the channel
   QString globalKind, globalId;  // selected item on a global track
   double snap(double q, const ops::Ids& ignore = {}) const;
+  double snap(double q, const ops::Ids& ignore, bool* caught) const;  // caught: by an event, marker, the loop or the cursor, not the grid
   double snapDelta(double origin, double dq, const ops::Ids& ignore = {}) const;  // honours relative snap
   double gridFor(double pxPerQn) const;
   // Checked state of toggle commands, for menus and toolbar buttons.
@@ -122,6 +123,7 @@ class ArrangeState : public QObject {
   void cursorToEvents();  // to the first selected one, when the cursor follows
   void importAudio(const QStringList& files, const QString& trackId, double q, bool print = false);  // print: a mix of the session itself, muted and at its own tempo
   void bounce(const ops::Ids& clips, bool replace);   // renders events to audio; replace keeps the place on audio tracks
+  void renderClick();                                 // the metronome to a new audio track: the loop, or the song
   void bounceTracks(const ops::Ids& tracks);          // instrument or audio track to a new audio track
   void freeze(const QString& trackId, bool on, FreezeWhat w = {});
   void replaceAudio(const ops::Ids& ids, const QString& file, const std::string& pooled = {});  // a file, or one already in the pool

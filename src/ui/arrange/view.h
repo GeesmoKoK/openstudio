@@ -31,6 +31,8 @@ class ArrangeView : public QWidget {
   QRectF clipRect(const QString& id) const;  // canvas coordinates; empty when not shown
   void zoomToFit();
   void zoomToSelection();
+  void zoomToLoop();
+  void zoomTo(double a, double b);
   void menu(const QStringList& commandIds, const QPoint& globalPos);  // "-" separates
   bool acceptsDrop(const QMimeData* m) const;
   void dropData(const QMimeData* m, const std::string& track, double q, const QString& over = {}, Qt::KeyboardModifiers mods = {});  // over: the event under the mouse

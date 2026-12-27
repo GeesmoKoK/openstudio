@@ -252,9 +252,10 @@ std::string copySend(json& p, const std::string& from, const std::string& id, co
   const std::string target = js(*x, "targetTrackId");
   if (target == to || feeds(p, target, to)) return {};
   json c = *x;
-  for (json& s : arr(need(p, to), "sends")) if (js(s, "targetTrackId") == target && jv(s, "sidechain", false) == jv(c, "sidechain", false)) { c["id"] = s["id"]; s = c; return c["id"]; }  // it sends there already: once is enough
+  for (json& s : arr(need(p, to), "sends")) if (js(s, "targetTrackId") == target && jv(s, "sidechain", false) == jv(c, "sidechain", false)) { c["id"] = s["id"]; s = c; followMain(need(p, to)); return c["id"]; }  // it sends there already: once is enough
   c["id"] = newId("snd");
   arr(need(p, to), "sends").push_back(c);
+  followMain(need(p, to));  // one tied to the main mix takes that of its new channel
   return c["id"];
 }
 // Automation and controller links of what is now called something else on another channel.
@@ -309,6 +310,46 @@ std::vector<std::pair<std::string, std::string>> twins(const json& p, const std:
     for (const json& x : list(*Doc::track(p, o))) if (like(x, *me) && n-- == 0) { out.push_back({o, js(x, "id")}); break; }
   }
   return out;
+}
+static std::vector<std::pair<std::string, std::string>> twinsIf(const json& p, const std::string& track, const std::string& id, bool sends, bool link) {
+  return link ? twins(p, track, id, sends) : std::vector<std::pair<std::string, std::string>>{{track, id}};
+}
+void onTwins(json& p, const std::string& track, const std::string& id, bool sends, bool link, const std::function<void(json&)>& fn) {
+  auto at = [&](const std::string& t, const std::string& x) -> json* { json* k = Doc::track(p, t); return !k ? nullptr : sends ? send(*k, x) : slot(*k, x); };
+  const auto all = twinsIf(p, track, id, sends, link);
+  json* me = at(track, id);
+  if (!me) return;
+  const json was = *me;
+  fn(*me);
+  const json now = *me;
+  for (const auto& [t, x] : all) if (json* o = t == track ? nullptr : at(t, x)) {
+    for (const auto& [k, v] : now.items()) if (!was.contains(k) || was[k] != v) (*o)[k] = v;
+    for (const auto& [k, v] : was.items()) if (!now.contains(k)) o->erase(k);
+  }
+}
+void removeTwins(json& p, const std::string& track, const std::string& id, bool sends, bool link) {
+  for (const auto& [t, x] : twinsIf(p, track, id, sends, link)) if (sends) removeSend(p, t, x); else removeInsert(p, t, x);
+}
+std::string addInserts(json& p, const std::string& track, const std::string& pid, const std::string& name, bool instrument, int index, bool link) {
+  if (link && !instrument) for (const auto& o : wide(p, {track}, "inserts")) if (o != track) addInsert(p, o, pid, name, false, index);
+  return addInsert(p, track, pid, name, instrument, index);
+}
+std::string addSends(json& p, const std::string& track, const std::string& target, const char* point, bool link) {
+  auto one = [&](const std::string& t) {
+    for (const json& x : ja(need(p, t), "sends")) if (js(x, "targetTrackId") == target && !jv(x, "sidechain", false)) return js(x, "id");
+    return addSend(p, t, target, point);
+  };
+  const std::string id = one(track);
+  if (!id.empty() && link) for (const auto& o : wide(p, {track}, "sends")) if (o != track) one(o);
+  return id;
+}
+void sendLevel(json& p, const json& base, const std::string& track, const std::string& id, double g, bool link) {
+  auto was = [&](const std::string& t, const std::string& x) { const json* k = Doc::track(base, t); const json* s = k ? send(*k, x) : nullptr; return s ? jv(*s, "level", 1.0) : 1.0; };
+  const double from = was(track, id);
+  for (const auto& [t, x] : twinsIf(p, track, id, true, link)) if (json* k = Doc::track(p, t)) if (json* n = send(*k, x)) {
+    (*n)["level"] = t == track ? g : from > 1e-5 ? std::clamp(was(t, x) * g / from, 0.0, toGain(kTopDb)) : was(t, x);
+    if (n->contains("extra")) (*n)["extra"].erase("followMain");
+  }
 }
 void removeSend(json& p, const std::string& track, const std::string& id) {
   json& t = need(p, track);
@@ -405,6 +446,10 @@ std::string addGroup(json& p, const Ids& ids, const std::string& name) {
   arr(p, "groups").push_back(g);
   for (const auto& id : ids) if (id != "master") arr(need(p, id), "groupIds").push_back(g["id"]);
   return g["id"];
+}
+void dropGroup(json& p, const std::string& id) {
+  for (auto& t : arr(p, "tracks")) if (t.contains("groupIds")) eraseIf(t["groupIds"], [&](const json& g) { return g == json(id); });
+  if (p.contains("groups")) eraseIf(p["groups"], [&](const json& g) { return js(g, "id") == id; });
 }
 void ungroup(json& p, const Ids& ids) {
   for (const auto& id : ids) if (json* t = Doc::track(p, id)) t->erase("groupIds");

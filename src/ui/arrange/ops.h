@@ -54,6 +54,7 @@ void eraseRange(json& track, int lane, double a, double b, const TimeMap&, const
 void rippleShift(json& track, int lane, double from, double dq, const TimeMap&, const Ids& except = {});
 void resolveOverlaps(json& p, const Ids& moved, bool crossfade, const TimeMap&);
 bool glue(json& p, const Ids& ids, const TimeMap&, QString* newId_ = nullptr);  // false: needs a bounce
+int crossfadeRange(json& p, const Ids& tracks, double a, double b, const TimeMap&);  // each seam in it: a crossfade from a to b (qn), as far as the material goes
 int crossfade(json& p, const Ids& ids, double seconds, const TimeMap&);
 // `hits` gives the transients of an audio event in source seconds. Events with hits inside keep their place and are bent
 // so the hits land on the grid; the others move as a whole. Events of one group follow the hits of the first that has any.
