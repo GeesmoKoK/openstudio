@@ -98,7 +98,9 @@ void setValue(json& p, const json& base, const std::string& id, const char* key,
 void setFlag(json& p, const Ids& ids, const char* key, bool on, bool link) {
   for (const auto& id : ids)
     for (const auto& o : link ? linked(p, id, key) : Ids{id})
-      if (json* t = Doc::track(p, o)) { if (!std::strcmp(key, "monitor")) (*t)[key] = on ? "ON" : "AUTO"; else (*t)[key] = on; }
+      if (json* t = Doc::track(p, o)) {
+        if (on && jv(jo(*t, "extra"), "disabled", false) && (!std::strcmp(key, "solo") || !std::strcmp(key, "recArm") || !std::strcmp(key, "monitor"))) continue;  // it would only silence the others
+        if (!std::strcmp(key, "monitor")) (*t)[key] = on ? "ON" : "AUTO"; else (*t)[key] = on; }
 }
 void soloOnly(json& p, const Ids& ids) {
   eachTrack(p, [&](json& t) { const bool on = std::find(ids.begin(), ids.end(), js(t, "id")) != ids.end(); if (on || jv(t, "solo", false)) t["solo"] = on; });

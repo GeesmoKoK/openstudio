@@ -72,7 +72,7 @@ class Toggle : public QAbstractButton {
   Toggle(const QString& text, QColor on, QWidget* parent = nullptr);
   void setIconKind(Ico i) { ico_ = int(i); update(); }
   void setState(bool on) { if (on != isChecked()) setChecked(on); }
-  std::function<void()> alt;  // right click
+  std::function<void()> alt, ctrl;  // right click, Ctrl+click
   QSize sizeHint() const override { return {24, 20}; }
 
  protected:

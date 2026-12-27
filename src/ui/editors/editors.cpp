@@ -256,6 +256,7 @@ class Panel : public QWidget {
     mute_->setChecked(k.n && k.mute);
   }
   void refresh() {
+    if (s_.sel != followed_) { followed_ = s_.sel; s_.toNotes(); }
     showPicked();
     stepLen_->setCurrentIndex(stepLen_->findData(s_.noteLen));
     auto check = [](QWidget* w, bool on) { if (auto* b = qobject_cast<QAbstractButton*>(w)) b->setChecked(on); };
@@ -372,6 +373,7 @@ class Panel : public QWidget {
           json& l = arr(*x, "notes"); for (size_t k = 0; k < l.size(); ++k) if (s_.sel.count(noteId(l[k], k))) l[k]["startQn"] = jv(l[k], "startQn", 0.0) + by;
           if (!loop) s_.growTo(p, s_.origin() + end + by);
         }, "note.nudge." + QString::fromStdString(s_.clip));
+        s_.toNotes();
         refresh();
       });
     add("note.quantize", "Quantize", "Q", [=, this] { quant("event.quantize", "Quantize", [this](json& m) { quantize(m, s_.sel, s_.quantizeSettings(), s_.origin()); }); });
@@ -399,6 +401,7 @@ class Panel : public QWidget {
   json noteClip_ = json::array();  // copied notes; noteFrom_ is where the first began
   double noteFrom_ = 0;
   std::vector<QWidget*> tabs_, tools_;
+  Sel followed_;  // the selection the cursor last went to
   std::vector<View*> views_;
   QStackedWidget* stack_ = nullptr;
   QComboBox *root_ = nullptr, *scale_ = nullptr;

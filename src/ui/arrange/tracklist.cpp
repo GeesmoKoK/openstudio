@@ -257,7 +257,7 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
   if (r.kind == Row::Layer) {
     if (pos.x() < 12 + r.depth * 12 + 26) c->doc->edit(tr("Audition layer"), [&](json& p) { json& l = Doc::track(p, r.track)->at("lanes")[r.index]; l["muted"] = !jx::b(l, "muted"); });
     else if (pos.x() < 12 + r.depth * 12 + 47) c->doc->edit(tr("Solo layer"), [&](json& p) { ops::soloLayer(*Doc::track(p, r.track), r.index); });
-    else if (pos.x() > width() - 64) { const double end = projectEnd(s->p(), s->tm()) + 1; c->doc->edit(tr("Comp"), [&](json& p) { ops::compFromLayer(*Doc::track(p, r.track), r.index, 0, end, s->tm()); }); }
+    else if (pos.x() > width() - 64) { const double end = projectEnd(s->p(), s->tm()) + 1; c->doc->edit(tr("Comp"), [&](json& p) { ops::useLayer(*Doc::track(p, r.track), r.index, end, s->tm()); }); }
     else c->select({id}, c->clips);
     return;
   }
@@ -272,6 +272,8 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
   }
   for (const QString& b : buttons(*t)) {
     if (!button(r, b).contains(pos)) continue;
+    if (b == "solo" && e->modifiers() & Qt::ControlModifier) { c->run("track.flipSolo"); return; }
+    if (ops::isDisabled(*t) && (b == "solo" || b == "arm" || b == "monitor")) { emit s->message(tr("Enable the track first")); return; }
     static const QHash<QString, std::pair<const char*, const char*>> keys{{"mute", {"mute", "MUTE"}}, {"solo", {"solo", "SOLO"}}, {"arm", {"recArm", "REC_ARM"}}};
     if (keys.contains(b)) {
       const auto [key, group] = keys[b];
@@ -282,7 +284,7 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
       if (e->modifiers() & Qt::AltModifier) { ids.clear(); for (const json& k : jx::arr(s->p(), "tracks")) if (jx::b(k, key) != (own.contains(jx::q(k, "id")) && on)) ids << jx::q(k, "id"); }  // exclusive
       else if (b == "arm") { QStringList in; for (const QString& k : ids) for (const QString& x : ops::sources(s->p(), k)) if (!in.contains(x)) in << x; ids = in; }
       c->doc->edit(b == "mute" ? tr("Mute") : b == "solo" ? tr("Solo") : tr("Record arm"), [&](json& p) {
-        for (const QString& k : ids) if (json* q = Doc::track(p, k.toStdString())) (*q)[key] = e->modifiers() & Qt::AltModifier ? (own.contains(k) && on) : on;
+        for (const QString& k : ids) if (json* q = Doc::track(p, k.toStdString()); q && (b == "mute" || !ops::isDisabled(*q))) (*q)[key] = e->modifiers() & Qt::AltModifier ? (own.contains(k) && on) : on;
       });
     } else {
       const QSet<QString> keep = c->tracks;

@@ -125,7 +125,7 @@ ArrangeState::ArrangeState(AppContext* c) : QObject(c), ctx(c), peaks(c->engine,
   connect(this, &ArrangeState::flagsChanged, this, &ArrangeState::armSelected);
   connect(ctx, &AppContext::selectionChanged, this, &ArrangeState::followSelection);
   connect(this, &ArrangeState::flagsChanged, this, &ArrangeState::followSelection);
-  connect(ctx->doc, &Doc::gestureEnded, this, [this] { if (loopDue_) loopTo(); });
+  connect(ctx->doc, &Doc::gestureEnded, this, [this] { if (loopDue_ && !playing) loopTo(); });
   connect(ctx->doc, &Doc::changed, this, &ArrangeState::armSelected);
   connect(this, &ArrangeState::viewChanged, this, [this] { if (adaptiveGrid) if (const double g = gridFor(pxQn); g != ctx->gridQn) { ctx->gridQn = g; emit flagsChanged(); } });
 }
@@ -399,7 +399,7 @@ void ArrangeState::replaceAudio(const ops::Ids& ids, const QString& file, const 
     put({}, secs, [&](json& p) { addSource(p, dst, QFileInfo(file).completeBaseName(), sr, secs * sr, 0); p["pool"]["sources"].back()["originalPath"] = file.toStdString(); });
   });
 }
-void ArrangeState::importAudio(const QStringList& files, const QString& trackId, double q) {
+void ArrangeState::importAudio(const QStringList& files, const QString& trackId, double q, bool print) {
   struct Item { QString src, dst; json r; };
   auto items = std::make_shared<std::vector<Item>>();
   QSet<QString> taken;
@@ -412,7 +412,7 @@ void ArrangeState::importAudio(const QStringList& files, const QString& trackId,
   if (items->empty()) return;
   job(tr("Importing audio"), [this, items] {
     for (Item& i : *items) i.r = json::parse(ctx->engine->engine().importAudio(i.src.toStdString(), i.dst.toStdString()), nullptr, false);
-  }, [this, items, trackId, q] {
+  }, [this, items, trackId, q, print] {
     QStringList failed;
     for (const Item& i : *items) if (!i.r.is_object() || i.r.contains("error")) failed << QFileInfo(i.src).fileName() + ": " + (i.r.is_object() ? jx::q(i.r, "error") : tr("unreadable"));
     ops::Ids made;
@@ -433,7 +433,7 @@ void ArrangeState::importAudio(const QStringList& files, const QString& trackId,
           if (!t || jx::s(*t, "kind", "AUDIO") != "AUDIO") {  // each file gets its own track unless dropped on one
             json n = ops::newTrack("AUDIO", name, int(jx::arr(p, "tracks").size()));
             const std::string id = n["id"];
-            if (fitImports) n["extra"]["tempoMode"] = "stretch";
+            if (print) n["mute"] = true; else if (fitImports) n["extra"]["tempoMode"] = "stretch";
             ops::insertTrack(p, std::move(n), at);
             t = Doc::track(p, id);
             if (trackId.isEmpty()) at.clear();
@@ -519,6 +519,8 @@ void ArrangeState::bounce(const ops::Ids& ids, bool replace) {
       json only = json::array();
       for (json c : jx::arr(t, "clips")) if (i.clips.contains(jx::q(c, "id"))) { c["lane"] = -1; only.push_back(std::move(c)); }
       k["clips"] = std::move(only);
+      ops::endLayerSolo(k);  // what was asked for is printed, whatever is heard now
+      if (k.contains("extra")) k["extra"].erase("disabled");
       i.prj = isolate(p(), std::move(k), i.midi);  // audio events are printed before the channel, instruments through it
       i.out = freeName(mediaDir(), safeName(i.name) + "-bounce-" + QString::fromStdString(newId("b")).right(6));
       items->push_back(std::move(i));
@@ -673,6 +675,7 @@ void ArrangeState::onPolled(const json& s) {
     else if (k == "EngineError") emit message(jx::q(e, "message"));
   }
   if (!was && recording) ctx->doc->endMerge();  // one undo step per recording, however many takes it yields
+  if (!playing && loopDue_ && !ctx->doc->inGesture()) loopTo();  // it waited for the end of playback
   if (!playing) { live.clear(); autoPass_.clear(); autoStep_ = false; }
   stopAtMarker();
   emit ticked();
@@ -696,15 +699,17 @@ void ArrangeState::armSelected() {
 void ArrangeState::followSelection() {
   const bool events = ctx->clips != followed_ && !ctx->clips.isEmpty(), span = range.valid() && (range.a != looped_.a || range.b != looped_.b);
   followed_ = ctx->clips;
-  if (events && ctx->cursorFollows && !playing && !recording) {
-    double a = 1e18;
-    for (const json& t : jx::arr(p(), "tracks")) for (const json& c : jx::arr(t, "clips")) if (ctx->clips.contains(jx::q(c, "id"))) a = std::min(a, ops::q0(c, tm_));
-    if (a < 1e18) setCursor(a);
-  }
-  if (!loopFollows) { looped_ = {}; return; }
+  if (events) cursorToEvents();
+  if (!loopFollows) { looped_ = {}; loopDue_ = false; return; }
   if (!events && !span) return;
   loopDue_ = true;
-  QTimer::singleShot(0, this, [this] { if (loopDue_ && !ctx->doc->inGesture()) loopTo(); });  // not in the middle of a drag
+  QTimer::singleShot(0, this, [this] { if (loopDue_ && !playing && !ctx->doc->inGesture()) loopTo(); });  // not in the middle of a drag
+}
+void ArrangeState::cursorToEvents() {
+  if (!ctx->cursorFollows || playing || recording) return;
+  double a = 1e18;
+  for (const json& t : jx::arr(p(), "tracks")) for (const json& c : jx::arr(t, "clips")) if (ctx->clips.contains(jx::q(c, "id"))) a = std::min(a, ops::q0(c, tm_));
+  if (a < 1e18) setCursor(a);
 }
 void ArrangeState::loopTo() {
   loopDue_ = false;
@@ -762,6 +767,7 @@ void ArrangeState::takeRecorded(const json& ev) {
       jx::obj(*t, "extra")["layersOpen"] = true;
     }
     ops::eraseRange(*t, -1, a, b, m);
+    ops::endLayerSolo(*t);  // a new take is to be heard
     made = jx::q(c, "id");
     jx::arr(*t, "clips").push_back(std::move(c));
   }, "record");
@@ -797,6 +803,7 @@ void ArrangeState::midiRecorded(const json& ev) {
     json* t = Doc::track(p, jx::s(ev, "trackId"));
     if (!t) return;
     const TimeMap m(p);
+    ops::endLayerSolo(*t);
     const double q = at;
     const std::string mode = jx::s(*t, "recMode");
     json* into = nullptr;

@@ -39,6 +39,8 @@ Canvas::Canvas(ArrangeView* view) : QWidget(view), v(view), s(view->s) {
   setFocusPolicy(Qt::StrongFocus);
   setAcceptDrops(true);
   setAccessibleName(tr("Timeline"));
+  s->ctx->timeAt[this] = [this](QPoint p) { return std::max(0.0, s->qAt(p.x())); };
+  connect(this, &QObject::destroyed, s->ctx, [c = s->ctx, this] { c->timeAt.remove(this); });
   setAttribute(Qt::WA_OpaquePaintEvent);
   connect(s, &ArrangeState::viewChanged, this, qOverload<>(&QWidget::update));
   connect(s, &ArrangeState::flagsChanged, this, qOverload<>(&QWidget::update));
@@ -201,7 +203,7 @@ void Canvas::paintEvent(QPaintEvent* e) {
 }
 
 void Canvas::drawClip(QPainter& g, const json& t, const json& k, const QRectF& r, bool layer, const QRect& ex) {
-  const bool sel = s->ctx->clips.contains(jx::q(k, "id")), muted = jx::b(k, "mute") || jx::b(t, "mute") || ops::isDisabled(t);
+  const bool sel = s->ctx->clips.contains(jx::q(k, "id")), muted = jx::b(k, "mute") || jx::b(t, "mute") || ops::isDisabled(t) || (!layer && ops::layerSolo(t));
   QColor base = jx::argb(k) ? QColor::fromRgb(jx::argb(k)) : trackColor(t);
   if (!layer && jx::at(jx::at(k, "extra"), "fromLayer").is_number()) base = base.lighter(100 + 12 * (1 + jx::i(k["extra"], "fromLayer") % 4));  // comp parts keep a tint of their layer
   if (muted) base = QColor::fromHsv(base.hue(), base.saturation() / 5, base.value() * 2 / 3);
@@ -615,6 +617,16 @@ void Canvas::mousePressEvent(QMouseEvent* e) {
         c->select(c->tracks, ids_);
         mode_ = Rubber;
         break;
+      }
+      if (r->kind == Row::Layer && mods & Qt::ShiftModifier) {  // listen to it: alone, and round the range or the layer
+        const std::string on = r->track;
+        const int lane = r->index;
+        if (!jx::b(jx::arr(*Doc::track(s->p(), on), "lanes")[size_t(lane)], "solo")) c->doc->edit(tr("Solo layer"), [&](json& p) { ops::soloLayer(*Doc::track(p, on), lane); });
+        double a = 1e18, b = 0;
+        if (s->range.valid() && s->range.tracks.contains(track)) { a = s->range.a; b = s->range.b; }
+        else for (const json& k : jx::arr(*Doc::track(s->p(), on), "clips")) if (jx::i(k, "lane", -1) == lane) { a = std::min(a, ops::q0(k, m)); b = std::max(b, ops::q1(k, m)); }
+        c->doc->quiet([&](json& p) { p["loop"] = {{"start", a}, {"end", b}, {"enabled", true}, {"timeBase", "BEATS"}}; });
+        return;
       }
       if (r->kind == Row::Layer && !(mods & Qt::ControlModifier)) { mode_ = Comp; pressQ_ = value_ = s->snap(pressQ_); break; }  // sweep a layer to use it; Ctrl edits it
       s->clearRange();
@@ -1032,6 +1044,7 @@ void Canvas::mouseReleaseEvent(QMouseEvent* e) {
       if (b - a < 1e-6) {  // a click takes the whole event
         const json* k = ops::findClip(s->p(), grabbed_.toStdString());
         if (!k) break;
+        if (jx::b(jx::arr(*Doc::track(s->p(), r.track), "lanes")[size_t(r.index)], "solo")) { s->setCursor(s->qAt(press_.x())); if (!s->playing) c->run("transport.play"); break; }  // heard alone: a click plays from there
         a = ops::q0(*k, m); b = ops::q1(*k, m);
       }
       c->doc->edit(tr("Comp"), [&](json& p) { ops::compFromLayer(*Doc::track(p, r.track), r.index, a, b, m); });
@@ -1046,7 +1059,9 @@ void Canvas::mouseReleaseEvent(QMouseEvent* e) {
     }
     default: break;
   }
+  const bool went = mode_ == Move && moved_;
   finish(false);
+  if (went) s->cursorToEvents();
   hover(now_, e->modifiers());
 }
 
@@ -1085,7 +1100,7 @@ void Canvas::contextMenuEvent(QContextMenuEvent* e) {
   if (!h.clip.isEmpty()) {
     if (!s->ctx->clips.contains(h.ids())) s->ctx->select({QString::fromStdString(v->rows[h.row].track)}, h.ids());
     v->menu({"tool.*", "-", "event.edit", "event.rename", "event.color", "event.colorReset", "-", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.duplicateInsert", "edit.duplicateShared", "edit.separateShared", "edit.repeat", "edit.delete", "-", "event.split", "event.splitGrid", "event.glue", "event.dissolve", "event.bounce", "-", "event.quantize", "event.quantizeHalf", "event.restoreTiming", "-",
-             "event.crossfade", "event.clearFades", "event.normalize", "event.gainReset", "event.reverse", "event.transposeUp", "event.transposeDown", "event.loopSource", "-", "event.mute", "event.lock", "event.group", "event.ungroup"}, e->globalPos());
+             "event.nextTake", "event.previousTake", "-", "event.crossfade", "event.clearFades", "event.normalize", "event.gainReset", "event.reverse", "event.transposeUp", "event.transposeDown", "event.loopSource", "-", "event.mute", "event.lock", "event.group", "event.ungroup"}, e->globalPos());
     return;
   }
   v->menu({"tool.arrow", "tool.range", "tool.split", "tool.erase", "tool.paint", "tool.mute", "tool.bend", "tool.listen", "arrow.smart", "-", "edit.paste", "edit.pasteOriginal", "edit.selectAll", "-", "track.addMany", "track.addAudio", "track.addInstrument", "track.addFolder", "-", "transport.loopSelection", "section.fromSelection", "marker.add", "time.insert", "time.delete", "-", "track.showAutomation", "track.showLayers"}, e->globalPos());
@@ -1094,6 +1109,15 @@ void Canvas::contextMenuEvent(QContextMenuEvent* e) {
 void Canvas::wheelEvent(QWheelEvent* e) {
   QPoint d = e->pixelDelta().isNull() ? e->angleDelta() / 2 : e->pixelDelta();
   const auto mods = e->modifiers();
+  if (mods == Qt::AltModifier) {  // through the takes of the event under the pointer; Alt may turn the wheel sideways
+    wheel_ += e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
+    const Hit h = hit(e->position().toPoint());
+    const int n = wheel_ / 120;
+    wheel_ %= 120;
+    if (n && mode_ == None && !h.clip.isEmpty() && v->rows[h.row].kind == Row::Track) { s->ctx->select({QString::fromStdString(v->rows[h.row].track)}, {h.clip}); s->ctx->run(n > 0 ? "event.previousTake" : "event.nextTake"); }
+    e->accept();
+    return;
+  }
   if (mods & Qt::ControlModifier && mods & Qt::ShiftModifier) s->zoom(std::pow(1.003, d.y() ? d.y() : d.x()), e->position().x());
   else if (mods & Qt::ControlModifier) { if (d.y()) s->zoomTracks(std::pow(1.003, d.y()), e->position().y()); }
   else if (mods & Qt::ShiftModifier) s->scrollTo(s->x0 - (d.y() ? d.y() : d.x()) / s->pxQn, s->y0);

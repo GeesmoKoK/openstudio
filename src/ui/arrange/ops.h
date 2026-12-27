@@ -62,7 +62,7 @@ void quantize(json& p, const Ids& ids, double grid, double strength, double swin
 void remember(json& o, double was, double now, double len = 0);  // for restoreTiming
 void restoreTiming(json& p, const Ids& ids, const TimeMap& m);    // undoes quantize; also takes out all bend markers
 
-json copyClips(const json& p, const Ids& ids, const TimeMap&, bool keepShared = false);
+json copyClips(const json& p, const Ids& ids, const TimeMap&, bool keepShared = false, bool under = false);  // under: with their takes
 json copyRange(const json& p, const Ids& tracks, double a, double b, const TimeMap&, bool automation, bool keepShared = false, bool allLayers = false);  // takes come along when layers follow the events of the track, or with allLayers
 double spanOf(const json& clipboard);
 using Copies = QHash<QString, QString>;  // id of a copy -> id of what it was made from
@@ -98,6 +98,8 @@ QStringList subtree(const json& p, const QString& trackId);  // the track and ev
 void removeTracks(json& p, const Ids& ids);
 Ids duplicateTracks(json& p, const Ids& ids, bool events = true);  // without: same settings, nothing on it
 bool isFrozen(const json& track);
+bool layerSolo(const json& track);                      // one layer is heard, and not the main lane
+void endLayerSolo(json& track);
 bool isDisabled(const json& track);                     // silent, with its plug-ins unloaded
 void disableTracks(json& p, const Ids& tracks, bool off);  // with all that is in a folder
 void soloLayer(json& track, int lane);                   // only that layer is heard; again to stop
@@ -132,7 +134,9 @@ QString inputCode(const json& track);                  // "NONE", "MIDI_ALL" or 
 void setInput(json& track, const QString& code);
 
 int addLayer(json& track, const std::string& name);
-void compFromLayer(json& track, int lane, double a, double b, const TimeMap&);
+void compFromLayer(json& track, int lane, double a, double b, const TimeMap&, const Ids& keep = {});
+void useLayer(json& track, int lane, double end, const TimeMap&);        // the whole of it; what the main lane had is kept in a layer
+Ids swapTakes(json& p, const Ids& ids, int dir, const TimeMap&);         // events of the main lane: the same stretch of the next layer that has it
 void removeLayer(json& track, int lane);
 
 void targetRange(const json& track, const std::string& target, double* lo, double* hi, double* def);

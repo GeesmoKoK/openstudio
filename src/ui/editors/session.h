@@ -48,6 +48,16 @@ class Session {
   const json& scale() const { const json* m = source(); return m ? ui::jo(*m, "scale") : ui::jo(json(), ""); }
   int fitPitch(int pitch) const { const json& s = scale(); return ui::jv(s, "snapToScale", false) ? snapToScale(pitch, ui::jv(s, "root", 0), ui::js(s, "name", "major")) : pitch; }
   Quantize quantizeSettings() const;
+  void toNotes() const {  // the cursor goes to the first selected note, when it is told to
+    const json* m = source();
+    if (!ctx->cursorFollows || sel.empty() || !m || ctx->engine->engine().isPlaying()) return;
+    double a = 1e18;
+    const json& n = ui::ja(*m, "notes");
+    for (size_t k = 0; k < n.size(); ++k) if (sel.count(noteId(n[k], k))) a = std::min(a, ui::jv(n[k], "startQn", 0.0));
+    if (a > 1e17) return;
+    ctx->cursorQn = std::max(0.0, origin() + a);
+    ctx->engine->command({{"op", "seek"}, {"qn", ctx->cursorQn}});
+  }
   void preview(int pitch, int vel, bool on) const {
     if (!audition) return;
     if (const json* t = track()) ctx->engine->command({{"op", "sendMidi"}, {"trackId", ui::js(*t, "id")}, {"status", on ? 0x90 : 0x80}, {"d1", pitch}, {"d2", on ? vel : 0}});

@@ -178,7 +178,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     rt->trim.set((float)jv<double>(t, "trim", 1));
     nd.off = nd.kind != Kind::Vca && nd.kind != Kind::Master && nd.kind != Kind::Monitor && jv<bool>(jo(t, "extra"), "disabled", false);
     rt->mute.store(nd.off || jv<bool>(t, "mute", false));
-    rt->solo.store(jv<bool>(t, "solo", false));
+    rt->solo.store(!nd.off && jv<bool>(t, "solo", false));
     rt->soloSafe.store(jv<bool>(t, "soloSafe", false));
     bool arm = !nd.off && jv<bool>(t, "recArm", false);
     if (arm && rt->capture.channels() == 0) {  // first arm: allocate before the audio thread can see recArm

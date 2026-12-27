@@ -1,13 +1,16 @@
 // Shared UI state: selection, tool, snap, time conversion, command registry. One instance per session window.
 #pragma once
+#include <QHash>
 #include <QKeySequence>
 #include <QMap>
 #include <QObject>
 #include <QSet>
+#include <QStringList>
 #include <functional>
 #include "doc.h"
 #include "engine_bridge.h"
 
+class QWidget;
 namespace tram {
 struct Command { QString id, group, title; QKeySequence key; std::function<void()> run; };
 
@@ -25,6 +28,8 @@ class AppContext : public QObject {
   Tool tool = Arrow, secondTool = Range;  bool smartArrow = false, cursorFollows = false;  // cursorFollows: the cursor goes to what is selected
   // second: while Ctrl is held with the arrow
   bool snap = true;
+  QStringList soloed;               // what "clear the solos, or bring them back" brings back
+  QHash<const QWidget*, std::function<double(QPoint)>> timeAt;  // views along the time line: the time under a point, or -1
   double gridQn = 0.25;
   double cursorQn = 0;              // edit cursor
 

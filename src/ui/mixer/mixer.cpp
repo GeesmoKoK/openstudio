@@ -425,7 +425,8 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   };
   tog(mute_, "M", theme::mute, "mixer.mute", "Mute", 0, 0);
   if (kind != "MAIN") {
-    tog(solo_, "S", theme::solo, "mixer.solo", "Solo (right-click: solo safe)", 0, 1);
+    tog(solo_, "S", theme::solo, "mixer.solo", "Solo (right-click: solo safe; Ctrl+click: clear the solos or bring them back)", 0, 1);
+    solo_->ctrl = [this] { con_->ctx->run("track.flipSolo"); };
     solo_->alt = [this] { con_->act(id, "mixer.solo.safe"); };
   }
   const int cr = narrow ? 1 : 0, cc = narrow ? 0 : 2;

@@ -553,6 +553,10 @@ QDialog* createExport(ArrangeState* s, QWidget* parent, const QString& suggested
   auto* lufs = new QDoubleSpinBox; lufs->setRange(-40, -5); lufs->setValue(-14); lufs->setSuffix(" LUFS"); f->addRow(QObject::tr("Target"), lufs);
   auto* peak = new QDoubleSpinBox; peak->setRange(-12, 0); peak->setValue(-1); peak->setSuffix(" dB"); f->addRow(QObject::tr("Peak ceiling"), peak);
   for (QWidget* w : {static_cast<QWidget*>(lufs), static_cast<QWidget*>(peak)}) { w->setEnabled(false); QObject::connect(norm, &QCheckBox::toggled, w, &QWidget::setEnabled); }
+  auto* back = new QCheckBox(QObject::tr("Bring the mix into the session, on a muted track"));
+  back->setObjectName("importMix");
+  if (stems) back->hide(); else f->addRow(QString(), back);
+  QObject::connect(range, &QComboBox::currentIndexChanged, back, [=] { back->setEnabled(range->currentData() != "markers"); });
   QListWidget* pick2 = nullptr;
   QCheckBox* solo = nullptr;
   auto* bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
@@ -563,8 +567,8 @@ QDialog* createExport(ArrangeState* s, QWidget* parent, const QString& suggested
     pick2->setMinimumHeight(140);
     for (const json& t : jx::arr(s->p(), "tracks")) {
       if (jx::s(t, "kind") == "VCA") continue;
-      const bool mute = jx::b(t, "mute");
-      auto* i = new QListWidgetItem(mute ? QObject::tr("%1 (muted)").arg(jx::q(t, "name")) : jx::q(t, "name"), pick2);
+      const bool off = ops::isDisabled(t), mute = off || jx::b(t, "mute");
+      auto* i = new QListWidgetItem(off ? QObject::tr("%1 (disabled)").arg(jx::q(t, "name")) : mute ? QObject::tr("%1 (muted)").arg(jx::q(t, "name")) : jx::q(t, "name"), pick2);
       i->setData(Qt::UserRole, jx::q(t, "id"));
       i->setData(Qt::UserRole + 1, mute);
       i->setCheckState(mute ? Qt::Unchecked : Qt::Checked);
@@ -680,10 +684,11 @@ QDialog* createExport(ArrangeState* s, QWidget* parent, const QString& suggested
         for (const json& x : jx::arr(*r, "files")) files.push_back(x);
       }
       (*r)["files"] = std::move(files);
-    }, [s, r, many = reqs.size() > 1] {
+    }, [s, r, many = reqs.size() > 1, at = back->isChecked() && back->isEnabled() && !stems ? m.qn(a) : -1.0] {
       if (!r->is_object() || r->contains("error")) emit s->message(QObject::tr("Export failed: %1").arg(r->is_object() ? jx::q(*r, "error") : QString()));
       else if (many) emit s->message(QObject::tr("Exported %1 file(s)").arg(jx::arr(*r, "files").size()));
       else emit s->message(QObject::tr("Exported %1 file(s)   %2 LUFS   peak %3 dB").arg(jx::arr(*r, "files").size()).arg(jx::d(*r, "lufsIntegrated"), 0, 'f', 1).arg(jx::d(*r, "peakDb"), 0, 'f', 1));
+      if (at >= 0 && r->is_object() && !r->contains("error")) if (const json& f = jx::arr(*r, "files"); !f.empty()) s->importAudio({QString::fromStdString(f[0].is_string() ? f[0].get<std::string>() : jx::s(f[0], "path"))}, {}, at, true);
     });
     d->accept();
   });

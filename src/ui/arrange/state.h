@@ -101,7 +101,8 @@ class ArrangeState : public QObject {
   QString mediaDir() const;
   QString absPath(const std::string& path) const;
   const json* source(const std::string& mediaId) const;
-  void importAudio(const QStringList& files, const QString& trackId, double q);
+  void cursorToEvents();  // to the first selected one, when the cursor follows
+  void importAudio(const QStringList& files, const QString& trackId, double q, bool print = false);  // print: a mix of the session itself, muted and at its own tempo
   void bounce(const ops::Ids& clips, bool replace);   // renders events to audio; replace keeps the place on audio tracks
   void bounceTracks(const ops::Ids& tracks);          // instrument or audio track to a new audio track
   void freeze(const QString& trackId, bool on, FreezeWhat w = {});

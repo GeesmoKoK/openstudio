@@ -103,7 +103,7 @@ class Canvas : public QWidget {
   bool amended_ = false, applying_ = false, moved_ = false, muteTo_ = false;
   QPointF press_, now_;
   double pressQ_ = 0, x0_ = 0, value_ = 0;
-  int y0_ = 0, row_ = -1, point_ = -1;
+  int y0_ = 0, row_ = -1, point_ = -1, wheel_ = 0;
   QString grabbed_;
   ops::Ids ids_, sweep_, whole_;  // whole_: the block of a closed folder being dragged
   std::map<std::string, json> fresh_;  // tracks made by dragging below the last one, by the track the events come from

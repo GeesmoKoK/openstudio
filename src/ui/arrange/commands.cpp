@@ -40,15 +40,19 @@ struct Reg {
   }
   void toggleTracks(const QString& name, const char* key, bool def = false) {
     const json* f = Doc::track(d->p(), track());
-    const bool on = f ? !jx::b(*f, key, def) : true;
-    eachTrack(name, [&](json& t) { t[key] = on; });
+    const bool on = f ? !jx::b(*f, key, def) : true, alone = std::string(key) == "solo";
+    if (alone && on && f && ops::isDisabled(*f)) { emit s->message(QObject::tr("Enable the track first")); return; }
+    eachTrack(name, [&](json& t) { if (!(alone && on && ops::isDisabled(t))) t[key] = on; });
   }
   // Recording and monitoring belong to the tracks with events: on a folder, all that are in it.
   void toggleSources(const QString& name, const std::function<bool(const json&)>& is, const std::function<void(json&, bool)>& set) {
     if (c->tracks.isEmpty()) { emit s->message(QObject::tr("Select a track first")); return; }
     QStringList ids;
-    for (const QString& id : c->tracks) for (const QString& k : ops::sources(d->p(), id)) if (!ids.contains(k)) ids << k;
-    const QStringList first = ops::sources(d->p(), QString::fromStdString(track()));
+    for (const QString& id : c->tracks) for (const QString& k : ops::sources(d->p(), id)) if (const json* t = Doc::track(d->p(), k.toStdString()); t && !ops::isDisabled(*t) && !ids.contains(k)) ids << k;
+    if (ids.isEmpty()) { emit s->message(QObject::tr("Enable the track first")); return; }
+    QStringList first = ops::sources(d->p(), QString::fromStdString(track()));
+    first.removeIf([&](const QString& k) { return !ids.contains(k); });
+    if (first.isEmpty()) first = ids;
     const bool on = !std::all_of(first.begin(), first.end(), [&](const QString& k) { const json* t = Doc::track(d->p(), k.toStdString()); return t && is(*t); });
     d->edit(name, [&](json& p) { for (const QString& id : ids) if (json* t = Doc::track(p, id.toStdString())) set(*t, on); });
   }
@@ -128,6 +132,11 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("transport.barForward", "Transport", T("Forward one bar"), "Num++", [=] { s->setCursor(s->tm().barQn(s->tm().bar(R->at()) + 1)); });
   r.add("transport.loop", "Transport", T("Loop"), "Num+/", [=] { toggleRange(*R, "loop", QObject::tr("Loop")); }, [=] { const json& l = jx::at(d->p(), "loop"); return l.is_object() && jx::b(l, "enabled", true); });
   r.add("transport.loopSelection", "Transport", T("Loop the selection"), "Shift+P", [=] { timeRange(*R, "loop", QObject::tr("Loop range")); });
+  r.add("transport.locateMouse", "Transport", T("Go to the mouse pointer"), "Ctrl+Space", [=] {
+    const QPoint at = QCursor::pos();
+    QWidget* w = QApplication::widgetAt(at);
+    if (const auto it = c->timeAt.constFind(w); it != c->timeAt.constEnd()) if (const double q = (*it)(w->mapFromGlobal(at)); q >= 0) s->setCursor(q);
+  });
   r.add("transport.loopFollows", "Transport", T("Loop follows the selection"), "Ctrl+Alt+P", [=] { s->loopFollows = !s->loopFollows; emit s->flagsChanged(); if (s->loopFollows && (s->range.valid() || !c->clips.isEmpty())) timeRange(*R, "loop", QObject::tr("Loop range")); }, [=] { return s->loopFollows; });
   r.add("edit.cursorFollows", "Edit", T("Cursor goes to what is selected"), "", [=] { c->cursorFollows = !c->cursorFollows; emit s->flagsChanged(); }, [=] { return c->cursorFollows; });
   r.add("transport.toLoopStart", "Transport", T("Go to loop start"), "Num+1", [=] { const json& l = jx::at(d->p(), "loop"); if (l.is_object()) s->setCursor(jx::s(l, "timeBase", "TIME") == "BEATS" ? jx::d(l, "start") : s->tm().qn(jx::d(l, "start"))); });
@@ -244,7 +253,12 @@ void registerArrangeCommands(ArrangeState* s) {
     return cut;
   };
   auto ranged = [](const json& cb) { return jx::b(cb, "range"); };
-  auto pasteAt = [=](const json& cb, double at, const std::string& t, const QString& name) {
+  auto pasteAt = [=](json cb, double at, const std::string& t, const QString& name) {
+    if (!ranged(cb) && std::any_of(jx::arr(cb, "clips").begin(), jx::arr(cb, "clips").end(), [&](const json& e) { return !e.contains("home") && ops::findClip(d->p(), jx::s(e["clip"], "id")); })) {  // the cut was undone: the takes are copied from where they are
+      json own = json::array();
+      for (json& e : cb["clips"]) if (!e.contains("home")) own.push_back(std::move(e));
+      cb["clips"] = std::move(own);
+    }
     if (jx::arr(cb, "clips").empty() && jx::arr(cb, "auto").empty()) return;
     Ids made;
     d->edit(name, [&](json& p) {
@@ -261,8 +275,10 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("edit.copy", "Edit", T("Copy"), "Ctrl+C", copy);
   r.add("edit.cut", "Edit", T("Cut"), "Ctrl+X", [=] {
     copy();
+    const bool under = s->ripple && !s->range.valid() && !c->clips.isEmpty();  // the gap closes, so their takes leave with them
+    if (under) s->clipboard = ops::copyClips(d->p(), R->clips(), s->tm(), false, true);
     // What is cut and pasted once has only moved, so shared content stays shared; later pastes are copies.
-    s->cutShared = s->range.valid() ? ops::copyRange(d->p(), s->range.tracks, s->range.a, s->range.b, s->tm(), true, true) : c->clips.isEmpty() ? json() : ops::copyClips(d->p(), R->clips(), s->tm(), true);
+    s->cutShared = s->range.valid() ? ops::copyRange(d->p(), s->range.tracks, s->range.a, s->range.b, s->tm(), true, true) : c->clips.isEmpty() ? json() : ops::copyClips(d->p(), R->clips(), s->tm(), true, under);
     removeOr(true);
   });
   r.add("edit.delete", "Edit", T("Delete"), "Del", remove);
@@ -369,6 +385,15 @@ void registerArrangeCommands(ArrangeState* s) {
     d->edit(QObject::tr("Merge events"), [&](json& p) { ok = ops::glue(p, ids, TimeMap(p), &made); });
     if (ok) c->select(c->tracks, {made}); else emit s->message(QObject::tr("Select at least two events of the same track"));
   });
+  for (const auto& [id, title, dir] : {std::tuple{"event.nextTake", T("Next take in its place"), 1}, {"event.previousTake", T("Previous take in its place"), -1}})
+    r.add(id, "Event", title, "", [=, dir = dir] {
+      Ids made;
+      json next = d->p();
+      made = ops::swapTakes(next, R->clips(), dir, s->tm());
+      if (made.isEmpty()) { emit s->message(QObject::tr("No other layer has a take all along these events")); return; }
+      d->edit(QObject::tr("Swap take"), [&](json& p) { p = std::move(next); });
+      c->select(c->tracks, made);
+    });
   r.add("event.dissolve", "Event", T("Dissolve audio part"), "", [=] {
     const Ids ids = R->clips();
     bool any = false;
@@ -395,6 +420,7 @@ void registerArrangeCommands(ArrangeState* s) {
     const Ids ids = R->clips();
     if (ids.isEmpty()) return;
     d->edit(QObject::tr("Nudge"), [&](json& p) { const TimeMap m(p); ops::forClips(p, ids, [&](json&, json& k) { if (!jx::b(k, "locked")) ops::setStart(k, ops::q0(k, m) + dq, m); }); ops::follow(d->p(), p, s->autoFollow); }, "nudge");
+    s->cursorToEvents();
   };
   r.add("event.nudgeRight", "Event", T("Nudge right"), "Alt+Right", [=] { nudge(c->gridQn > 0 ? c->gridQn : .25); });
   r.add("event.nudgeLeft", "Event", T("Nudge left"), "Alt+Left", [=] { nudge(c->gridQn > 0 ? -c->gridQn : -.25); });
@@ -608,6 +634,16 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("track.solo", "Track", T("Solo track"), "S", [=] { R->toggleTracks(QObject::tr("Solo"), "solo"); });
   r.add("track.arm", "Track", T("Record arm"), "Shift+R", [=] { R->toggleSources(QObject::tr("Record arm"), [](const json& t) { return jx::b(t, "recArm"); }, [](json& t, bool on) { t["recArm"] = on; }); });
   r.add("track.monitor", "Track", T("Input monitoring"), "U", [=] { R->toggleSources(QObject::tr("Monitoring"), [](const json& t) { return jx::s(t, "monitor", "AUTO") == "ON"; }, [](json& t, bool on) { t["monitor"] = on ? "ON" : "AUTO"; }); });
+  r.add("track.flipSolo", "Track", T("Clear the solos, or bring them back"), "", [=] {
+    QStringList now;
+    for (const json& t : jx::arr(d->p(), "tracks")) if (jx::b(t, "solo")) now << jx::q(t, "id");
+    const bool clear = !now.isEmpty();
+    if (clear) c->soloed = now;
+    QStringList back;
+    for (const QString& id : c->soloed) if (const json* t = Doc::track(d->p(), id.toStdString()); t && !ops::isDisabled(*t)) back << id;
+    if (back.isEmpty() && !clear) return;
+    d->edit(clear ? QObject::tr("Clear solo") : QObject::tr("Solo"), [&](json& p) { for (json& t : jx::arr(p, "tracks")) if (clear ? jx::b(t, "solo") : back.contains(jx::q(t, "id"))) t["solo"] = !clear; });
+  });
   r.add("track.clearSolo", "Track", T("Clear all solos"), "", [=] { d->edit(QObject::tr("Clear solo"), [](json& p) { for (json& t : jx::arr(p, "tracks")) if (jx::b(t, "solo")) t["solo"] = false; }); });
   r.add("track.clearMute", "Track", T("Clear all mutes"), "", [=] { d->edit(QObject::tr("Clear mute"), [](json& p) { for (json& t : jx::arr(p, "tracks")) if (jx::b(t, "mute")) t["mute"] = false; }); });
   r.add("track.bounce", "Track", T("Bounce to new audio track"), "", [=] { s->bounceTracks(c->tracks); });

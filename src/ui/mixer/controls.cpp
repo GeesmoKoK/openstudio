@@ -200,6 +200,7 @@ Toggle::Toggle(const QString& t, QColor on, QWidget* p) : QAbstractButton(p), on
 }
 void Toggle::mousePressEvent(QMouseEvent* e) {
   if (e->button() == Qt::RightButton) { if (alt) alt(); return; }
+  if (ctrl && e->modifiers() & Qt::ControlModifier) { ctrl(); return; }
   QAbstractButton::mousePressEvent(e);
 }
 void Toggle::paintEvent(QPaintEvent*) {

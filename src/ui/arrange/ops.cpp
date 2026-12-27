@@ -601,25 +601,6 @@ void quantize(json& p, const Ids& ids, double grid, double strength, double swin
 }
 
 // ---- clipboard ----
-json copyClips(const json& p, const Ids& ids, const TimeMap& m, bool keepShared) {
-  json r = {{"clips", json::array()}, {"auto", json::array()}};
-  double a = 1e18, b = 0;
-  int index = 0, first = -1;
-  for (const json& t : jx::arr(p, "tracks")) {
-    for (const json& c : jx::arr(t, "clips")) {
-      if (!ids.contains(jx::q(c, "id"))) continue;
-      if (first < 0) first = index;
-      a = std::min(a, q0(c, m));
-      b = std::max(b, q1(c, m));
-      r["clips"].push_back({{"t", index - first}, {"track", jx::s(t, "id")}, {"q", q0(c, m)}, {"clip", c}});
-      if (!keepShared) separate(p, r["clips"].back()["clip"]);
-    }
-    ++index;
-  }
-  for (json& c : r["clips"]) c["q"] = jx::d(c, "q") - a;
-  r["span"] = std::max(0.0, b - a);
-  return r;
-}
 // ---- takes under events ----
 namespace {
 bool layered(const json& t) { return jx::b(jx::at(t, "extra"), "layersFollow"); }
@@ -727,18 +708,44 @@ Spans lockedSpans(const json& t, const TimeMap& m) {
   return out;
 }
 bool held(const Spans& locked, double q) { return std::any_of(locked.begin(), locked.end(), [&](const auto& s) { return q >= s.first - 1e-6 && q <= s.second + 1e-6; }); }
+Spans ownSpans(const std::vector<Event>& events, const Event& e) {  // what is under one that stays, stays
+  Spans rest{{e.a, e.b}};
+  for (const Event& o : events) if (!o.mine) rest = without(rest, o.a, o.b);
+  return rest;
+}
 }  // namespace
 
+json copyClips(const json& p, const Ids& ids, const TimeMap& m, bool keepShared, bool under) {
+  json r = {{"clips", json::array()}, {"auto", json::array()}};
+  double a = 1e18, b = 0;
+  int index = 0, first = -1;
+  for (const json& t : jx::arr(p, "tracks")) {
+    for (const json& c : jx::arr(t, "clips")) {
+      if (!ids.contains(jx::q(c, "id"))) continue;
+      if (first < 0) first = index;
+      a = std::min(a, q0(c, m));
+      b = std::max(b, q1(c, m));
+      r["clips"].push_back({{"t", index - first}, {"track", jx::s(t, "id")}, {"q", q0(c, m)}, {"clip", c}});
+      if (!keepShared) separate(p, r["clips"].back()["clip"]);
+    }
+    if (under && layered(t)) {
+      json rest = t;
+      const auto events = eventsOf(t, m, [&](const json& c) { return ids.contains(jx::q(c, "id")) && !jx::b(c, "locked"); });
+      for (const Event& e : events) for (const auto& [x, y] : e.mine ? ownSpans(events, e) : Spans{}) for (Take& k : takes(p, rest, x, y, false, m, events, !keepShared))
+        r["clips"].push_back({{"t", index - first}, {"track", jx::s(t, "id")}, {"q", q0(k.clip, m)}, {"home", k.home}, {"layer", k.name}, {"clip", std::move(k.clip)}});
+    }
+    ++index;
+  }
+  for (json& c : r["clips"]) c["q"] = jx::d(c, "q") - a;
+  r["span"] = std::max(0.0, b - a);
+  return r;
+}
 void dropTakes(json& p, const Ids& ids, const TimeMap& m) {
   const json before = p;
   for (json& t : jx::arr(p, "tracks")) {
     if (!layered(t)) continue;
     const auto events = eventsOf(t, m, [&](const json& c) { return ids.contains(jx::q(c, "id")) && !jx::b(c, "locked"); });
-    for (const Event& e : events) if (e.mine) {
-      Spans rest{{e.a, e.b}};
-      for (const Event& o : events) if (!o.mine) rest = without(rest, o.a, o.b);  // what is under one that stays, stays
-      for (const auto& [a, b] : rest) takes(before, t, a, b, false, m, events);
-    }
+    for (const Event& e : events) if (e.mine) for (const auto& [a, b] : ownSpans(events, e)) takes(before, t, a, b, false, m, events);
     tidyTakes(t);
   }
 }
@@ -1040,6 +1047,7 @@ void disableTracks(json& p, const Ids& tracks, bool off) {
     if (!off) { if (t.contains("extra")) t["extra"].erase("disabled"); continue; }
     jx::obj(t, "extra")["disabled"] = true;
     if (jx::b(t, "recArm")) t["recArm"] = false;
+    if (jx::b(t, "solo")) t["solo"] = false;
     if (jx::s(t, "monitor", "AUTO") == "ON") t["monitor"] = "AUTO";
   }
 }
@@ -1050,6 +1058,8 @@ void soloLayer(json& t, int lane) {
   const int home = homeOf(t, lane);
   for (int i = 0; i < int(l.size()); ++i) if (on && homeOf(t, i) == home) l[size_t(i)]["solo"] = true; else l[size_t(i)].erase("solo");  // with the takes that wait for it
 }
+void endLayerSolo(json& t) { for (json& l : jx::arr(t, "lanes")) l.erase("solo"); }
+bool layerSolo(const json& t) { const json& l = jx::arr(t, "lanes"); return std::any_of(l.begin(), l.end(), [](const json& x) { return jx::b(x, "solo"); }); }
 bool isFrozen(const json& t) { return jx::at(jx::at(t, "extra"), "frozen").is_object(); }
 json unfreeze(json& t) {
   if (!isFrozen(t)) return nullptr;
@@ -1641,8 +1651,8 @@ int addLayer(json& t, const std::string& name) {
   l.push_back({{"id", newId("lan")}, {"name", name.empty() ? "Layer " + std::to_string(l.size() + 1) : name}, {"muted", true}});
   return int(l.size()) - 1;
 }
-void compFromLayer(json& t, int lane, double a, double b, const TimeMap& m) {
-  eraseRange(t, -1, a, b, m);
+void compFromLayer(json& t, int lane, double a, double b, const TimeMap& m, const Ids& keep) {
+  eraseRange(t, -1, a, b, m, keep);
   json add = json::array();
   for (const json& c : jx::arr(std::as_const(t), "clips")) {
     if (jx::i(c, "lane", -1) != lane) continue;
@@ -1657,6 +1667,79 @@ void compFromLayer(json& t, int lane, double a, double b, const TimeMap& m) {
     add.push_back(std::move(k));
   }
   for (json& k : add) t["clips"].push_back(std::move(k));
+}
+namespace {
+// An event without what does not tell takes apart: ids, lane, the short fades of a comp, rounding.
+json bare(json c) {
+  for (const char* k : {"id", "lane"}) c.erase(k);
+  if (c.contains("extra")) { c["extra"].erase("fromLayer"); if (c["extra"].empty()) c.erase("extra"); }
+  for (const char* k : {"fadeIn", "fadeOut"}) if (jx::d(jx::at(c, k), "length") <= .0051) c.erase(k);
+  for (json& t : jx::arr(c, "takes")) { t.erase("id"); if (json& s = jx::obj(t, "source"); s.contains("midi") && s["midi"].is_object()) s["midi"].erase("id"); }
+  std::function<void(json&)> round = [&](json& x) { if (x.is_number()) x = std::round(x.get<double>() * 1e5) / 1e5; else if (x.is_structured()) for (json& y : x) round(y); };
+  round(c);
+  return c;
+}
+// Is there a layer with exactly this on it?
+bool inLayer(const json& t, const std::vector<json>& main, const TimeMap& m) {
+  double a = 1e18, b = 0;
+  std::vector<std::string> want;
+  for (const json& c : main) { a = std::min(a, q0(c, m)); b = std::max(b, q1(c, m)); want.push_back(bare(c).dump()); }
+  std::sort(want.begin(), want.end());
+  for (int l = 0; l < int(jx::arr(t, "lanes").size()); ++l) {
+    json trial = {{"clips", json::array()}};
+    for (const json& c : jx::arr(t, "clips")) if (jx::i(c, "lane", -1) == l) trial["clips"].push_back(c);
+    compFromLayer(trial, l, a, b, m);
+    std::vector<std::string> has;
+    for (const json& c : trial["clips"]) if (jx::i(c, "lane", -1) < 0) has.push_back(bare(c).dump());
+    std::sort(has.begin(), has.end());
+    if (has == want) return true;
+  }
+  return false;
+}
+void keepInLayer(json& t, const std::vector<json>& main, const TimeMap& m) {
+  if (main.empty() || inLayer(t, main, m)) return;
+  const int l = addLayer(t, "Comp " + std::to_string(jx::arr(t, "lanes").size() + 1));
+  for (json c : main) { refreshIds(c); c["lane"] = l; if (c.contains("extra")) c["extra"].erase("fromLayer"); t["clips"].push_back(std::move(c)); }
+}
+}  // namespace
+void useLayer(json& t, int lane, double end, const TimeMap& m) {
+  std::vector<json> main;
+  for (const json& c : jx::arr(std::as_const(t), "clips")) if (jx::i(c, "lane", -1) < 0 && !jx::b(c, "locked")) main.push_back(c);
+  keepInLayer(t, main, m);
+  compFromLayer(t, lane, 0, end, m);
+}
+Ids swapTakes(json& p, const Ids& ids, int dir, const TimeMap& m) {
+  Ids made;
+  for (json& t : jx::arr(p, "tracks")) {
+    std::vector<json> chosen;
+    for (const json& c : jx::arr(std::as_const(t), "clips")) if (ids.contains(jx::q(c, "id")) && jx::i(c, "lane", -1) < 0 && !jx::b(c, "locked")) chosen.push_back(c);
+    const int n = int(jx::arr(t, "lanes").size());
+    for (const json& c : chosen) {
+      const double a = q0(c, m), b = q1(c, m);
+      const json& from = jx::at(jx::at(c, "extra"), "fromLayer");
+      const int now = from.is_number() && from.get<int>() >= 0 && from.get<int>() < n ? from.get<int>() : -1;
+      int lane = -1;
+      for (int k = 1; k <= n && lane < 0; ++k) {  // the next one with something all along the event
+        const int l = (((now < 0 && dir < 0 ? 0 : now) + dir * k) % n + n) % n;
+        if (l == now) continue;
+        Spans rest{{a, b}};
+        for (const json& o : jx::arr(std::as_const(t), "clips")) if (jx::i(o, "lane", -1) == l) rest = without(rest, q0(o, m), q1(o, m));
+        if (rest.empty()) lane = l;
+      }
+      if (lane < 0) continue;
+      if (now < 0) keepInLayer(t, {c}, m);
+      Ids others;
+      for (const json& o : jx::arr(std::as_const(t), "clips")) if (jx::q(o, "id") != jx::q(c, "id")) others.insert(jx::q(o, "id"));
+      compFromLayer(t, lane, a, b, m, others);
+      for (json& o : jx::arr(t, "clips")) {
+        const QString id = jx::q(o, "id");
+        if (others.contains(id) || jx::i(o, "lane", -1) >= 0) continue;
+        made.insert(id);
+        for (const auto& [edge, key] : {std::pair{std::abs(q0(o, m) - a) < 1e-6, "fadeIn"}, {std::abs(q1(o, m) - b) < 1e-6, "fadeOut"}}) if (edge) { if (c.contains(key)) o[key] = c[key]; else o.erase(key); }
+      }
+    }
+  }
+  return made;
 }
 void removeLayer(json& t, int lane) {
   json& l = jx::arr(t, "lanes");
