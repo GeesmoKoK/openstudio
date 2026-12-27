@@ -99,6 +99,7 @@ ArrangeState::ArrangeState(AppContext* c) : QObject(c), ctx(c), peaks(c->engine,
   connect(ctx->doc, &Doc::changed, this, [this] {
     const json& t = jx::at(p(), "tempoMap");
     if (t != tempoSeen_) { tempoSeen_ = t; tm_ = TimeMap(p()); }
+    if (!points.times.empty() && (ctx->doc->historic() || !pointsShown())) points = {};
     // say so when an edit of tempo or time had to unfreeze a track
     std::set<std::string> frozen;
     QStringList back;
@@ -125,6 +126,8 @@ ArrangeState::ArrangeState(AppContext* c) : QObject(c), ctx(c), peaks(c->engine,
     if (tr != ctx->tracks || cl != ctx->clips) ctx->select(tr, cl);
   });
   connect(ctx->engine, &EngineBridge::polled, this, &ArrangeState::onPolled);
+  connect(ctx, &AppContext::selectionChanged, this, [this] { if (!ctx->clips.isEmpty()) points = {}; });
+  connect(this, &ArrangeState::flagsChanged, this, [this] { if (!points.times.empty() && (range.valid() || !globalId.isEmpty() || !pointsShown())) points = {}; });
   connect(ctx, &AppContext::selectionChanged, this, &ArrangeState::armSelected);
   connect(this, &ArrangeState::flagsChanged, this, &ArrangeState::armSelected);
   connect(ctx, &AppContext::selectionChanged, this, &ArrangeState::followSelection);
@@ -267,11 +270,12 @@ void ArrangeState::setTrackFilter(const QString& words) {
   if (tr != ctx->tracks || cl != ctx->clips) ctx->select(tr, cl);
   emit filterChanged();
 }
-void ArrangeState::toTransient(int dir) {
+void ArrangeState::toTransient(int dir, bool span) {
+  if (span && dir < 0 && !range.valid()) return;
   QStringList files;
   const auto hidden = away();
   std::set<std::string> wanted;  // a folder stands for what is in it
-  for (const QString& id : ctx->tracks) for (const QString& k : ops::subtree(p(), id)) wanted.insert(k.toStdString());
+  for (const QString& id : span && range.valid() ? range.tracks : ctx->tracks) for (const QString& k : ops::subtree(p(), id)) wanted.insert(k.toStdString());
   std::vector<json> events;
   for (const json& t : jx::arr(p(), "tracks")) {
     if (jx::s(t, "kind", "AUDIO") != "AUDIO" || hidden.count(jx::s(t, "id")) || (!wanted.empty() && !wanted.count(jx::s(t, "id")))) continue;
@@ -281,7 +285,7 @@ void ArrangeState::toTransient(int dir) {
     }
   }
   double best = dir > 0 ? 1e18 : -1;
-  const double now = tm_.sec(playing ? posQn : ctx->cursorQn);
+  const double now = tm_.sec(span && range.valid() ? range.b : playing ? posQn : ctx->cursorQn);
   bool any = false;
   for (const json& c : events) {
     const json* k = ops::activeTake(c);
@@ -297,7 +301,18 @@ void ArrangeState::toTransient(int dir) {
       if (dir > 0 ? x > now + .001 && x < best : x < now - .001 && x > best) best = x;
     }
   }
-  if (!files.isEmpty()) { withHits(files, [=, this] { toTransient(dir); }); return; }
+  if (!files.isEmpty()) { withHits(files, [=, this] { toTransient(dir, span); }); return; }
+  if (span) {
+    const double from = range.valid() ? range.a : playing ? posQn : ctx->cursorQn, to = best >= 0 && best < 1e17 ? tm_.qn(best) : -1;
+    if (dir < 0 && to <= from + 1e-6) { clearRange(); return; }  // nothing left of it
+    if (to > from) {
+      QSet<QString> on = range.valid() ? range.tracks : QSet<QString>{};
+      if (on.isEmpty()) for (const json& t : jx::arr(p(), "tracks")) if (const std::string id = jx::s(t, "id"); !hidden.count(id) && (wanted.empty() ? jx::s(t, "kind", "AUDIO") == "AUDIO" : wanted.count(id) > 0)) on.insert(QString::fromStdString(id));
+      ctx->select(ctx->tracks, {});
+      setRange(from, to, on);
+      return;
+    }
+  }
   if (best >= 0 && best < 1e17) setCursor(tm_.qn(best));
   else emit message(any ? tr("No more transients in that direction") : tr("There is no audio on the selected tracks"));
 }
@@ -769,6 +784,10 @@ void ArrangeState::followSelection() {
   loopDue_ = true;
   loopWas_ = jx::at(p(), "loop");
   QTimer::singleShot(0, this, [this] { if (loopDue_ && !playing && !ctx->doc->inGesture()) loopTo(); });  // not in the middle of a drag
+}
+bool ArrangeState::pointsShown() const {
+  const json* t = Doc::track(p(), points.track);
+  return t && points.lane >= 0 && points.lane < int(jx::arr(*t, "automation").size()) && jx::b((*t)["automation"][size_t(points.lane)], "visible") && !away().count(points.track);
 }
 bool ArrangeState::dropPoints(json& p) const {
   json* t = Doc::track(p, points.track);

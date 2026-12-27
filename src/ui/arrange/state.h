@@ -74,10 +74,11 @@ class ArrangeState : public QObject {
   const QString& trackFilter() const { return trackFilter_; }
   ops::Ids filtered() const;                 // the tracks the filter lets through: by name, in a folder with that name, or the folder of one
   std::set<std::string> away() const;        // tracks that cannot be seen: hidden, or left out by the filter
-  struct Points {  // selected automation points, by their time on the lane: after an undo they simply match no more
+  struct Points {  // selected automation points, by their time on the lane: gone after an undo, or when something else is selected
     std::string track; int lane = -1; std::set<double> times;
     bool has(const std::string& t, int l, double at) const { if (t != track || l != lane) return false; const auto i = times.lower_bound(at - 1e-6); return i != times.end() && *i <= at + 1e-6; }
   } points;
+  bool pointsShown() const;
   bool dropPoints(json& p) const;   // false when none of them is there
   void exportEvents(const ops::Ids& ids, const QString& folder);  // one WAV or MIDI file each, before the channel
   QString globalKind, globalId;  // selected item on a global track
@@ -94,7 +95,8 @@ class ArrangeState : public QObject {
   struct LiveTake { double startSec; };
   QHash<QString, LiveTake> live;  // tracks being recorded
   // Moves the cursor to the next (dir 1) or previous (-1) transient on the selected tracks, or on all when none is selected.
-  void toTransient(int dir);
+  // With `span` it is the end of the range that moves: from the cursor when there is none.
+  void toTransient(int dir, bool span = false);
   void quantizeClips(const ops::Ids& clips, double strength);  // looks for transients first when there is audio among them
   QList<std::pair<QString, QString>> inputChoices(const std::string& trackKind) const;  // {name, code of ops::setInput}
   // Stretches of an audio clip louder than `db`, seconds from its start: quiet gaps shorter than `gap` are kept, and every

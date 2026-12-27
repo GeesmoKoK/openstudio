@@ -869,7 +869,7 @@ json Engine::Impl::pollJson() {
   double qn = g ? g->tempo.qnAt(pos / sr) : 0;
   json tr = {{"playing", pubState.load() == (int)TState::Rolling || pubState.load() == (int)TState::Seeking}, {"recording", pubRecording.load()},
              {"looping", pubLooping.load()}, {"positionSeconds", pos / sr}, {"positionQn", qn}, {"samplePos", (int64_t)pos},
-             {"bpm", g ? g->tempo.bpmAtQn(qn) : 120.0}, {"metronome", pubMetro.load()}, {"countingIn", pubCountIn.load()}};
+             {"bpm", g ? g->tempo.bpmAtQn(qn) : 120.0}, {"metronome", pubMetro.load()}, {"countingIn", pubCountIn.load()}, {"countInBeats", pubCountIn.load() ? pubCountBeats.load() : 0}};
   json st = {{"running", running}, {"sampleRate", (int)sr}, {"bufferFrames", bufFrames},
              {"inputLatencyMs", inLat.load() * 1000.0 / sr}, {"outputLatencyMs", outLat.load() * 1000.0 / sr}, {"cpuLoad", cpuLoad.load()},
              {"diskLoad", diskLoad.load()}, {"xruns", x}, {"latencySamples", g ? g->masterLatency : 0}};

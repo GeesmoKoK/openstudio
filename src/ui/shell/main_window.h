@@ -68,6 +68,7 @@ class MainWindow : public QMainWindow {
   QLabel *status_, *work_;
   QHash<QString, QAction*> actions_;
   QHash<QString, QPointer<QDialog>> dialogs_;
+  QWidget* macroBar_ = nullptr;
   QMenu *recentMenu_ = nullptr, *macroMenu_ = nullptr;
   bool syncQueued_ = false;
 };

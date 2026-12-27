@@ -1,6 +1,7 @@
 // Audio event editor: waveform, transients, slicing, gain envelope, bend markers.
 #include <QMouseEvent>
 #include <QPointer>
+#include <QSlider>
 #include <QWheelEvent>
 #include <filesystem>
 #include <thread>
@@ -138,6 +139,13 @@ class AudioView : public View {
     setObjectName("audioView");
     setAccessibleName("Audio editor");
     setMinimumSize(300, 140);
+    amp_ = new QSlider(Qt::Horizontal, this);
+    amp_->setObjectName("waveHeight");
+    amp_->setRange(0, 36);
+    amp_->setFocusPolicy(Qt::TabFocus);
+    amp_->setAccessibleName(tr("Waveform height"));
+    amp_->setToolTip(tr("Waveform height (Alt+wheel). Only the drawing changes"));
+    connect(amp_, &QSlider::valueChanged, this, qOverload<>(&QWidget::update));
     auto* c = s->ctx;
     reg(c, this, "audio.transients", "Audio", "Detect transients", "", [this] { detect(); });
     reg(c, this, "audio.slice", "Audio", "Slice at transients", "", [this] {
@@ -220,10 +228,10 @@ class AudioView : public View {
     if (ref(a)) {
       const auto& d = wave_->d;
       const json& take = *activeTake(*c);
-      const double gain = jv(*c, "gain", 1.0), chH = b.height() / d.channels;
+      const double gain = jv(*c, "gain", 1.0), chH = b.height() / d.channels, tall = std::pow(10, amp_->value() / 20.0);
       g.setPen(colorOf(*s_->track()));
       for (int x = std::max(0, int(xOf(0))); x < std::min(double(width()), xOf(a.length)); ++x) {
-        const double t = tAt(x), k = gain * gainAt(*c, t);
+        const double t = tAt(x), k = gain * gainAt(*c, t) * tall;
         double s0 = a.reverse ? a.offset + (a.length - t) * a.rate : sourceAt(take, t), s1 = a.reverse ? s0 - a.rate / pps_ : sourceAt(take, t + 1 / pps_);
         if (s1 < s0) std::swap(s0, s1);
         const long f0 = std::max(0L, long(s0 * d.sampleRate)), f1 = std::min(long(d.frames), std::max(f0 + 1, long(s1 * d.sampleRate)));
@@ -253,7 +261,7 @@ class AudioView : public View {
       for (int i = 1; i + 1 < line.size(); ++i) g.drawEllipse(line[i], 3.5, 3.5);
     }
     g.setPen(theme::dim);
-    g.drawText(QRectF(6, height() - kStrip, width() - 12, kStrip), Qt::AlignVCenter,
+    g.drawText(QRectF(102, height() - kStrip, width() - 108, kStrip), Qt::AlignVCenter,
                a.reverse && !bends.empty() ? "Bend markers have no effect on a reversed event" : "Pencil: draw gain    Knife: split    Double-click: bend marker, then drag it");
     const double px = xOf(s_->ctx->qnToSec(s_->playQn) - start());
     g.setPen(QPen(theme::play, 1.5)); g.drawLine(QPointF(px, 0), QPointF(px, b.bottom()));
@@ -298,6 +306,11 @@ class AudioView : public View {
     }, "audio.bend");
   }
   void mouseReleaseEvent(QMouseEvent*) override { drawing_ = false; bend_ = -1; s_->ctx->doc->endMerge(); }
+  void keyPressEvent(QKeyEvent* e) override {
+    if (e->key() != Qt::Key_Escape || (!drawing_ && bend_ < 0)) { View::keyPressEvent(e); return; }
+    drawing_ = false; bend_ = -1;
+    if (s_->ctx->doc->inGesture()) s_->ctx->doc->cancel();
+  }
   void mouseDoubleClickEvent(QMouseEvent* e) override {
     AudioRef a;
     if (s_->tool != Session::Select || e->position().y() < kRuler || !audioRef(s_->ctx, s_->p(), s_->clip, a)) return;
@@ -311,12 +324,15 @@ class AudioView : public View {
       m.insert(m.begin() + long(i), json{{"srcPos", src}, {"dstPos", t}});
     });
   }
+  void resizeEvent(QResizeEvent*) override { amp_->setGeometry(4, height() - kStrip + 1, 90, kStrip - 2); }
   void wheelEvent(QWheelEvent* e) override {
+    if (e->modifiers() == Qt::AltModifier) { const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x(); amp_->setValue(amp_->value() + (d > 0 ? 3 : d < 0 ? -3 : 0)); return; }  // Alt may turn the wheel sideways
     if (e->modifiers() & Qt::ControlModifier) { zoom(e->angleDelta().y() > 0 ? 1.2 : 1 / 1.2); return; }
     fit(); x0_ = std::max(0.0, x0_ - e->angleDelta().y() / pps_); update();
   }
 
  private:
+  QSlider* amp_;  // how much the waveform is magnified, in dB: only the drawing
   bool ruler_ = false;
   double zoomY_ = 0, rulerY_ = 0, zoomT_ = 0;
   std::shared_ptr<Wave> wave_;

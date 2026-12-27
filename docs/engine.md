@@ -56,7 +56,7 @@ ProjectLoaded|AutomationWrite|MidiRecorded|MidiLearned|Frozen,...}]}`.
 ## Render
 `render({settings: RenderSettings, startSeconds, endSeconds, outputPath, trackIds})`: private offline Engine, master and/or stems
 (post-fader, PDC-aligned), tail, normalize (LUFS target + peak ceiling), mono/stereo, windowed-sinc SRC, TPDF dither (+noise shaping
-via settings.extra.noiseShaping), WAV 16/24/32f or FLAC 16/24 (own encoder). Faster than real time unless `realtime`.
+via settings.extra.noiseShaping), WAV 16/24/32f or FLAC 16/24 (own encoder). Faster than real time unless `realtime`. `bypassMasterFx`: without the inserts of Main.
 
 ## Tests (ctest core_*, dsp_*)
 tempo, resampler (SNR >90 dB), meter (EBU -23 LUFS, true peak), flac (bit-exact), mixing (pan laws, solo/solo-safe/implicit solo,

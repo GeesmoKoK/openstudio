@@ -35,6 +35,7 @@ class Doc : public QObject {
   void hold(bool on) { held_ = on; }
   bool held() const { return held_; }
   void undo();
+  void cancel();  // undo that leaves nothing to redo: a drag that was given up
   void redo();
   bool canUndo() const { return !undo_.empty(); }
   bool canRedo() const { return !redo_.empty(); }

@@ -468,6 +468,17 @@ class NoteView : public View {
     s_->ctx->doc->endMerge();
     update();
   }
+  void keyPressEvent(QKeyEvent* e) override {
+    if (e->key() != Qt::Key_Escape || drag_ == None) { View::keyPressEvent(e); return; }
+    if (drag_ == Band) s_->sel = before_;
+    drag_ = None;  // the rest of the drag does nothing
+    moved_ = false;
+    key_.clear();
+    if (lastPitch_ >= 0) { s_->preview(lastPitch_, 0, false); lastPitch_ = -1; }
+    if (s_->ctx->doc->inGesture()) s_->ctx->doc->cancel();
+    s_->changed();
+    update();
+  }
   void mouseDoubleClickEvent(QMouseEvent* e) override {
     const QPointF p = e->position();
     if (e->button() == Qt::LeftButton && s_->tool == Session::Select && p.x() > keys() && p.y() > kRuler && p.y() < lanesTop() && s_->source() && hit(p, s_->clip).id.empty()) { press_ = p; insert(p, e->modifiers() & Qt::ShiftModifier); }

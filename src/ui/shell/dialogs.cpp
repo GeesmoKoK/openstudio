@@ -549,6 +549,7 @@ QDialog* createExport(ArrangeState* s, QWidget* parent, const QString& suggested
   auto* tail = new QDoubleSpinBox; tail->setRange(0, 60); tail->setValue(2); tail->setSuffix(" s"); f->addRow(QObject::tr("Tail"), tail);
   auto* mono = new QCheckBox(QObject::tr("Mono")); f->addRow(QString(), mono);
   auto* dith = new QCheckBox(QObject::tr("Dither")); f->addRow(QString(), dith);
+  auto* bare = new QCheckBox(QObject::tr("Without the effects on Main")); bare->setObjectName("bypassMain"); bare->setToolTip(QObject::tr("For a limiter or compressor that is only there to listen with")); f->addRow(QString(), bare);
   auto* norm = new QCheckBox(QObject::tr("Match loudness")); f->addRow(QString(), norm);
   auto* lufs = new QDoubleSpinBox; lufs->setRange(-40, -5); lufs->setValue(-14); lufs->setSuffix(" LUFS"); f->addRow(QObject::tr("Target"), lufs);
   auto* peak = new QDoubleSpinBox; peak->setRange(-12, 0); peak->setValue(-1); peak->setSuffix(" dB"); f->addRow(QObject::tr("Peak ceiling"), peak);
@@ -592,6 +593,8 @@ QDialog* createExport(ArrangeState* s, QWidget* parent, const QString& suggested
     solo->setChecked(QSettings().value("stemsSolo", true).toBool());
     solo->setToolTip(QObject::tr("Off: only what leaves the channel itself. Those files add up to the mix again, with the returns as files of their own."));
     side->addWidget(solo);
+    bare->setEnabled(solo->isChecked());  // otherwise nothing goes through Main
+    QObject::connect(solo, &QCheckBox::toggled, bare, &QWidget::setEnabled);
     f->insertRow(1, QObject::tr("Tracks and channels"), side);
     auto count = [pick2, go] { bool any = false; for (int i = 0; i < pick2->count(); ++i) any |= pick2->item(i)->checkState() == Qt::Checked; go->setEnabled(any); };
     QObject::connect(pick2, &QListWidget::itemChanged, d, count);
@@ -649,7 +652,7 @@ QDialog* createExport(ArrangeState* s, QWidget* parent, const QString& suggested
       const QString dir = typed.absolutePath() + (x.folder.isEmpty() ? QString() : '/' + x.folder);
       if (!x.folder.isEmpty() && !QDir().mkpath(dir)) { QMessageBox::warning(d, d->windowTitle(), QObject::tr("Cannot create %1").arg(dir)); return; }
       json req = {{"settings", {{"format", fmt->currentData().toString().toStdString()}, {"bitDepth", bits->currentData().toInt() == 32 && fmt->currentData() == "FLAC" ? 24 : bits->currentData().toInt()},
-                       {"sampleRate", rate->currentData().toInt()}, {"channels", mono->isChecked() ? 1 : 2}, {"tailSeconds", x.folder.isEmpty() ? tail->value() : 0.0}, {"dither", dith->isChecked()}, {"normalize", norm->isChecked()},
+                       {"sampleRate", rate->currentData().toInt()}, {"channels", mono->isChecked() ? 1 : 2}, {"tailSeconds", x.folder.isEmpty() ? tail->value() : 0.0}, {"dither", dith->isChecked()}, {"bypassMasterFx", bare->isChecked()}, {"normalize", norm->isChecked()},
                        {"normalizeTargetLufs", lufs->value()}, {"normalizePeakDb", peak->value()}, {"source", stems ? "STEMS" : "MASTER"}}},
                       {"startSeconds", x.a}, {"endSeconds", x.b}, {"outputPath", (dir + '/' + stem + '.' + ext).toStdString()}};
       if (!stems || !solo->isChecked()) {

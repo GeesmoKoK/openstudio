@@ -85,6 +85,17 @@ void Doc::undo() {
   set(s.snap);
 }
 
+void Doc::cancel() {
+  if (undo_.empty()) return;
+  Step s = undo_.back();
+  undo_.pop_back();
+  redo_.clear();
+  mergeKey_.clear();
+  historic_ = true;
+  historicStep_ = s.name;
+  set(s.snap);
+}
+
 void Doc::redo() {
   if (redo_.empty()) return;
   Step s = redo_.back();

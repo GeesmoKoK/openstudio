@@ -19,6 +19,7 @@ class CommandButton : public QToolButton {
 };
 
 QWidget* createToolbar(ArrangeState*, QWidget* parent);
+QWidget* createMacroBar(ArrangeState*, QWidget* parent);  // a button for each macro
 QWidget* createTransport(ArrangeState*, QWidget* parent);
 QWidget* createInspector(ArrangeState*, QWidget* parent);
 QWidget* createBrowser(ArrangeState*, QWidget* parent);

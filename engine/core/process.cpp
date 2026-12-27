@@ -571,6 +571,8 @@ void Engine::Impl::metronomeBlock(Graph& g, int n) {
     clickBuf[i] = v;
   }
   if (counting) {
+    const double left = g.tempo.qnAt(countInEnd / sr) - g.tempo.qnAt(countInPos / sr);
+    pubCountBeats.store(std::max(1, (int)std::ceil(left / TempoMap::beatLen(g.tempo.sigAtQn(g.tempo.qnAt(countInPos / sr))) - 1e-6)), std::memory_order_relaxed);
     countInPos += n;
     if (countInPos >= countInEnd) { tstate = TState::Rolling; countInPending = false; }
   }

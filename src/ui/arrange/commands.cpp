@@ -199,7 +199,7 @@ void registerArrangeCommands(ArrangeState* s) {
 
   // ---- selection and clipboard ----
   r.add("edit.selectAll", "Edit", T("Select all"), "Ctrl+A", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0) k.insert(jx::q(e2, "id")); c->select(c->tracks, k); });
-  r.add("edit.selectNone", "Edit", T("Deselect"), "Ctrl+D", [=] { s->clearRange(); s->globalId.clear(); c->select({}, {}); });
+  r.add("edit.selectNone", "Edit", T("Deselect"), "Ctrl+D", [=] { s->points = {}; s->clearRange(); s->globalId.clear(); c->select({}, {}); });
   r.add("edit.selectTrackEvents", "Edit", T("Select events on track"), "Ctrl+Shift+A", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id")) && c->tracks.contains(jx::q(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0) k.insert(jx::q(e2, "id")); c->select(c->tracks, k); });
   r.add("edit.selectToEnd", "Edit", T("Select from cursor to end"), "", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id")) && (c->tracks.isEmpty() || c->tracks.contains(jx::q(t, "id")))) for (const json& e2 : jx::arr(t, "clips")) if (ops::q0(e2, s->tm()) >= c->cursorQn - 1e-6) k.insert(jx::q(e2, "id")); c->select(c->tracks, k); });
   auto copy = [=] {
@@ -498,7 +498,9 @@ void registerArrangeCommands(ArrangeState* s) {
     return false;
   };
   r.add("cursor.nextTransient", "Transport", T("Go to next transient (Tab on the timeline)"), "", [=] { s->toTransient(1); });
-  r.add("cursor.previousTransient", "Transport", T("Go to previous transient (Shift+Tab on the timeline)"), "", [=] { s->toTransient(-1); });
+  r.add("cursor.previousTransient", "Transport", T("Go to previous transient"), "Ctrl+Backspace", [=] { s->toTransient(-1); });
+  r.add("range.nextTransient", "Transport", T("Extend range to next transient (Shift+Tab on the timeline)"), "", [=] { s->toTransient(1, true); });
+  r.add("range.previousTransient", "Transport", T("Shorten range to previous transient"), "Ctrl+Shift+Backspace", [=] { s->toTransient(-1, true); });
   r.add("event.reverse", "Event", T("Reverse audio"), "", [=] { if (anyPart()) return; takeEdit(QObject::tr("Reverse"), [](json& k, json& t) { if (!ops::isMidi(k)) t["reverse"] = !jx::b(t, "reverse"); }); });
   auto transpose = [=](int n) {
     const Ids ids = R->clips();

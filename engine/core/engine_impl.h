@@ -162,6 +162,7 @@ struct Engine::Impl {
   std::atomic<double> pubPos{0};
   std::atomic<int> pubState{0};
   std::atomic<bool> pubRecording{false}, pubLooping{false}, pubMetro{false}, pubCountIn{false};
+  std::atomic<int> pubCountBeats{0};  // beats left of the count-in, the one that sounds included
   std::atomic<uint32_t> xruns{0}, diskUnderruns{0};
   std::atomic<float> cpuLoad{0}, diskLoad{0};
   std::atomic<uint32_t> primedGen{0};

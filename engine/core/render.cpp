@@ -48,6 +48,7 @@ std::string Engine::Impl::renderImpl(const json& req, std::function<void(double)
   // render must not loop/punch; tracks get default hw routing
   projCopy.erase("loop");
   projCopy.erase("punch");
+  if (S.value("bypassMasterFx", false) && projCopy.contains("master") && projCopy["master"].contains("fx")) projCopy["master"]["fx"].erase("slots");  // gone, not bypassed: their automation could switch them on
   // Stems do not depend on what is soloed. "solo" names one track to hear alone, with its sends and everything it goes through.
   if (const std::string only = req.value("solo", std::string()); !only.empty() || source == "STEMS")
     for (auto& t : projCopy["tracks"]) { t["solo"] = !only.empty() && t.value("id", "") == only; t["soloMode"] = "IN_PLACE"; t["soloSafe"] = false; }

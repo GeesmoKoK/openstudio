@@ -1734,6 +1734,8 @@ Ids swapTakes(json& p, const Ids& ids, int dir, const TimeMap& m) {
       }
       if (lane < 0) continue;
       keepInLayer(t, {c}, m, false);  // edited since it was taken, or from nowhere: no layer has it. Its fades stay in the place
+      bool own = c.contains("color");  // a colour given to the event stays in the place; that of its take goes with the take
+      for (const json& o : jx::arr(std::as_const(t), "clips")) if (now >= 0 && jx::i(o, "lane", -1) == now && q0(o, m) < b - 1e-6 && q1(o, m) > a + 1e-6) { own = jx::at(o, "color") != jx::at(c, "color"); break; }
       Ids others;
       for (const json& o : jx::arr(std::as_const(t), "clips")) if (jx::q(o, "id") != jx::q(c, "id")) others.insert(jx::q(o, "id"));
       compFromLayer(t, lane, a, b, m, others);
@@ -1742,6 +1744,7 @@ Ids swapTakes(json& p, const Ids& ids, int dir, const TimeMap& m) {
         if (others.contains(id) || jx::i(o, "lane", -1) >= 0) continue;
         made.insert(id);
         if (c.contains("groupId")) o["groupId"] = c["groupId"]; else o.erase("groupId");
+        if (own) { if (c.contains("color")) o["color"] = c["color"]; else o.erase("color"); }
         for (const auto& [edge, key] : {std::pair{std::abs(q0(o, m) - a) < 1e-6, "fadeIn"}, {std::abs(q1(o, m) - b) < 1e-6, "fadeOut"}}) if (edge) { if (c.contains(key)) o[key] = c[key]; else o.erase(key); }
       }
     }

@@ -129,6 +129,9 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   across->setSizes({240, 1000, 236});
   across->setCollapsible(1, false);
   v->addWidget(createToolbar(s_, workspace_));  // after the panels: its buttons mirror their visibility
+  macroBar_ = createMacroBar(s_, workspace_);
+  macroBar_->setVisible(QSettings().value("macroBar", false).toBool());
+  v->addWidget(macroBar_);
   v->addWidget(across, 1);
   v->addWidget(createTransport(s_, workspace_));
   start_ = new StartPage(nullptr);
@@ -444,6 +447,7 @@ void MainWindow::commands() {
     if (check) s_->checks[id] = std::move(check);
   };
   auto suggest = [this](const QString& ext) { return (session_->path.isEmpty() ? QDir::homePath() + "/Untitled" : QFileInfo(session_->path).path() + '/' + QFileInfo(session_->path).completeBaseName()) + ext; };
+  add("view.macroBar", "View", tr("Macro bar"), "", [this] { macroBar_->setVisible(macroBar_->isHidden()); QSettings().setValue("macroBar", !macroBar_->isHidden()); emit s_->flagsChanged(); }, [this] { return !macroBar_->isHidden(); });
   add("view.detachEditor", "View", tr("Editor in its own window"), "", [this] { detach("editor", !floats_.contains("editor")); }, [this] { return floats_.contains("editor"); });
   add("view.detachMixer", "View", tr("Mixer in its own window"), "", [this] { detach("mixer", !floats_.contains("mixer")); }, [this] { return floats_.contains("mixer"); });
   add("file.new", "File", tr("New session..."), "Ctrl+N", [this] { showStart(true); });
@@ -480,7 +484,7 @@ void MainWindow::commands() {
   keys_ = new VirtualKeys(s_, this);
   add("midi.keyboard", "MIDI", tr("Play notes with the computer keyboard"), "Ctrl+Alt+K", [this] { keys_->set(!keys_->on()); });
   s_->checks["midi.keyboard"] = [this] { return keys_->on(); };
-  add("transport.metronomeSetup", "Transport", tr("Metronome settings..."), "Shift+M", [=, this] { dialog("metronome", [this] { return createMetronome(s_, this); }); });
+  add("transport.metronomeSetup", "Transport", tr("Metronome settings..."), "Ctrl+Shift+M", [=, this] { dialog("metronome", [this] { return createMetronome(s_, this); }); });
 #ifdef TRAM_HAS_HOST
   add("plugin.capture", "Plug-in", tr("Store plug-in settings in the session"), "", [this] { host_->captureAll(); });
 #endif
@@ -592,9 +596,9 @@ void MainWindow::menus() {
                        "event.transposeUp", "event.transposeDown", "event.octaveUp", "event.octaveDown", "event.loopSource", "-", "event.moveToCursor", "event.nudgeLeft", "event.nudgeRight", "event.nudgeBarLeft", "event.nudgeBarRight", "-", "event.mute", "event.lock", "event.group", "event.ungroup"});
   build(tr("T&rack"), {"track.addMany", "-", "track.addAudio", "track.addInstrument", "track.addFolder", "track.addBus", "track.addFx", "track.addVca", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.moveUp", "track.moveDown", "-", "track.list", "track.hide", "track.showAll", "track.showSelected", "track.showAtCursor", "track.showInLoop", "track.showSoloed", "track.hideEmpty", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-", "track.mute", "track.solo", "track.disable", "track.arm", "track.monitor", "input.instrumentFollows", "input.audioFollows", "inserts.toggle", "track.clearSolo", "track.clearMute", "-",
                        "track.showAutomation", "track.showLayers", "track.addLayer", "track.mainToLayer", "track.compRange", "edit.takesToLayers", "-", "track.freeze", "track.bounce"});
-  QMenu* t = build(tr("Tra&nsport"), {"transport.toggle", "transport.play", "transport.pause", "transport.stop", "transport.returnToStart", "transport.record", "-", "transport.toStart", "transport.toEnd", "transport.barBack", "transport.barForward", "cursor.previousTransient", "cursor.nextTransient", "-", "transport.loop", "transport.loopSelection", "transport.loopFollows", "transport.locateMouse", "transport.toLoopStart", "transport.toLoopEnd", "transport.punch", "transport.punchSelection", "-", "transport.metronome", "transport.metronomeSetup", "transport.countIn", "transport.preRoll", "transport.preRollLength", "tempo.tap", "transport.follow", "-"});
+  QMenu* t = build(tr("Tra&nsport"), {"transport.toggle", "transport.play", "transport.pause", "transport.stop", "transport.returnToStart", "transport.record", "-", "transport.toStart", "transport.toEnd", "transport.barBack", "transport.barForward", "cursor.previousTransient", "cursor.nextTransient", "range.nextTransient", "range.previousTransient", "-", "transport.loop", "transport.loopSelection", "transport.loopFollows", "transport.locateMouse", "transport.toLoopStart", "transport.toLoopEnd", "transport.punch", "transport.punchSelection", "-", "transport.metronome", "transport.metronomeSetup", "transport.countIn", "transport.preRoll", "transport.preRollLength", "tempo.tap", "transport.follow", "-"});
   more(t, {"marker.add", "marker.next", "marker.previous", "marker.recall", "marker.list", "section.fromSelection", "section.duplicate", "section.moveToCursor", "section.delete"});
-  QMenu* v = build(tr("&View"), {"view.inspector", "view.editor", "view.mixer", "view.browser", "view.detachEditor", "view.detachMixer", "-", "view.zoomIn", "view.zoomOut", "view.zoomFit", "view.zoomSelection", "view.taller", "view.shorter", "-", "view.rulerSeconds", "view.performance"});
+  QMenu* v = build(tr("&View"), {"view.inspector", "view.editor", "view.mixer", "view.browser", "view.macroBar", "view.detachEditor", "view.detachMixer", "-", "view.zoomIn", "view.zoomOut", "view.zoomFit", "view.zoomSelection", "view.taller", "view.shorter", "-", "view.rulerSeconds", "view.performance"});
   submenu(v, tr("Global tracks"), "view.global.");
   more(v, {"-", "view.fullscreen"});
   QMenu* o = build(tr("T&ools"), {});

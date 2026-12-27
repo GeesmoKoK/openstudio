@@ -588,7 +588,7 @@ void Canvas::pointValue(const QString& typed) {
   s->ctx->doc->edit(tr("Automation value"), [&](json& p) { for (json& k : Doc::track(p, s->points.track)->at("automation")[size_t(s->points.lane)]["points"]) if (s->points.has(s->points.track, s->points.lane, jx::d(k, "time"))) k["value"] = val; });
 }
 void Canvas::finish(bool cancel) {
-  if (cancel && moved_ && s->p() != base_) s->ctx->doc->undo();
+  if (cancel && moved_ && s->p() != base_) s->ctx->doc->cancel();
   s->ctx->doc->endMerge();
   s->ctx->doc->hold(false);
   fresh_.clear();
@@ -877,7 +877,7 @@ void Canvas::mouseMoveEvent(QMouseEvent* e) {
       if (!grab) break;
       const double at = m.sec(q), a = ops::secStart(*grab, m), l = ops::secLen(*grab, m), len = std::clamp(mode_ == FadeIn ? at - a : a + l - at, 0.0, l);
       apply(mode_ == FadeIn ? tr("Fade in") : tr("Fade out"), [&](json& p) {
-        ops::forClips(p, ids_, [&](json&, json& k) {
+        ops::forClips(p, aimed(mods), [&](json&, json& k) {
           if (jx::b(k, "locked")) return;
           json& f = jx::obj(k, mode_ == FadeIn ? "fadeIn" : "fadeOut");
           f["length"] = std::min(len, ops::secLen(k, m)); f["auto"] = false;
@@ -894,14 +894,14 @@ void Canvas::mouseMoveEvent(QMouseEvent* e) {
       const double half = std::log(fadeGain(jx::s(jx::at(*grab, key), "shape", "LINEAR"), .5));  // gain halfway without bending
       const double want = std::log(std::clamp((bottom - now_.y()) / (bottom - top), .001, .999));
       const double curve = std::clamp(-std::log2(want / half) / 2, -1.0, 1.0);
-      apply(tr("Fade curve"), [&](json& p) { ops::forClips(p, ids_, [&](json&, json& k) { if (!jx::b(k, "locked") && jx::d(jx::at(k, key), "length") > 0) jx::obj(k, key)["curve"] = curve; }); });
+      apply(tr("Fade curve"), [&](json& p) { ops::forClips(p, aimed(mods), [&](json&, json& k) { if (!jx::b(k, "locked") && jx::d(jx::at(k, key), "length") > 0) jx::obj(k, key)["curve"] = curve; }); });
       tip_ = tr("curve %1 %").arg(curve * 100, 0, 'f', 0);
       break;
     }
     case Gain: {
       if (!grab) break;
       const double ddb = (press_.y() - now_.y()) * (free ? .02 : .15), f = std::pow(10, ddb / 20);
-      apply(tr("Event gain"), [&](json& p) { ops::forClips(p, ids_, [&](json&, json& k) { if (!jx::b(k, "locked")) k["gain"] = std::clamp(jx::d(k, "gain", 1) * f, 0.0, 16.0); }); });
+      apply(tr("Event gain"), [&](json& p) { ops::forClips(p, aimed(mods), [&](json&, json& k) { if (!jx::b(k, "locked")) k["gain"] = std::clamp(jx::d(k, "gain", 1) * f, 0.0, 16.0); }); });
       tip_ = db(std::clamp(jx::d(*grab, "gain", 1) * f, 0.0, 16.0));
       break;
     }
@@ -1223,7 +1223,7 @@ void Canvas::wheelEvent(QWheelEvent* e) {
 bool Canvas::event(QEvent* e) {
   if (e->type() == QEvent::KeyPress)  // here and not as a shortcut, so that Tab still walks through the controls elsewhere
     if (auto* k = static_cast<QKeyEvent*>(e); mode_ == None && (k->key() == Qt::Key_Tab || k->key() == Qt::Key_Backtab) && !(k->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) {
-      s->ctx->run(k->key() == Qt::Key_Tab && !(k->modifiers() & Qt::ShiftModifier) ? "cursor.nextTransient" : "cursor.previousTransient");
+      s->ctx->run(k->key() == Qt::Key_Tab && !(k->modifiers() & Qt::ShiftModifier) ? "cursor.nextTransient" : "range.nextTransient");
       return true;
     }
   return QWidget::event(e);

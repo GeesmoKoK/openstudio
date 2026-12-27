@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QToolBar>
 #include <cmath>
 #include "icons.h"
 #include "shell.h"
@@ -139,7 +140,10 @@ class Position : public QWidget {
     g.setFont(f);
     g.setPen(dim);
     g.drawText(QRect(8, 22, width() - 16, 16), Qt::AlignVCenter | Qt::AlignRight, TimeMap::clock(s_->posSec));
-    if (jx::b(jx::at(s_->last, "transport"), "countingIn")) { g.setPen(solo); g.drawText(QRect(8, 22, 80, 16), Qt::AlignVCenter, QObject::tr("count-in")); }
+    if (jx::b(jx::at(s_->last, "transport"), "countingIn")) { g.setPen(solo); g.drawText(QRect(8, 22, 80, 16), Qt::AlignVCenter, QObject::tr("count-in"));
+      f.setPointSizeF(15); f.setBold(true); g.setFont(f);
+      g.drawText(QRect(8, 1, 60, 22), Qt::AlignVCenter, QString::number(jx::i(jx::at(s_->last, "transport"), "countInBeats")));  // beats left
+    }
   }
   void mouseDoubleClickEvent(QMouseEvent*) override {
     auto* e = new QLineEdit(s_->tm().bars(s_->posQn), this);
@@ -226,6 +230,20 @@ QWidget* createToolbar(ArrangeState* s, QWidget* parent) {
   };
   QObject::connect(s, &ArrangeState::flagsChanged, w, sync);
   sync();
+  return w;
+}
+
+QWidget* createMacroBar(ArrangeState* s, QWidget* parent) {
+  auto* w = new QToolBar(QObject::tr("Macro bar"), parent);  // what does not fit goes behind its own arrow
+  w->setObjectName("macroBar");
+  w->setToolButtonStyle(Qt::ToolButtonTextOnly);
+  auto fill = [s, w] {
+    w->clear();
+    for (const Macro& m : loadMacros()) { const QString id = "macro." + m.id; w->addAction(m.name, w, [s, id] { s->ctx->run(id); })->setToolTip(m.name + (s->ctx->commands[id].key.isEmpty() ? QString() : " (" + s->ctx->commands[id].key.toString(QKeySequence::NativeText) + ')')); }
+    w->addAction(QObject::tr("Edit macros..."), w, [s] { s->ctx->run("tools.macros"); });
+  };
+  QObject::connect(s->ctx, &AppContext::commandsChanged, w, fill, Qt::QueuedConnection);  // not from inside the click of a button it would delete
+  fill();
   return w;
 }
 
