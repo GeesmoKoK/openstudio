@@ -73,7 +73,14 @@ QRect TrackList::input(const Row& r) const {
 QRect TrackList::fader(const Row& r) const {
   if (r.kind != Row::Track || r.h < 62) return {};
   const int left = 14 + r.depth * 12;
-  return {left, r.y - s->y0 + 47, std::max(40, width() - left - 74), 10};
+  const int w = width() - left - 74;
+  return {left, r.y - s->y0 + 47, w >= 110 ? w - 42 : std::max(40, w), 10};
+}
+QRect TrackList::pan(const Row& r) const {  // right of the level, where there is room for it
+  const QRect f = fader(r);
+  const json* t = f.isEmpty() ? nullptr : Doc::track(s->p(), r.track);
+  if (!t || width() - f.left() - 74 < 110 || jx::s(*t, "kind") == "VCA" || jx::s(*t, "panMode") == "MONO") return {};
+  return {f.right() + 9, f.top(), 34, 10};
 }
 
 void TrackList::paintEvent(QPaintEvent* e) {
@@ -106,7 +113,11 @@ void TrackList::paintEvent(QPaintEvent* e) {
         const json& l = jx::arr(t, "lanes")[r.index];
         const bool on = !jx::b(l, "muted");
         g.setPen(on ? text : dim);
-        g.drawText(rr.adjusted(left + 30, 0, -70, 0), Qt::AlignVCenter, jx::q(l, "name"));
+        g.drawText(rr.adjusted(left + 51, 0, -70, 0), Qt::AlignVCenter, jx::q(l, "name"));
+        const QRect alone(left + 27, rr.center().y() - 8, 18, 16);
+        const bool solo_ = jx::b(l, "solo");
+        g.setPen(Qt::NoPen); g.setBrush(solo_ ? solo : raised); g.drawRoundedRect(alone, radius, radius); g.setBrush(Qt::NoBrush);
+        g.setPen(solo_ ? line : dim); g.drawText(alone, Qt::AlignCenter, "S");
         const QRect b(left + 6, rr.center().y() - 8, 18, 16);
         g.setPen(Qt::NoPen); g.setBrush(on ? play : raised); g.drawRoundedRect(b, radius, radius); g.setBrush(Qt::NoBrush);
         g.setPen(on ? line : dim); g.drawText(b, Qt::AlignCenter, "o");
@@ -147,8 +158,10 @@ void TrackList::paintEvent(QPaintEvent* e) {
     const QStringList bs = buttons(t);
     const int nameW = (compact ? button(r, bs.first()).left() - 4 : width() - 14) - tx;
     QFont nf = font(); nf.setBold(sel); g.setFont(nf);
-    g.setPen(text);
+    const bool off = ops::isDisabled(t);
+    g.setPen(off ? dim : text);
     QString name = jx::q(t, "name");
+    if (off) name += tr(" (disabled)");
     if (jx::at(jx::at(t, "extra"), "frozen").is_object()) name = QStringLiteral("* ") + name;
     g.drawText(QRect(tx, rr.top() + 3, nameW, 18), Qt::AlignVCenter, g.fontMetrics().elidedText(name, Qt::ElideRight, nameW));
     g.setFont(small);
@@ -182,7 +195,15 @@ void TrackList::paintEvent(QPaintEvent* e) {
       g.setPen(QPen(k, 3)); g.drawLine(QPointF(f.left(), y), QPointF(f.left() + n * f.width(), y));
       g.setPen(Qt::NoPen); g.setBrush(text); g.drawRect(QRectF(f.left() + n * f.width() - 2, f.top(), 4, f.height())); g.setBrush(Qt::NoBrush);
       g.setPen(dim);
-      g.drawText(QRect(f.right() + 6, f.top() - 4, 56, 18), Qt::AlignVCenter, vol <= 1e-5 ? QStringLiteral("-inf") : QString::number(20 * std::log10(vol), 'f', 1) + " dB");
+      const QRect at = pan(r);
+      if (!at.isEmpty()) {
+        const double v = std::clamp(jx::d(t, "pan"), -1.0, 1.0), mid = at.center().x() + .5, x = mid + v * (at.width() / 2 - 2);
+        g.setPen(QPen(line, 3)); g.drawLine(QPointF(at.left(), y), QPointF(at.right(), y));
+        g.setPen(QPen(k, 3)); g.drawLine(QPointF(mid, y), QPointF(x, y));
+        g.setPen(Qt::NoPen); g.setBrush(text); g.drawRect(QRectF(x - 1.5, at.top(), 3, at.height())); g.setBrush(Qt::NoBrush);
+        g.setPen(dim);
+      }
+      g.drawText(QRect((at.isEmpty() ? f : at).right() + 6, f.top() - 4, 56, 18), Qt::AlignVCenter, vol <= 1e-5 ? QStringLiteral("-inf") : QString::number(20 * std::log10(vol), 'f', 1) + " dB");
     }
     if (r.h >= 76) {
       QString info;
@@ -234,7 +255,8 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
   const json* t = Doc::track(s->p(), r.track);
   if (!t) return;
   if (r.kind == Row::Layer) {
-    if (pos.x() < 12 + r.depth * 12 + 28) c->doc->edit(tr("Audition layer"), [&](json& p) { json& l = Doc::track(p, r.track)->at("lanes")[r.index]; l["muted"] = !jx::b(l, "muted"); });
+    if (pos.x() < 12 + r.depth * 12 + 26) c->doc->edit(tr("Audition layer"), [&](json& p) { json& l = Doc::track(p, r.track)->at("lanes")[r.index]; l["muted"] = !jx::b(l, "muted"); });
+    else if (pos.x() < 12 + r.depth * 12 + 47) c->doc->edit(tr("Solo layer"), [&](json& p) { ops::soloLayer(*Doc::track(p, r.track), r.index); });
     else if (pos.x() > width() - 64) { const double end = projectEnd(s->p(), s->tm()) + 1; c->doc->edit(tr("Comp"), [&](json& p) { ops::compFromLayer(*Doc::track(p, r.track), r.index, 0, end, s->tm()); }); }
     else c->select({id}, c->clips);
     return;
@@ -285,6 +307,7 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
     m->popup(mapToGlobal(in.bottomLeft()));
     return;
   }
+  if (const QRect f = pan(r); f.adjusted(-3, -4, 3, 4).contains(pos)) { mode_ = Pan; mouseMoveEvent(e); return; }
   if (const QRect f = fader(r); f.adjusted(-3, -4, 3, 4).contains(pos)) { mode_ = Volume; mouseMoveEvent(e); return; }
   QSet<QString> k = c->tracks;
   if (e->modifiers() & Qt::ControlModifier) { if (k.contains(id)) k.remove(id); else k.insert(id); }
@@ -316,6 +339,14 @@ void TrackList::mouseMoveEvent(QMouseEvent* e) {
     s->ctx->doc->edit(tr("Volume"), [&](json& p) {
       for (const QString& id : ops::linked(p, QString::fromStdString(r.track), "VOLUME")) { json& t = *Doc::track(p, id.toStdString()); t["volume"] = id.toStdString() == r.track || was < 1e-6 ? val : std::clamp(jx::d(t, "volume", 1) * val / was, 0.0, 2.0); }
     }, "volume");
+  } else if (mode_ == Pan) {
+    const QRect f = pan(r);
+    if (f.isEmpty()) return;
+    const double n = std::clamp((pos.x() - f.center().x()) / (f.width() / 2.0 - 2), -1.0, 1.0), val = std::abs(n) < .07 ? 0 : n;  // catches the centre
+    s->ctx->doc->edit(tr("Pan"), [&](json& p) {
+      const double by = val - jx::d(*Doc::track(p, r.track), "pan");
+      for (const QString& id : ops::linked(p, QString::fromStdString(r.track), "PAN")) { json& t = *Doc::track(p, id.toStdString()); t["pan"] = id.toStdString() == r.track ? val : std::clamp(jx::d(t, "pan") + by, -1.0, 1.0); }
+    }, "pan");
   } else {
     if (mode_ == Armed && std::abs(pos.y() - y_) < 6) return;
     mode_ = Reorder;
@@ -376,6 +407,7 @@ void TrackList::mouseDoubleClickEvent(QMouseEvent* e) {
   if (i < 0) return;
   const Row r = v->rows[i];
   if (r.kind == Row::Track && e->pos().y() + s->y0 < r.y + 22) { mode_ = Idle; rename(i); }
+  else if (r.kind == Row::Track && pan(r).adjusted(-3, -4, 3, 4).contains(e->pos())) { mode_ = Idle; s->ctx->doc->edit(tr("Centre pan"), [&](json& p) { (*Doc::track(p, r.track))["pan"] = 0.0; }); }
   else if (r.kind == Row::Track && fader(r).adjusted(-3, -4, 3, 4).contains(e->pos())) { mode_ = Idle; s->ctx->doc->edit(tr("Reset volume"), [&](json& p) { (*Doc::track(p, r.track))["volume"] = 1.0; }); }
 }
 void TrackList::contextMenuEvent(QContextMenuEvent* e) {
@@ -388,13 +420,14 @@ void TrackList::contextMenuEvent(QContextMenuEvent* e) {
   if (r.kind == Row::Layer) {
     QMenu m(this);
     m.addAction(tr("Rename layer..."), this, [&] { bool ok; const QString n = QInputDialog::getText(this, tr("Rename layer"), tr("Name"), QLineEdit::Normal, jx::q(jx::arr(*Doc::track(s->p(), r.track), "lanes")[r.index], "name"), &ok); if (ok) s->ctx->doc->edit(tr("Rename layer"), [&](json& p) { Doc::track(p, r.track)->at("lanes")[r.index]["name"] = n.toStdString(); }); });
+    m.addAction(tr("Solo layer"), this, [&] { s->ctx->doc->edit(tr("Solo layer"), [&](json& p) { ops::soloLayer(*Doc::track(p, r.track), r.index); }); });
     m.addAction(tr("Delete layer"), this, [&] { s->ctx->doc->edit(tr("Delete layer"), [&](json& p) { ops::removeLayer(*Doc::track(p, r.track), r.index); }); });
     m.addAction(tr("Add layer"), this, [&] { s->ctx->run("track.addLayer"); });
     m.exec(e->globalPos());
     return;
   }
   v->menu({"track.addMany", "track.addAudio", "track.addInstrument", "track.addFolder", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.hide", "track.showAll", "track.list", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-",
-           "track.showAutomation", "midi.link.volume", "midi.link.pan", "track.showLayers", "track.addLayer", "track.mainToLayer", "-", "track.freeze", "track.bounce", "-", "track.clearSolo", "track.clearMute"}, e->globalPos());
+           "track.showAutomation", "midi.link.volume", "midi.link.pan", "track.showLayers", "track.addLayer", "track.mainToLayer", "-", "track.freeze", "track.bounce", "track.disable", "-", "track.clearSolo", "track.clearMute"}, e->globalPos());
 }
 
 void TrackList::autoMenu(const Row& r, const QPoint& at) {

@@ -350,7 +350,7 @@ class Console : public QWidget {
   QString layoutKey_;
   json lastMeters_ = json::object();
   std::map<std::string, QToolButton*> flags_;
-  bool dim_ = false, inSync_ = false;
+  bool dim_ = false, mono_ = false, inSync_ = false;
 };
 
 // ================================================================ Strip
@@ -760,6 +760,7 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
   bar->addSpacing(8);
   btn("mixer.show.io", -1, "I/O", true); btn("mixer.show.inserts", -1, "Inserts", true); btn("mixer.show.sends", -1, "Sends", true); btn("mixer.show.cues", -1, "Cues", true);
   bar->addSpacing(8);
+  btn("mixer.mono", -1, "Mono", true)->setToolTip("Hear the main output in mono; exports stay as they are");
   btn("mixer.solo.dim", -1, "Dim solo", true); btn("mixer.solo.clear", -1, "Clear S"); btn("mixer.mute.clear", -1, "Clear M");
   auto* mm = btn("mixer.meter.mode", int(Ico::Wave), "Peak"); mm->setObjectName("meterMode");
   setMeter(meterMode, QSettings().value("mixer/preFader", false).toBool());
@@ -799,7 +800,7 @@ void Console::sync() {
   const Sections sec{setting("io", true).get<bool>(), setting("inserts", true).get<bool>(), setting("sends", true).get<bool>(), setting("cues", false).get<bool>()};
   const bool allNarrow = setting("narrow", false).get<bool>(), listOn = setting("list", true).get<bool>();
   list_->setVisible(listOn);
-  for (auto& [id, on] : std::map<std::string, bool>{{"mixer.show.list", listOn}, {"mixer.width.all", allNarrow}, {"mixer.show.io", sec.io}, {"mixer.show.inserts", sec.inserts}, {"mixer.show.sends", sec.sends}, {"mixer.show.cues", sec.cues}, {"mixer.solo.dim", dim_}, {"mixer.overview", stack_->currentIndex() == 1}})
+  for (auto& [id, on] : std::map<std::string, bool>{{"mixer.show.list", listOn}, {"mixer.width.all", allNarrow}, {"mixer.show.io", sec.io}, {"mixer.show.inserts", sec.inserts}, {"mixer.show.sends", sec.sends}, {"mixer.show.cues", sec.cues}, {"mixer.solo.dim", dim_}, {"mixer.mono", mono_}, {"mixer.overview", stack_->currentIndex() == 1}})
     if (flags_.count(id)) flags_[id]->setChecked(on);
 
   struct Want { std::string id, kind; bool narrow; };
@@ -1203,6 +1204,7 @@ void Console::commands() {
   add("mixer.solo.safe", "Solo safe", "Shift+S", [this] { toggle("soloSafe", "Solo safe", false); });
   add("mixer.solo.clear", "Clear all solos", "Ctrl+Alt+S", [this] { edit("Clear solo", [](json& j) { mix::soloOnly(j, {}); }); });
   add("mixer.mute.clear", "Clear all mutes", "Ctrl+Alt+M", [this] { edit("Clear mute", [](json& j) { for (auto& t : arr(j, "tracks")) if (jv(t, "mute", false)) t["mute"] = false; }); });
+  add("mixer.mono", "Hear the main output in mono", "", [this] { mono_ = !mono_; ctx->engine->command({{"op", "monitorMono"}, {"on", mono_}}); sync(); });
   add("mixer.solo.dim", "Dim instead of muting on solo", "Shift+D", [this] { store("dimSolo", !dim_); });
   add("mixer.record", "Record arm", "R", [this] { toggle("recArm", "Record arm"); });
   add("mixer.monitor", "Input monitoring", "U", [this] { toggle("monitor", "Monitoring"); });

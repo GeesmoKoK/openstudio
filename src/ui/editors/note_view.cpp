@@ -331,8 +331,16 @@ class NoteView : public View {
     grab_ = h.id;
     const json n = noteBy(h.id);
     sound(jv(n, "pitch", 60), jv(n, "velocity", 100));
+    toNotes();
     drag_ = h.edge < 0 ? Left : h.edge > 0 ? Right : e->modifiers() & Qt::AltModifier ? Copy : Move;
     s_->changed();
+  }
+  void toNotes() {  // the cursor goes to the first selected note, when it is told to
+    if (!s_->ctx->cursorFollows || s_->sel.empty() || s_->ctx->engine->engine().isPlaying()) return;
+    double a = 1e18;
+    for (const auto& id : s_->sel) a = std::min(a, jv(noteBy(id), "startQn", 0.0));
+    s_->ctx->cursorQn = std::max(0.0, s_->origin() + a);
+    s_->ctx->engine->command({{"op", "seek"}, {"qn", s_->ctx->cursorQn}});
   }
   void insert(QPointF p, bool free) {
     const double o = s_->origin(), q = std::max(o, s_->snapDown(qnAt(p.x()), free));
@@ -448,6 +456,7 @@ class NoteView : public View {
       if (c >= 0) s_->edit("Line in " + laneName(c), [&](json& m) { drawLane(m, c, {a, va}, {b, vb}, laneStep()); });
       else s_->edit("Velocity ramp", [&](json& m) { for (auto& n : arr(m, "notes")) { const double t = jv(n, "startQn", 0.0); if (t < std::min(a, b) - 1e-6 || t > std::max(a, b) + 1e-6 || (!s_->sel.empty() && !s_->sel.count(js(n, "id")))) continue; n["velocity"] = std::clamp(int(std::lround(va + (vb - va) * (b == a ? 1 : (t - a) / (b - a)))), 1, 127); } });
     }
+    if (moved_ && (drag_ == Move || drag_ == Copy)) toNotes();
     drag_ = None;
     moved_ = false;
     key_.clear();

@@ -59,7 +59,7 @@ class ArrangeState : public QObject {
   void zoomTracks(double factor, double anchorPx = 0);  // height of every track
 
   // edit modes
-  bool ripple = false, autoCrossfade = true, autoFollow = true, instrumentFollows = false, audioFollows = false, relativeSnap = false, snapEvents = false, snapMarkers = false, adaptiveGrid = false;
+  bool ripple = false, autoCrossfade = true, autoFollow = true, instrumentFollows = false, audioFollows = false, loopFollows = false, relativeSnap = false, snapEvents = false, snapMarkers = false, adaptiveGrid = false;
   bool follow = true, rulerSeconds = false, tracksToLayers = true;
   double quantStrength = 1, swing = 0, fadeMs = 20;
   enum Shape { Free, Line, Curve, Sine, Triangle, Saw, Square };
@@ -129,6 +129,11 @@ class ArrangeState : public QObject {
   void onPolled(const json& s);
   void armSelected();    // the tracks chosen by "input follows the selection"
   void stopAtMarker();
+  void followSelection();  // cursor and loop go where the selection is, when they are told to
+  void loopTo();
+  ops::Ids followed_;
+  Range looped_;
+  bool loopDue_ = false;
   double stopAt_ = -1;  // seconds, as the engine was told
   void takeRecorded(const json& ev);
   void midiRecorded(const json& ev);

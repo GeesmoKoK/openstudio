@@ -40,10 +40,11 @@ play pause stop record{armed} seek{seconds|qn} setLoop setPunch setMetronome{ena
 touch{trackId,target,touching} sendMidi measureLatency setProjectRoot{dir} setRecordDir{dir,format,bits} setPanLaw{law}
 midiLearn{path} midiLearnCancel midiMap/midiUnmap{channel,cc|nrpn,param,path} setMidiClock{enabled,mtc,fps,port}
 testTone{enabled} (1 kHz -18 dBFS on hw out 1+2, independent of the transport) inputLevels (-> `{peaks:[linear per hw input ch, max since the last call]}`)
+monitorMono{on} (the main output is heard summed; renders are not affected)
 setMeterTap{preFader} (all meters read before fader, pan and mute; also the loudness values)
 preview{path,gain,loop,bpm,fileBpm} (empty path stops; with both tempos it plays at `bpm`, and a loop of whole beats in step with the song; decodes and stretches in the caller's thread) previewGain{gain} previewSeek{at:0..1} (position in `state.preview`, -1 when silent)
 fxLoad{enabled} (-> `{loads:{effect id: share of the block time}}`, measured only while enabled)
-setStopAt{seconds,enabled} (auto-stop at a position unless looping; block accurate; ignored if playback started <50 ms before it)
+setStopAt{seconds,enabled} (auto-stop at a position, unless it is inside an active loop; block accurate; ignored if playback started <50 ms before it)
 render{request} (relative outputPath -> project root, parent dirs created) freeze{trackId,outputPath,startSeconds,endSeconds} importAudio{src,dst} peaks{audio,peaks} listProcessors{params?} (params:true adds each processor's ParamInfo).
 Param paths: `<trackId>/<target>` with targets above plus solo soloSafe recArm phaseInvert.
 

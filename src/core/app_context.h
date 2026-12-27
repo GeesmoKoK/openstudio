@@ -22,7 +22,8 @@ class AppContext : public QObject {
   class MidiLinks* links = nullptr;  // ui/midi_links.h; absent in bare contexts
 
   QSet<QString> tracks, clips;      // selected ids
-  Tool tool = Arrow, secondTool = Range;  bool smartArrow = false;  // second: while Ctrl is held with the arrow
+  Tool tool = Arrow, secondTool = Range;  bool smartArrow = false, cursorFollows = false;  // cursorFollows: the cursor goes to what is selected
+  // second: while Ctrl is held with the arrow
   bool snap = true;
   double gridQn = 0.25;
   double cursorQn = 0;              // edit cursor

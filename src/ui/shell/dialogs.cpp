@@ -435,6 +435,8 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
   check(e, QObject::tr("Follow the playhead"), "edit/follow", true);
   check(e, QObject::tr("Crossfade overlapping audio events"), "edit/autoCrossfade", true);
   check(e, QObject::tr("Automation follows events"), "edit/automationFollows", true);
+  check(e, QObject::tr("Loop follows the selection"), "edit/loopFollows", false);
+  check(e, QObject::tr("Cursor goes to what is selected"), "edit/cursorFollows", false);
   check(e, QObject::tr("Instrument input follows the selection"), "edit/instrumentFollows", false);
   check(e, QObject::tr("Audio input follows the selection"), "edit/audioFollows", false);
   check(e, QObject::tr("Keep every recorded take on layers"), "edit/takesToLayers", true);

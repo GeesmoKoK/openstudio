@@ -135,12 +135,13 @@ class TrackList : public QWidget {
 
  private:
   QRect fader(const Row& r) const;
+  QRect pan(const Row& r) const;
   QStringList buttons(const json& track) const;
   void rename(int row);
   void autoMenu(const Row& r, const QPoint& at);
   ArrangeView* v;
   ArrangeState* s;
-  enum { Idle, Height, Volume, Reorder, Armed } mode_ = Idle;
+  enum { Idle, Height, Volume, Pan, Reorder, Armed } mode_ = Idle;
   int row_ = -1, dropY_ = -1, y_ = 0;
   QSet<QString> clipped_;  // until the meter is clicked
   double start_ = 0;

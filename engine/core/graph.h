@@ -161,6 +161,7 @@ struct MidiEv { int64_t t; uint8_t st, d1, d2; };
 struct Node {
   std::string id, name;
   Kind kind = Kind::Audio;
+  bool off = false;               // disabled: silent, without plug-ins
   TrackRT* rt = nullptr;
   int nch = 2;                    // processing channels
   int outCh = 2;

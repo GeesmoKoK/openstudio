@@ -48,6 +48,7 @@ struct Preview {
   std::atomic<float> gain{.8f}, at{-1.f}, seek{-1.f};  // at: how far it is, 0..1; -1 when silent
   Clip* cur = nullptr;  // audio thread
   size_t pos = 0;
+  double last = -1;  // where the song was in the block before
   float level = 0, g = .8f;
   ~Preview() { delete next.load(); delete done.load(); delete cur; }
   void give(Clip* c) { delete done.exchange(nullptr); delete next.exchange(c); }  // control thread
@@ -55,7 +56,9 @@ struct Preview {
     if (!cur && !next.load(std::memory_order_relaxed)) return;
     const float step = (float)(1.0 / (0.005 * sr));  // 5 ms ramps: no clicks when files are switched
     const float to = gain.load(std::memory_order_relaxed);
-    const float jump = seek.exchange(-1.f, std::memory_order_relaxed);
+    float jump = seek.exchange(-1.f, std::memory_order_relaxed);
+    if (cur && cur->beats > 0 && qn >= 0 && (last < 0 || qn < last || qn > last + 1)) { const double f = qn / cur->beats; jump = float(f - std::floor(f)); }  // playback began or went elsewhere: into step
+    last = qn;
     for (int i = 0; i < n; ++i) {
       const bool leave = next.load(std::memory_order_acquire) != nullptr;
       if (leave && (!cur || level <= 0) && !done.load(std::memory_order_acquire)) {
@@ -231,6 +234,7 @@ struct Engine::Impl {
   std::atomic<int> hwInCh{0};
   std::atomic<bool> testTone{false};
   std::atomic<bool> profile{false};   // measure the time each effect takes
+  std::atomic<bool> mono{false};      // the main output is heard summed
   std::atomic<bool> preMeter{false};  // meters read before the fader, pan and mute
   double tonePhase = 0;  // audio thread only
   void hwIo(const float* const* in, int nIn, float* const* out, int nOut, int n);

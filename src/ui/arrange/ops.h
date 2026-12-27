@@ -48,7 +48,8 @@ void forClips(json& p, const Ids& ids, const std::function<void(json& track, jso
 const json* findClip(const json& p, const std::string& id, const json** owner = nullptr);
 Ids expandGroups(const json& p, Ids ids, const TimeMap&);          // clip groups and tracks linked for editing
 Ids splitAt(json& p, const Ids& ids, double q, const TimeMap&);    // ids of the right-hand parts
-void removeClips(json& p, const Ids& ids, bool ripple, const TimeMap&);
+void removeClips(json& p, const Ids& ids, bool ripple, const TimeMap&);  // with ripple, takes go with their event when layers follow
+void dropTakes(json& p, const Ids& ids, const TimeMap&);
 void eraseRange(json& track, int lane, double a, double b, const TimeMap&, const Ids& keep = {});
 void rippleShift(json& track, int lane, double from, double dq, const TimeMap&, const Ids& except = {});
 void resolveOverlaps(json& p, const Ids& moved, bool crossfade, const TimeMap&);
@@ -97,6 +98,9 @@ QStringList subtree(const json& p, const QString& trackId);  // the track and ev
 void removeTracks(json& p, const Ids& ids);
 Ids duplicateTracks(json& p, const Ids& ids, bool events = true);  // without: same settings, nothing on it
 bool isFrozen(const json& track);
+bool isDisabled(const json& track);                     // silent, with its plug-ins unloaded
+void disableTracks(json& p, const Ids& tracks, bool off);  // with all that is in a folder
+void soloLayer(json& track, int lane);                   // only that layer is heard; again to stop
 // Back to its events. Events, layers and inserts added while it was frozen stay; audio that an instrument track cannot
 // hold comes back as a track of its own (null when there is none), which the second form puts below.
 json unfreeze(json& track);

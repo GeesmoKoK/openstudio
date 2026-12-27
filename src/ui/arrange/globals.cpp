@@ -273,7 +273,9 @@ void GlobalLanes::mouseMoveEvent(QMouseEvent* e) {
     move(key_, id_, a, a + b_ - a_, key_ == "tempo" ? std::round(val_ + (pressY_ - e->position().y()) * (free ? .1 : 1)) : 0);
   } else move(key_, id_, mode_ == ItemA ? std::min(snap(a_ + d), b_ - .25) : a_, mode_ == ItemB ? std::max(snap(b_ + d), a_ + .25) : b_, 0);
 }
-void GlobalLanes::mouseReleaseEvent(QMouseEvent*) { mode_ = Idle; s->ctx->doc->endMerge(); }
+void GlobalLanes::mouseReleaseEvent(QMouseEvent*) {
+  if (mode_ == ItemMove && key_ == "markers" && s->ctx->cursorFollows && !s->playing) for (const Item& i : items(key_)) if (i.id == id_) s->setCursor(i.a);
+  mode_ = Idle; s->ctx->doc->endMerge(); }
 void GlobalLanes::mouseDoubleClickEvent(QMouseEvent* e) {
   mode_ = Idle;
   if (heads_) return;

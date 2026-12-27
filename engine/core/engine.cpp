@@ -324,6 +324,7 @@ std::string Engine::command(const std::string& text) {
   }
   if (op == "measureLatency") { measureRoundTripLatency(); return ok().dump(); }
   if (op == "testTone") { d->testTone.store(c.value("enabled", true)); return ok().dump(); }
+  if (op == "monitorMono") { d->mono.store(c.value("on", false)); return ok().dump(); }
   if (op == "setMeterTap") { d->preMeter.store(c.value("preFader", false)); return ok().dump(); }
   if (op == "inputLevels") {  // {"peaks":[linear per hardware input channel since the last call]}
     json pk = json::array();

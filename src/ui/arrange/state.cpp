@@ -123,6 +123,9 @@ ArrangeState::ArrangeState(AppContext* c) : QObject(c), ctx(c), peaks(c->engine,
   connect(ctx->engine, &EngineBridge::polled, this, &ArrangeState::onPolled);
   connect(ctx, &AppContext::selectionChanged, this, &ArrangeState::armSelected);
   connect(this, &ArrangeState::flagsChanged, this, &ArrangeState::armSelected);
+  connect(ctx, &AppContext::selectionChanged, this, &ArrangeState::followSelection);
+  connect(this, &ArrangeState::flagsChanged, this, &ArrangeState::followSelection);
+  connect(ctx->doc, &Doc::gestureEnded, this, [this] { if (loopDue_) loopTo(); });
   connect(ctx->doc, &Doc::changed, this, &ArrangeState::armSelected);
   connect(this, &ArrangeState::viewChanged, this, [this] { if (adaptiveGrid) if (const double g = gridFor(pxQn); g != ctx->gridQn) { ctx->gridQn = g; emit flagsChanged(); } });
 }
@@ -558,7 +561,7 @@ void ArrangeState::bounceTracks(const ops::Ids& tracks) {
   struct Item { std::string track; json prj, r; QString out, name; double t0, t1; };
   auto items = std::make_shared<std::vector<Item>>();
   for (const json& t : jx::arr(p(), "tracks")) {
-    if (!tracks.contains(jx::q(t, "id")) || jx::arr(t, "clips").empty()) continue;
+    if (!tracks.contains(jx::q(t, "id")) || jx::arr(t, "clips").empty() || ops::isDisabled(t)) continue;
     double a = 1e18, b = 0;
     for (const json& c : jx::arr(t, "clips")) { a = std::min(a, ops::secStart(c, tm_)); b = std::max(b, ops::secStart(c, tm_) + ops::secLen(c, tm_)); }
     items->push_back({jx::s(t, "id"), isolate(p(), t, true), {}, freeName(mediaDir(), safeName(jx::q(t, "name")) + "-" + QString::fromStdString(newId("b")).right(6)), jx::q(t, "name"), a, b});
@@ -586,6 +589,7 @@ void ArrangeState::freeze(const QString& id, bool on, FreezeWhat w) {
   if (on) beforeRender();
   const json* t = Doc::track(p(), id.toStdString());
   if (!t) return;
+  if (on && ops::isDisabled(*t)) { emit message(tr("Enable the track first")); return; }
   const bool frozen = jx::at(jx::at(*t, "extra"), "frozen").is_object();
   if (!on) {
     if (frozen) { asked_ = true; ctx->doc->edit(tr("Unfreeze track"), [&](json& p) { ops::unfreeze(p, [&](const json& t) { return jx::q(t, "id") == id; }); }); asked_ = false; }
@@ -675,7 +679,7 @@ void ArrangeState::onPolled(const json& s) {
 }
 void ArrangeState::armSelected() {
   if (recording || (!instrumentFollows && !audioFollows)) return;
-  auto kind = [](const json& t) { const std::string k = jx::s(t, "kind", "AUDIO"); return ops::isFrozen(t) ? 0 : k == "INSTRUMENT" || k == "MIDI" ? 1 : k == "AUDIO" ? 2 : 0; };
+  auto kind = [](const json& t) { const std::string k = jx::s(t, "kind", "AUDIO"); return ops::isFrozen(t) || ops::isDisabled(t) ? 0 : k == "INSTRUMENT" || k == "MIDI" ? 1 : k == "AUDIO" ? 2 : 0; };
   bool any[3] = {};
   for (const json& t : jx::arr(p(), "tracks")) if (ctx->tracks.contains(jx::q(t, "id"))) any[kind(t)] = true;
   any[0] = false; any[1] &= instrumentFollows; any[2] &= audioFollows;
@@ -688,6 +692,27 @@ void ArrangeState::armSelected() {
       if ((jx::s(t, "monitor", "AUTO") == "ON") != on) t["monitor"] = on ? "ON" : "AUTO";
     }
   });
+}
+void ArrangeState::followSelection() {
+  const bool events = ctx->clips != followed_ && !ctx->clips.isEmpty(), span = range.valid() && (range.a != looped_.a || range.b != looped_.b);
+  followed_ = ctx->clips;
+  if (events && ctx->cursorFollows && !playing && !recording) {
+    double a = 1e18;
+    for (const json& t : jx::arr(p(), "tracks")) for (const json& c : jx::arr(t, "clips")) if (ctx->clips.contains(jx::q(c, "id"))) a = std::min(a, ops::q0(c, tm_));
+    if (a < 1e18) setCursor(a);
+  }
+  if (!loopFollows) { looped_ = {}; return; }
+  if (!events && !span) return;
+  loopDue_ = true;
+  QTimer::singleShot(0, this, [this] { if (loopDue_ && !ctx->doc->inGesture()) loopTo(); });  // not in the middle of a drag
+}
+void ArrangeState::loopTo() {
+  loopDue_ = false;
+  double a = 1e18, b = 0;
+  if (range.valid()) { a = range.a; b = range.b; looped_ = range; }
+  else for (const json& t : jx::arr(p(), "tracks")) for (const json& c : jx::arr(t, "clips")) if (ctx->clips.contains(jx::q(c, "id"))) { a = std::min(a, ops::q0(c, tm_)); b = std::max(b, ops::q1(c, tm_)); }
+  if (b <= a) return;
+  ctx->doc->quiet([&](json& p) { const json& l = jx::at(p, "loop"); const bool on = !l.is_object() || jx::b(l, "enabled", true); p["loop"] = {{"start", a}, {"end", b}, {"enabled", on}, {"timeBase", "BEATS"}}; });
 }
 void ArrangeState::stopAtMarker() {
   if (!playing && stopAt_ > 0 && std::abs(posSec - stopAt_) < 1e-3 && std::abs(ctx->cursorQn - posQn) > 1e-3) setCursor(posQn, false);  // it did: go on from there

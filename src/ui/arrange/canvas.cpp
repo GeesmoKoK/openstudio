@@ -201,7 +201,7 @@ void Canvas::paintEvent(QPaintEvent* e) {
 }
 
 void Canvas::drawClip(QPainter& g, const json& t, const json& k, const QRectF& r, bool layer, const QRect& ex) {
-  const bool sel = s->ctx->clips.contains(jx::q(k, "id")), muted = jx::b(k, "mute") || jx::b(t, "mute");
+  const bool sel = s->ctx->clips.contains(jx::q(k, "id")), muted = jx::b(k, "mute") || jx::b(t, "mute") || ops::isDisabled(t);
   QColor base = jx::argb(k) ? QColor::fromRgb(jx::argb(k)) : trackColor(t);
   if (!layer && jx::at(jx::at(k, "extra"), "fromLayer").is_number()) base = base.lighter(100 + 12 * (1 + jx::i(k["extra"], "fromLayer") % 4));  // comp parts keep a tint of their layer
   if (muted) base = QColor::fromHsv(base.hue(), base.saturation() / 5, base.value() * 2 / 3);

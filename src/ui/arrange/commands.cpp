@@ -128,6 +128,8 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("transport.barForward", "Transport", T("Forward one bar"), "Num++", [=] { s->setCursor(s->tm().barQn(s->tm().bar(R->at()) + 1)); });
   r.add("transport.loop", "Transport", T("Loop"), "Num+/", [=] { toggleRange(*R, "loop", QObject::tr("Loop")); }, [=] { const json& l = jx::at(d->p(), "loop"); return l.is_object() && jx::b(l, "enabled", true); });
   r.add("transport.loopSelection", "Transport", T("Loop the selection"), "Shift+P", [=] { timeRange(*R, "loop", QObject::tr("Loop range")); });
+  r.add("transport.loopFollows", "Transport", T("Loop follows the selection"), "Ctrl+Alt+P", [=] { s->loopFollows = !s->loopFollows; emit s->flagsChanged(); if (s->loopFollows && (s->range.valid() || !c->clips.isEmpty())) timeRange(*R, "loop", QObject::tr("Loop range")); }, [=] { return s->loopFollows; });
+  r.add("edit.cursorFollows", "Edit", T("Cursor goes to what is selected"), "", [=] { c->cursorFollows = !c->cursorFollows; emit s->flagsChanged(); }, [=] { return c->cursorFollows; });
   r.add("transport.toLoopStart", "Transport", T("Go to loop start"), "Num+1", [=] { const json& l = jx::at(d->p(), "loop"); if (l.is_object()) s->setCursor(jx::s(l, "timeBase", "TIME") == "BEATS" ? jx::d(l, "start") : s->tm().qn(jx::d(l, "start"))); });
   r.add("transport.toLoopEnd", "Transport", T("Go to loop end"), "Num+2", [=] { const json& l = jx::at(d->p(), "loop"); if (l.is_object()) s->setCursor(jx::s(l, "timeBase", "TIME") == "BEATS" ? jx::d(l, "end") : s->tm().qn(jx::d(l, "end"))); });
   r.add("transport.punch", "Transport", T("Punch in / out"), "I", [=] { toggleRange(*R, "punch", QObject::tr("Punch")); }, [=] { const json& l = jx::at(d->p(), "punch"); return l.is_object() && jx::b(l, "enabled", true); });
@@ -221,7 +223,7 @@ void registerArrangeCommands(ArrangeState* s) {
       const auto g = s->range;
       d->edit(QObject::tr("Delete range"), [&](json& p) {
         const TimeMap m(p);
-        for (json& t : jx::arr(p, "tracks")) if (g.tracks.contains(jx::q(t, "id"))) { if (cut) ops::cutRange(p, t, g.a, g.b, false, m); else ops::eraseRange(t, -1, g.a, g.b, m); }
+        for (json& t : jx::arr(p, "tracks")) if (g.tracks.contains(jx::q(t, "id"))) { if (cut || s->ripple) ops::cutRange(p, t, g.a, g.b, false, m); else ops::eraseRange(t, -1, g.a, g.b, m); }
         if (!s->ripple) return;
         const json before = p;
         for (json& t : jx::arr(p, "tracks")) if (g.tracks.contains(jx::q(t, "id"))) ops::rippleShift(t, -1, g.b, g.a - g.b, m);
@@ -595,6 +597,14 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("track.selectPrevious", "Track", T("Select previous track"), "Up", [=] { step(-1); });
   r.add("track.selectNext", "Track", T("Select next track"), "Down", [=] { step(1); });
   r.add("track.mute", "Track", T("Mute track"), "M", [=] { R->toggleTracks(QObject::tr("Mute"), "mute"); });
+  r.add("track.disable", "Track", T("Disable / enable track"), "", [=] {
+    Ids ids = c->tracks; ids.remove("master");
+    if (ids.isEmpty()) return;
+    bool off = false;
+    for (const json& t : jx::arr(d->p(), "tracks")) off |= ids.contains(jx::q(t, "id")) && !ops::isDisabled(t);
+    if (off) s->beforeRender();  // what the plug-ins are set to, before they go
+    d->edit(off ? QObject::tr("Disable track") : QObject::tr("Enable track"), [&](json& p) { ops::disableTracks(p, ids, off); });
+  });
   r.add("track.solo", "Track", T("Solo track"), "S", [=] { R->toggleTracks(QObject::tr("Solo"), "solo"); });
   r.add("track.arm", "Track", T("Record arm"), "Shift+R", [=] { R->toggleSources(QObject::tr("Record arm"), [](const json& t) { return jx::b(t, "recArm"); }, [](json& t, bool on) { t["recArm"] = on; }); });
   r.add("track.monitor", "Track", T("Input monitoring"), "U", [=] { R->toggleSources(QObject::tr("Monitoring"), [](const json& t) { return jx::s(t, "monitor", "AUTO") == "ON"; }, [](json& t, bool on) { t["monitor"] = on ? "ON" : "AUTO"; }); });

@@ -845,6 +845,12 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
     if (om.hwCh >= nOutCh || !out[om.hwCh]) continue;
     Node& nd = g.nodes[om.node];
     if (om.srcCh >= nd.outCh) continue;
+    if (mono.load(std::memory_order_relaxed) && (om.node == g.master || om.node == g.monitor) && nd.outCh >= 2) {  // only for listening: an export has an engine of its own
+      const bool hear = listenOn[0] && (listenReplace || om.node == g.monitor);
+      const float *a = hear ? g.listen[0].data() : nd.b[0], *b = hear ? g.listen[1].data() : nd.b[1];
+      for (int i = 0; i < n; ++i) out[om.hwCh][i] += .5f * (a[i] + b[i]);
+      continue;
+    }
     const float* s = (listenReplace && om.node == g.master) ? g.listen[std::min(om.srcCh, 1)].data()
                      : (om.node == g.monitor && listenOn[0]) ? g.listen[std::min(om.srcCh, 1)].data() : nd.b[om.srcCh];
     if (nd.route0 != 1 || nd.route1 != 1) for (int i = 0; i < n; ++i) out[om.hwCh][i] += s[i] * (nd.route0 + (nd.route1 - nd.route0) * float(i + 1) / float(n));
@@ -879,7 +885,7 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
     rollIdx += n * speed;
     position = mapPos(*this, rollIdx);
     // auto-stop at the range end (block accurate); ignored when playback started < 50 ms before it (ReaSet pre-roll race)
-    if (stopAtE > 0 && !loopOn && dir > 0 && pos0 < stopAtE - 0.05 * sr && position >= stopAtE) {
+    if (stopAtE > 0 && !(loopOn && stopAtE > loopS && stopAtE <= loopE) && dir > 0 && pos0 < stopAtE - 0.05 * sr && position >= stopAtE) {
       tstate = TState::Stopped; recording = false; panicPending = true; position = (double)stopAtE;
     }
   }

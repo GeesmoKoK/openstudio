@@ -176,10 +176,11 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     rt->panR.set((float)jv<double>(t, "panR", 0));
     rt->width.set((float)jv<double>(t, "width", 1));
     rt->trim.set((float)jv<double>(t, "trim", 1));
-    rt->mute.store(jv<bool>(t, "mute", false));
+    nd.off = nd.kind != Kind::Vca && nd.kind != Kind::Master && nd.kind != Kind::Monitor && jv<bool>(jo(t, "extra"), "disabled", false);
+    rt->mute.store(nd.off || jv<bool>(t, "mute", false));
     rt->solo.store(jv<bool>(t, "solo", false));
     rt->soloSafe.store(jv<bool>(t, "soloSafe", false));
-    bool arm = jv<bool>(t, "recArm", false);
+    bool arm = !nd.off && jv<bool>(t, "recArm", false);
     if (arm && rt->capture.channels() == 0) {  // first arm: allocate before the audio thread can see recArm
       double pre = jv<double>(jx(jo(P, "transport"), "preRecordSeconds"), "preRecordSeconds", 0);
       rt->capture.init(nd.nch, (size_t)(sr * (4 + pre)));
@@ -240,6 +241,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     }
     for (auto& v : ja(t, "vcaIds")) if (v.is_string() && idx.count(v.get<std::string>())) { int vi = idx[v.get<std::string>()]; nd.vcas.push_back(vi); edge(vi, i); }
     for (auto& s : ja(t, "sends")) {
+      if (nd.off) break;
       SendNode sn;
       std::string sid = js(s, "id");
       auto& srt = sends[nd.id + "/" + sid];
@@ -268,8 +270,9 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     // FX chain
     const json& fxc = jo(t, "fx");
     bool chainBypass = jv<bool>(fxc, "bypass", false);
+    if (nd.off) std::erase_if(fxs, [&](const auto& x) { return x.first.rfind(nd.id + "/", 0) == 0; });  // a disabled track lets go of its plug-ins
     for (auto& p : ja(fxc, "slots")) {
-      if (!jv<bool>(p, "enabled", true)) continue;
+      if (nd.off || !jv<bool>(p, "enabled", true)) continue;
       std::string fid = js(p, "id"), pid = js(p, "pluginId");
       std::string state = js(p, "stateBase64");
       auto& frt = fxs[nd.id + "/" + fid];
@@ -413,9 +416,9 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     std::vector<bool> laneOk;
     bool anyLaneSolo = false;
     for (auto& l : ja(t, "lanes")) anyLaneSolo |= jv<bool>(l, "solo", false);
-    for (auto& l : ja(t, "lanes")) laneOk.push_back(!jv<bool>(l, "muted", false) && (!anyLaneSolo || jv<bool>(l, "solo", false)));
+    for (auto& l : ja(t, "lanes")) laneOk.push_back(anyLaneSolo ? jv<bool>(l, "solo", false) : !jv<bool>(l, "muted", false));  // solo wins over mute
     for (auto& c : ja(t, "clips")) {
-      if (jv<bool>(c, "mute", false)) continue;
+      if (nd.off || jv<bool>(c, "mute", false)) continue;
       int lane = jv<int>(c, "lane", -1);
       if (lane >= 0 && lane < (int)laneOk.size() && !laneOk[lane]) continue;
       if (lane < 0 && anyLaneSolo) continue;  // auditioning a layer silences the main lane
@@ -567,7 +570,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     });
     // automation
     AutoMode tmode = autoModeOf(js(t, "automationMode", "READ"), AutoMode::Read);
-    json lanes = ja(t, "automation");
+    json lanes = nd.off ? json::array() : ja(t, "automation");
     if (tmode == AutoMode::Touch || tmode == AutoMode::Latch || tmode == AutoMode::Write)  // handled controls without a lane
       for (auto& [target, x] : nd.rt->touch)
         if (std::none_of(lanes.begin(), lanes.end(), [&](const json& l) { return js(l, "target") == target; })) lanes.push_back({{"target", target}, {"implicit", true}});

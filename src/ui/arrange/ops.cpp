@@ -330,6 +330,7 @@ void rippleShift(json& t, int lane, double from, double dq, const TimeMap& m, co
 }
 
 void removeClips(json& p, const Ids& ids, bool ripple, const TimeMap& m) {
+  if (ripple) dropTakes(p, ids, m);
   for (json& t : jx::arr(p, "tracks")) {
     struct Gap { int lane; double a, b; };
     std::vector<Gap> gaps;
@@ -630,26 +631,51 @@ int homeOf(const json& t, int lane) {
   if (!from.empty()) for (size_t i = 0; i < l.size(); ++i) if (jx::s(l[i], "id") == from) return int(i);
   return lane;
 }
-// What the layers hold from a to b, cut out of longer takes. Where a take of a layer waits in an extra one, it stands for
-// that stretch and the layer itself is left alone. With `copy` the track stays as it is.
-std::vector<Take> takes(const json& p, json& t, double a, double b, bool copy, const TimeMap& m, bool own = true, const std::function<bool(const json&)>& skip = {}) {
-  std::vector<Take> out;
-  std::map<int, std::vector<std::pair<double, double>>> covered;
-  for (const json& c : jx::arr(std::as_const(t), "clips")) {
+using Spans = std::vector<std::pair<double, double>>;
+Spans without(const Spans& in, double u, double v) {
+  Spans left;
+  for (const auto& [s, e] : in) { if (std::min(e, u) > s + 1e-6) left.push_back({s, std::min(e, u)}); if (e > std::max(s, v) + 1e-6) left.push_back({std::max(s, v), e}); }
+  return left;
+}
+struct Event { double a, b; bool mine; };  // on the main lane; mine: its takes are wanted
+std::vector<Event> eventsOf(const json& t, const TimeMap& m, const std::function<bool(const json&)>& mine) {
+  std::vector<Event> out;
+  for (const json& c : jx::arr(t, "clips")) if (jx::i(c, "lane", -1) < 0) out.push_back({q0(c, m), q1(c, m), mine(c)});
+  return out;
+}
+// What the layers hold from a to b, cut out of longer takes. A take that waits in an extra layer belongs to the event it
+// lies under most: it goes with that one only, and stands for its stretch of the layer, which is then left alone, except
+// where another wanted event has its own take there. With `copy` the track stays as it is.
+std::vector<Take> takes(const json& p, json& t, double a, double b, bool copy, const TimeMap& m, const std::vector<Event>& events, bool own = true, const std::function<bool(const json&)>& skip = {}) {
+  std::vector<Take> out, waiting;
+  std::map<int, Spans> covered;
+  std::map<size_t, Spans> parked;  // by index of the event: what is taken of it
+  const json& all = jx::arr(std::as_const(t), "clips");
+  for (size_t i = 0; i < all.size(); ++i) {
+    const json& c = all[i];
     const int lane = jx::i(c, "lane", -1), home = lane < 0 ? lane : homeOf(t, lane);
-    if (home != lane && q1(c, m) > a + 1e-6 && q0(c, m) < b - 1e-6) covered[home].push_back({q0(c, m), q1(c, m)});
+    const double x = std::max(a, q0(c, m)), y = std::min(b, q1(c, m));
+    if (home == lane) continue;
+    parked[i];
+    if (y <= x + 1e-6) continue;
+    const Event* owner = nullptr;
+    double most = 0;
+    for (const Event& e : events) if (const double o = std::min(e.b, q1(c, m)) - std::max(e.a, q0(c, m)); o > most + 1e-6 || (owner && !owner->mine && e.mine && o > most - 1e-6)) { most = std::max(most, o); owner = &e; }
+    if (owner && !owner->mine) continue;
+    parked[i] = {{x, y}};
+    Spans over{{x, y}};
+    for (const Event& e : events) if (e.mine && &e != owner) over = without(over, e.a, e.b);
+    for (const auto& s : over) covered[home].push_back(s);
   }
   json keep = json::array();
+  size_t index = 0;
   for (json& c : jx::arr(t, "clips")) {
     const int lane = jx::i(c, "lane", -1);
     const double x = std::max(a, q0(c, m)), y = std::min(b, q1(c, m));
-    std::vector<std::pair<double, double>> parts;
-    if (lane >= 0 && !jx::b(c, "locked") && y > x + 1e-6 && !(skip && skip(c))) parts.push_back({x, y});
-    if (const auto it = covered.find(lane); it != covered.end()) for (const auto& [u, v] : it->second) {
-      std::vector<std::pair<double, double>> left;
-      for (const auto& [s, e] : parts) { if (std::min(e, u) > s + 1e-6) left.push_back({s, std::min(e, u)}); if (e > std::max(s, v) + 1e-6) left.push_back({std::max(s, v), e}); }
-      parts = std::move(left);
-    }
+    Spans parts;
+    const auto wait = parked.find(index++);
+    if (lane >= 0 && !jx::b(c, "locked") && y > x + 1e-6 && !(skip && skip(c))) parts = wait != parked.end() ? wait->second : Spans{{x, y}};
+    if (const auto it = covered.find(lane); it != covered.end()) for (const auto& [u, v] : it->second) parts = without(parts, u, v);
     if (parts.empty()) { keep.push_back(std::move(c)); continue; }
     const int home = homeOf(t, lane);
     const json& names = jx::arr(std::as_const(t), "lanes");
@@ -660,12 +686,13 @@ std::vector<Take> takes(const json& p, json& t, double a, double b, bool copy, c
       json piece;
       if (e < q1(rest, m) - 1e-6) { json r = splitClip(rest, e, m); separate(p, r); piece = std::move(rest); rest = std::move(r); } else { piece = std::move(rest); rest = nullptr; }
       if (copy) { if (own) separate(p, piece); refreshIds(piece); }
-      out.push_back({home, name, std::move(piece)});
+      (wait != parked.end() ? waiting : out).push_back({home, name, std::move(piece)});
       if (rest.is_null()) break;
     }
     if (copy) keep.push_back(std::move(c)); else if (!rest.is_null()) keep.push_back(std::move(rest));
   }
   t["clips"] = std::move(keep);
+  for (Take& k : waiting) out.push_back(std::move(k));  // last, so that the others find their layer free
   return out;
 }
 // Into its layer when there is room, else into an extra one. Nothing that is there is touched.
@@ -679,11 +706,12 @@ void putTake(json& t, Take k, const TimeMap& m) {
   int at = free(k.home) ? k.home : -1;
   for (int i = 0; at < 0 && i < int(l.size()); ++i) if (jx::s(l[size_t(i)], "from") == id && free(i)) at = i;
   if (at < 0) {
-    const bool muted = jx::b(l[size_t(k.home)], "muted");
+    const bool muted = jx::b(l[size_t(k.home)], "muted"), alone = jx::b(l[size_t(k.home)], "solo");
     at = addLayer(t, jx::s(l[size_t(k.home)], "name") + " (moved)");
     json& made = t["lanes"][size_t(at)];
     made["from"] = id;
     made["muted"] = muted;
+    if (alone) made["solo"] = true;
   }
   k.clip["lane"] = at;
   jx::arr(t, "clips").push_back(std::move(k.clip));
@@ -692,7 +720,28 @@ void tidyTakes(json& t) {  // extra layers go when nothing waits in them any mor
   for (int i = int(jx::arr(t, "lanes").size()) - 1; i >= 0; --i)
     if (!jx::s(t["lanes"][size_t(i)], "from").empty() && std::none_of(jx::arr(t, "clips").begin(), jx::arr(t, "clips").end(), [&](const json& c) { return jx::i(c, "lane", -1) == i; })) removeLayer(t, i);
 }
+// What lies under a locked event stays with it.
+Spans lockedSpans(const json& t, const TimeMap& m) {
+  Spans out;
+  for (const json& c : jx::arr(t, "clips")) if (jx::b(c, "locked") && jx::i(c, "lane", -1) < 0) out.push_back({q0(c, m), q1(c, m)});
+  return out;
+}
+bool held(const Spans& locked, double q) { return std::any_of(locked.begin(), locked.end(), [&](const auto& s) { return q >= s.first - 1e-6 && q <= s.second + 1e-6; }); }
 }  // namespace
+
+void dropTakes(json& p, const Ids& ids, const TimeMap& m) {
+  const json before = p;
+  for (json& t : jx::arr(p, "tracks")) {
+    if (!layered(t)) continue;
+    const auto events = eventsOf(t, m, [&](const json& c) { return ids.contains(jx::q(c, "id")) && !jx::b(c, "locked"); });
+    for (const Event& e : events) if (e.mine) {
+      Spans rest{{e.a, e.b}};
+      for (const Event& o : events) if (!o.mine) rest = without(rest, o.a, o.b);  // what is under one that stays, stays
+      for (const auto& [a, b] : rest) takes(before, t, a, b, false, m, events);
+    }
+    tidyTakes(t);
+  }
+}
 
 json copyRange(const json& p, const Ids& tracks, double a, double b, const TimeMap& m, bool automation, bool keepShared, bool allLayers) {
   json r = {{"clips", json::array()}, {"auto", json::array()}, {"span", b - a}, {"range", true}};
@@ -714,7 +763,7 @@ json copyRange(const json& p, const Ids& tracks, double a, double b, const TimeM
     }
     if (!allLayers && layered(t)) {  // the takes under the events come along
       json copy = t;
-      for (Take& k : takes(p, copy, a, b, true, m, !keepShared)) r["clips"].push_back({{"t", at - first}, {"track", jx::s(t, "id")}, {"q", q0(k.clip, m) - a}, {"home", k.home}, {"layer", k.name}, {"clip", std::move(k.clip)}});
+      for (Take& k : takes(p, copy, a, b, true, m, eventsOf(t, m, [](const json&) { return true; }), !keepShared)) r["clips"].push_back({{"t", at - first}, {"track", jx::s(t, "id")}, {"q", q0(k.clip, m) - a}, {"home", k.home}, {"layer", k.name}, {"clip", std::move(k.clip)}});
     }
     if (!automation) continue;
     for (const json& l : jx::arr(t, "automation")) {
@@ -786,20 +835,25 @@ void makeRoom(json& p, const Ids& tracks, double at, double len, const TimeMap& 
   splitAt(p, all, at, m);
   for (json& t : jx::arr(p, "tracks")) {
     if (!tracks.contains(jx::q(t, "id"))) continue;
-    std::set<int> lanes;
-    for (const json& c : jx::arr(t, "clips")) lanes.insert(jx::i(c, "lane", -1));
-    for (int l : lanes) rippleShift(t, l, at, len, m);
-    const json& clips = jx::arr(std::as_const(t), "clips");
-    auto held = [&](double q) { return std::any_of(clips.begin(), clips.end(), [&](const json& c) { return jx::b(c, "locked") && jx::i(c, "lane", -1) < 0 && q >= q0(c, m) - 1e-6 && q <= q1(c, m) + 1e-6; }); };  // a locked event stays, and what is over it
+    const Spans locked = lockedSpans(t, m);  // a locked event stays, and what is over it
+    Spans audio;  // placed in seconds: across a change of tempo it keeps them, and so does what is over and under it
+    for (const json& c : jx::arr(t, "clips")) if (jx::i(c, "lane", -1) < 0 && !jx::b(c, "locked") && !beats(c, "TIME") && q0(c, m) >= at - 1e-6) audio.push_back({q0(c, m), q1(c, m)});
+    std::sort(audio.begin(), audio.end());
+    auto later = [&](double q) {
+      for (auto it = audio.rbegin(); it != audio.rend(); ++it) if (q >= it->first - 1e-6 && q <= it->second + 1e-6) return m.qn(m.sec(q) - m.sec(it->first) + m.sec(it->first + len));
+      return q + len;
+    };
+    for (json& c : jx::arr(t, "clips")) if (!jx::b(c, "locked") && q0(c, m) >= at - 1e-6) setStart(c, jx::i(c, "lane", -1) < 0 ? q0(c, m) + len : later(q0(c, m)), m);
     for (json& l : jx::arr(t, "automation")) {
       json end;  // a point right at the place both ends what is before and begins what is after
       for (json& pt : jx::arr(l, "points")) {
         const double q = laneQ(l, jx::d(pt, "time"), m);
-        if (q < at - 1e-6 || held(q)) continue;
+        if (q < at - 1e-6 || held(locked, q)) continue;
         if (q < at + 1e-6) end = pt;
-        pt["time"] = laneT(l, q + len, m);
+        pt["time"] = laneT(l, later(q), m);
       }
       if (!end.is_null()) { json& a = l["points"]; a.insert(std::find_if(a.begin(), a.end(), [&](const json& x) { return jx::d(x, "time") > jx::d(end, "time") + kEps; }), end); }
+      if (l.contains("points")) std::stable_sort(l["points"].begin(), l["points"].end(), [](const json& x, const json& y) { return jx::d(x, "time") < jx::d(y, "time"); });
     }
   }
 }
@@ -816,7 +870,7 @@ void follow(const json& before, json& p, bool autos, const Copies& copies) {
     was[jx::q(c, "id")] = w;
   }
   // Audio is placed in seconds: across a change of tempo it keeps its seconds, and so does what is over and under it.
-  struct Move { std::string from, to; double a, b, d; bool sec, copy; };
+  struct Move { std::string from, to; double a, b, d; bool sec, copy; std::set<QString> events; };
   const auto moved = [&](const Move& v, double q) { return v.sec ? m.qn(std::max(0.0, m.sec(q) + v.d)) : q + v.d; };
   std::vector<Move> moves;
   for (const json& t : jx::arr(std::as_const(p), "tracks")) for (const json& c : jx::arr(t, "clips")) {
@@ -827,14 +881,14 @@ void follow(const json& before, json& p, bool autos, const Copies& copies) {
     const double d = q0(c, m) - w->second.a;
     if (id == old && w->second.track == jx::s(t, "id") && std::abs(d) < 1e-6) continue;
     const bool sec = !beats(c, "TIME");
-    moves.push_back({w->second.track, jx::s(t, "id"), w->second.a, w->second.b, sec ? secStart(c, m) - m.sec(w->second.a) : d, sec, id != old});
+    moves.push_back({w->second.track, jx::s(t, "id"), w->second.a, w->second.b, sec ? secStart(c, m) - m.sec(w->second.a) : d, sec, id != old, {old}});
   }
   // neighbours that went the same way are one piece, so that nothing is cut between them
   std::sort(moves.begin(), moves.end(), [](const Move& x, const Move& y) { return std::tie(x.from, x.to, x.copy, x.a) < std::tie(y.from, y.to, y.copy, y.a); });
   std::vector<Move> pieces;
   for (const Move& v : moves) {
     auto hit = std::find_if(pieces.begin(), pieces.end(), [&](const Move& k) { return k.from == v.from && k.to == v.to && k.copy == v.copy && k.sec == v.sec && std::abs(k.d - v.d) < 1e-6 && v.a <= k.b + 1e-6; });
-    if (hit != pieces.end()) hit->b = std::max(hit->b, v.b); else pieces.push_back(v);
+    if (hit != pieces.end()) { hit->b = std::max(hit->b, v.b); hit->events.insert(v.events.begin(), v.events.end()); } else pieces.push_back(v);
   }
   if (autos) {
     struct Lift { std::string to, target; double a, b; json points; };
@@ -863,10 +917,14 @@ void follow(const json& before, json& p, bool autos, const Copies& copies) {
   }
   std::vector<std::pair<std::string, Take>> under;
   std::set<std::string> touched;
+  std::set<QString> here;
+  for (const json& t : jx::arr(std::as_const(p), "tracks")) for (const json& c : jx::arr(t, "clips")) here.insert(jx::q(c, "id"));
   for (const Move& v : pieces) {
     json* t = Doc::track(p, v.from);
     if (!t || !layered(*Doc::track(before, v.from))) continue;
-    for (Take& k : takes(p, *t, v.a, v.b, v.copy, m, true, [&](const json& c) {  // one that was moved itself is where it should be
+    std::vector<Event> events;  // where they were, without those that are gone
+    for (const json& c : jx::arr(*Doc::track(before, v.from), "clips")) if (const QString id = jx::q(c, "id"); jx::i(c, "lane", -1) < 0 && here.count(id)) events.push_back({q0(c, m), q1(c, m), v.events.count(id) > 0});
+    for (Take& k : takes(p, *t, v.a, v.b, v.copy, m, events, true, [&](const json& c) {  // one that was moved itself is where it should be
            const auto w = was.find(jx::q(c, "id"));
            return w != was.end() && (w->second.track != v.from || std::abs(w->second.a - q0(c, m)) > 1e-6);
          })) {
@@ -880,7 +938,18 @@ void follow(const json& before, json& p, bool autos, const Copies& copies) {
 }
 
 void moveRange(json& p, const Ids& tracks, double a, double b, double d, bool copy, bool autos, const TimeMap& m) {
-  const json cb = copyRange(p, tracks, a, b, m, autos, !copy);  // moved parts stay linked
+  json cb = copyRange(p, tracks, a, b, m, autos, !copy);  // moved parts stay linked
+  if (!copy) {  // locked events stay, with what is over and under them
+    std::map<std::string, Spans> locked;
+    for (const json& t : jx::arr(std::as_const(p), "tracks")) locked[jx::s(t, "id")] = lockedSpans(t, m);
+    eraseIf(cb["clips"], [&](const json& e) {
+      if (jx::b(e["clip"], "locked")) return true;
+      const auto& l = locked[jx::s(e, "track")];
+      return e.contains("home") && std::any_of(l.begin(), l.end(), [&](const auto& s) { return a + jx::d(e, "q") < s.second - 1e-6 && a + jx::d(e, "q") + q1(e["clip"], m) - q0(e["clip"], m) > s.first + 1e-6; });
+    });
+    for (json& e : cb["auto"]) eraseIf(e["points"], [&](const json& pt) { return held(locked[jx::s(e, "track")], a + jx::d(pt, "time")); });
+    eraseIf(cb["auto"], [](const json& e) { return e["points"].empty(); });
+  }
   for (json& t : jx::arr(p, "tracks")) if (tracks.contains(jx::q(t, "id"))) {
     if (!copy) cutRange(p, t, a, b, autos, m);
     eraseRange(t, -1, a + d, b + d, m);
@@ -889,9 +958,15 @@ void moveRange(json& p, const Ids& tracks, double a, double b, double d, bool co
   for (json& t : jx::arr(p, "tracks")) if (tracks.contains(jx::q(t, "id"))) tidyTakes(t);
 }
 void cutRange(const json& p, json& t, double a, double b, bool autos, const TimeMap& m) {
+  const Spans locked = lockedSpans(t, m);
+  if (layered(t)) {
+    Spans rest{{a, b}};
+    for (const auto& [x, y] : locked) rest = without(rest, x, y);
+    const auto events = eventsOf(t, m, [](const json& c) { return !jx::b(c, "locked"); });
+    for (const auto& [x, y] : rest) takes(p, t, x, y, false, m, events);
+  }
   eraseRange(t, -1, a, b, m);
-  if (layered(t)) takes(p, t, a, b, false, m);
-  if (autos) for (json& l : jx::arr(t, "automation")) eraseAuto(l, laneT(l, a, m), laneT(l, b, m));
+  if (autos) for (json& l : jx::arr(t, "automation")) eraseIf(jx::arr(l, "points"), [&](const json& pt) { const double q = laneQ(l, jx::d(pt, "time"), m); return q >= a - kEps && q < b - kEps && !held(locked, q); });
 }
 
 bool insertsOff(const json& p) {
@@ -956,6 +1031,25 @@ void retimeImpl(json& p, const TimeMap& from, const std::function<double(double)
 }  // namespace
 void retime(json& p, const TimeMap& from, const std::function<double(double)>& map) { retimeImpl(p, from, map, false); }
 
+bool isDisabled(const json& t) { return jx::b(jx::at(t, "extra"), "disabled"); }
+void disableTracks(json& p, const Ids& tracks, bool off) {
+  Ids all;
+  for (const QString& id : tracks) for (const QString& k : subtree(p, id)) all.insert(k);
+  for (json& t : jx::arr(p, "tracks")) {
+    if (!all.contains(jx::q(t, "id")) || jx::s(t, "kind") == "VCA") continue;
+    if (!off) { if (t.contains("extra")) t["extra"].erase("disabled"); continue; }
+    jx::obj(t, "extra")["disabled"] = true;
+    if (jx::b(t, "recArm")) t["recArm"] = false;
+    if (jx::s(t, "monitor", "AUTO") == "ON") t["monitor"] = "AUTO";
+  }
+}
+void soloLayer(json& t, int lane) {
+  json& l = jx::arr(t, "lanes");
+  if (lane < 0 || lane >= int(l.size())) return;
+  const bool on = !jx::b(l[size_t(lane)], "solo");
+  const int home = homeOf(t, lane);
+  for (int i = 0; i < int(l.size()); ++i) if (on && homeOf(t, i) == home) l[size_t(i)]["solo"] = true; else l[size_t(i)].erase("solo");  // with the takes that wait for it
+}
 bool isFrozen(const json& t) { return jx::at(jx::at(t, "extra"), "frozen").is_object(); }
 json unfreeze(json& t) {
   if (!isFrozen(t)) return nullptr;
