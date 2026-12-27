@@ -1,6 +1,7 @@
 #include "score.h"
 
 #include <QBuffer>
+#include <functional>
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainterPath>
@@ -54,7 +55,7 @@ ScoreHead spell(int pitch, int f) {
 }
 int clefBottom(int c) { static const int b[5] = {30, 18, 24, 22, 30}; return b[std::clamp(c, 0, 4)]; }
 
-Score engrave(const json& p, const json& m, double origin, double start, double end) {
+Score engrave(const json& p, const json& m, double origin, double start, double end, double pass) {
   Score sc;
   const json& nt = jo(m, "notation");
   const double grid = std::max(.125, jv(nt, "displayQuantizeQn", .25));
@@ -64,9 +65,10 @@ Score engrave(const json& p, const json& m, double origin, double start, double 
   std::vector<N> all;
   int lo = 127, hi = 0;
   const json& notes = ja(m, "notes");
-  for (size_t i = 0; i < notes.size(); ++i) {
-    if (jv(notes[i], "muted", false)) continue;
-    const double t = origin + jv(notes[i], "startQn", 0.0), a = std::round(t / grid) * grid, b = std::max(a + grid, std::round((t + jv(notes[i], "lengthQn", .25)) / grid) * grid);
+  const int passes = pass > 0 ? std::clamp(int(std::ceil((end - origin) / pass - kEps)), 1, 4096) : 1;
+  for (int r = 0; r < passes; ++r) for (size_t i = 0; i < notes.size(); ++i) {
+    if (jv(notes[i], "muted", false) || (pass > 0 && jv(notes[i], "startQn", 0.0) >= pass)) continue;
+    const double t = origin + r * std::max(0.0, pass) + jv(notes[i], "startQn", 0.0), a = std::round(t / grid) * grid, b = std::max(a + grid, std::round((t + jv(notes[i], "lengthQn", .25)) / grid) * grid);
     if (a < start - kEps || a >= end - kEps) continue;
     const int pitch = std::clamp(jv(notes[i], "pitch", 60) + shift, 0, 127);
     all.push_back({a, std::min(b, end), pitch, noteId(notes[i], i)});
@@ -211,18 +213,30 @@ class ScoreView : public View {
   double draw(QPainter& g, double wide, double y, const std::function<double(double, double)>& place) {
     const json *m = s_->source(), *c = s_->clipJson();
     const double cs = clipStartQn(s_->ctx, *c), ce = cs + clipLengthQn(s_->ctx, *c), u = sp_;
-    const Score sc = engrave(s_->p(), *m, s_->origin(), cs, ce);
+    const Score sc = engrave(s_->p(), *m, s_->origin(), cs, ce, jv(*c, "loopSource", false) ? std::max(1e-3, jv(*m, "lengthQn", 4.0)) : 0);
     if (sc.measures.empty()) return y;
     const double left = 34, right = wide - 14, gap = 6 * u, sysH = sc.staves == 2 ? 4 * u * 2 + gap + 9 * u : 4 * u + 9 * u;
     // measure widths from their densest staff
     auto width1 = [&](const ScoreMeasure& me) { size_t n = 1; for (auto& s0 : me.staff) n = std::max(n, s0.size()); return std::max(7 * u, double(n) * 3.1 * u + 2 * u); };
+    // a change of key: the signs of the old one that no longer hold are taken back, then come those of the new one
+    auto keySigns = [&](size_t k, bool head) {
+      std::vector<std::pair<int, int>> v;  // letter, sign
+      const int f = sc.measures[k].fifths, was = k ? sc.measures[k - 1].fifths : f;
+      if (sc.staves == 1 && sc.clef[0] == 4) return v;
+      auto each = [](int x, const std::function<void(int, int)>& fn) { for (int n = 0; n < std::min(7, std::abs(x)); ++n) fn(kSharps[x > 0 ? n : 6 - n], x > 0 ? 1 : -1); };
+      if (f != was) each(was, [&](int l, int a) { if (keyAlter(l, f) != a) v.push_back({l, 0}); });
+      if (f != was || head) each(f, [&](int l, int a) { v.push_back({l, a}); });
+      return v;
+    };
+    auto newMetre = [&](size_t k) { return !k || sc.measures[k].bar.num != sc.measures[k - 1].bar.num || sc.measures[k].bar.den != sc.measures[k - 1].bar.den; };
+    auto room = [&](size_t k) { const size_t n = keySigns(k, false).size(); return n ? (n * .95 + .6) * u : 0; };
     size_t i = 0;
     while (i < sc.measures.size()) {
-      const int f0 = sc.measures[i].fifths;
-      const double head = 4.2 * u + std::abs(f0) * .95 * u + (i == 0 ? 2.4 * u : 0) + u;
+      const auto signs = keySigns(i, true);
+      const double head = 4.2 * u + signs.size() * .95 * u + (newMetre(i) ? 2.4 * u : 0) + u;
       size_t j = i;
       double need = 0;
-      while (j < sc.measures.size() && (j == i || need + width1(sc.measures[j]) < right - left - head)) need += width1(sc.measures[j++]);
+      while (j < sc.measures.size() && (j == i || need + width1(sc.measures[j]) + room(j) < right - left - head)) { need += width1(sc.measures[j]) + (j == i ? 0 : room(j)); ++j; }
       const double stretch = j == sc.measures.size() ? std::min(1.6, (right - left - head) / need) : (right - left - head) / need;
       const double lineEnd = left + head + need * stretch;
       if (place) y = place(y, sysH);
@@ -233,29 +247,32 @@ class ScoreView : public View {
         g.setPen(QPen(ink(), .9));
         for (int l = 0; l < 5; ++l) g.drawLine(QPointF(left, bottom - l * u), QPointF(lineEnd, bottom - l * u));
         drawClef(g, clef, left + 1.7 * u, bottom);
-        double x = left + 4 * u;
-        if (clef != 4) for (int k = 0; k < std::abs(f0); ++k) {
-          const int letter = kSharps[f0 > 0 ? k : 6 - k];
-          int step = letter;
-          const int top = clefBottom(clef) + (f0 > 0 ? 9 : 7);
-          while (step + 7 <= top) step += 7;
-          drawAccidental(g, f0 > 0 ? 1 : -1, x, Y(step));
-          x += .95 * u;
-        }
-        if (i == 0) {
+        auto drawKey = [&](const std::vector<std::pair<int, int>>& v, double x) {
+          for (const auto& [letter, a] : v) {
+            int step = letter;
+            const int top = clefBottom(clef) + (a > 0 || (!a && v.back().second >= 0) ? 9 : 7);
+            while (step + 7 <= top) step += 7;
+            drawAccidental(g, a, x, Y(step));
+            x += .95 * u;
+          }
+          return x;
+        };
+        const double x = drawKey(signs, left + 4 * u);
+        if (newMetre(i)) {
           QFont f("serif"); f.setPixelSize(int(2.4 * u)); f.setBold(true); g.setFont(f); g.setPen(ink());
-          g.drawText(QRectF(x, bottom - 4 * u, 2 * u, 2 * u), Qt::AlignCenter, QString::number(sc.measures[0].bar.num));
-          g.drawText(QRectF(x, bottom - 2 * u, 2 * u, 2 * u), Qt::AlignCenter, QString::number(sc.measures[0].bar.den));
+          g.drawText(QRectF(x, bottom - 4 * u, 2 * u, 2 * u), Qt::AlignCenter, QString::number(sc.measures[i].bar.num));
+          g.drawText(QRectF(x, bottom - 2 * u, 2 * u, 2 * u), Qt::AlignCenter, QString::number(sc.measures[i].bar.den));
         }
         double mx = left + head;
         std::map<std::string, QPointF> tieFrom;  // note id -> right side of the previous head
         for (size_t k = i; k < j; ++k) {
           const ScoreMeasure& me = sc.measures[k];
           const double w = width1(me) * stretch;
-          if (k > 0 && k == i ? false : k > i && me.bar.num * 100 + me.bar.den != sc.measures[k - 1].bar.num * 100 + sc.measures[k - 1].bar.den) {
+          if (k > i && newMetre(k)) {
             QFont f("serif"); f.setPixelSize(int(1.6 * u)); g.setFont(f); g.setPen(ink()); g.drawText(QPointF(mx, bottom - 5 * u), QString("%1/%2").arg(me.bar.num).arg(me.bar.den));
           }
           if (st == 0) { QFont f = font(); f.setPixelSize(9); g.setFont(f); g.setPen(QColor(0x90, 0x80, 0x68)); g.drawText(QPointF(mx - 2, bottom - 4 * u - 6), QString::number(me.bar.index + 1)); }
+          if (k > i) { drawKey(keySigns(k, false), mx + .9 * u); mx += room(k) * stretch; }
           measure(g, me, st, clef, bottom, mx, w, tieFrom);
           slots_.push_back({QRectF(mx, bottom - 7 * u, w, 10 * u), me.bar.qn, me.bar.len, clef, bottom, me.fifths});
           mx += w;

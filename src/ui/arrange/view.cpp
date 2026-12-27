@@ -114,6 +114,11 @@ ArrangeView::ArrangeView(ArrangeState* st, QWidget* parent) : QWidget(parent), s
   connect(vbar, &QScrollBar::valueChanged, this, [this](int y) { if (!syncing_) s->scrollTo(s->x0, y); });
   connect(s, &ArrangeState::ticked, this, [this] {
     if (!s->follow || !s->playing || canvas->dragging()) return;
+    if (s->followMode) {
+      const double left = std::max(0.0, s->posQn - canvas->width() * (s->followMode == 1 ? .5 : .08) / s->pxQn);
+      if (std::abs(left - s->x0) * s->pxQn >= .5) s->scrollTo(left, s->y0);
+      return;
+    }
     const double x = s->x(s->posQn);
     if (x > canvas->width() * .9 || x < 0) s->scrollTo(s->posQn - canvas->width() * .08 / s->pxQn, s->y0);
   });

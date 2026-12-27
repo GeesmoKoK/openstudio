@@ -143,6 +143,28 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("edit.cursorFollows", "Edit", T("Cursor goes to what is selected"), "", [=] { c->cursorFollows = !c->cursorFollows; emit s->flagsChanged(); }, [=] { return c->cursorFollows; });
   r.add("transport.toLoopStart", "Transport", T("Go to loop start"), "Num+1", [=] { const json& l = jx::at(d->p(), "loop"); if (l.is_object()) s->setCursor(jx::s(l, "timeBase", "TIME") == "BEATS" ? jx::d(l, "start") : s->tm().qn(jx::d(l, "start"))); });
   r.add("transport.toLoopEnd", "Transport", T("Go to loop end"), "Num+2", [=] { const json& l = jx::at(d->p(), "loop"); if (l.is_object()) s->setCursor(jx::s(l, "timeBase", "TIME") == "BEATS" ? jx::d(l, "end") : s->tm().qn(jx::d(l, "end"))); });
+  auto loopEnds = [=] {  // equal when there is none
+    const json& l = jx::at(d->p(), "loop");
+    if (!l.is_object()) return std::pair{0.0, 0.0};
+    const bool beats = jx::s(l, "timeBase", "TIME") == "BEATS";
+    const double a = jx::d(l, "start"), b = jx::d(l, "end");
+    return beats ? std::pair{a, b} : std::pair{s->tm().qn(a), s->tm().qn(b)};
+  };
+  auto setLoop = [=](const QString& name, double a, double b) { d->edit(name, [&](json& p) { const bool on = !jx::at(p, "loop").is_object() || jx::b(p["loop"], "enabled", true); p["loop"] = {{"start", a}, {"end", b}, {"enabled", on}, {"timeBase", "BEATS"}}; }); };
+  auto length = [=](double a, double b, double at) { return b > a ? b - a : 4 * s->tm().sig(at).barLen(); };
+  r.add("transport.setLoopStart", "Transport", T("Set loop start"), "", [=] { const double q = R->at(); const auto [a, b] = loopEnds(); setLoop(QObject::tr("Loop start"), q, b > q + 1e-6 ? b : q + length(a, b, q)); });
+  r.add("transport.setLoopEnd", "Transport", T("Set loop end"), "", [=] {
+    const double q = R->at();
+    if (q <= 1e-6) { emit s->message(QObject::tr("The loop cannot end at the start of the session")); return; }
+    const auto [a, b] = loopEnds();
+    setLoop(QObject::tr("Loop end"), b > a && a < q - 1e-6 ? a : std::max(0.0, q - length(a, b, q)), q);
+  });
+  for (const bool on : {false, true}) r.add(on ? "transport.loopForward" : "transport.loopBack", "Transport", on ? T("Shift loop forward") : T("Shift loop back"), "", [=] {
+    const auto [a, b] = loopEnds();
+    if (b <= a) { emit s->message(QObject::tr("There is no loop")); return; }
+    const double by = on ? b - a : -std::min(a, b - a);
+    if (by) setLoop(QObject::tr("Shift loop"), a + by, b + by);
+  });
   r.add("transport.punch", "Transport", T("Punch in / out"), "I", [=] { toggleRange(*R, "punch", QObject::tr("Punch")); }, [=] { const json& l = jx::at(d->p(), "punch"); return l.is_object() && jx::b(l, "enabled", true); });
   r.add("transport.punchSelection", "Transport", T("Punch the selection"), "", [=] { timeRange(*R, "punch", QObject::tr("Punch range")); });
   r.add("transport.metronome", "Transport", T("Metronome"), "C", [=] { d->edit(QObject::tr("Metronome"), [](json& p) { json& t = jx::obj(p, "transport"); t["metronome"] = !jx::b(t, "metronome"); }); },
@@ -155,6 +177,8 @@ void registerArrangeCommands(ArrangeState* s) {
     bool ok; const int n = QInputDialog::getInt(win(), QObject::tr("Pre-roll"), QObject::tr("Bars played before recording starts"), std::max(1, jx::i(jx::at(d->p(), "transport"), "preRollLength", 2)), 1, 32, 1, &ok);
     if (ok) d->edit(QObject::tr("Pre-roll"), [&](json& p) { json& t = jx::obj(p, "transport"); t["preRollLength"] = t["preRollBars"] = n; });
   });
+  for (const auto& [id, title, mode] : {std::tuple{"transport.follow.turn", "Follow by turning the page", 0}, {"transport.follow.centre", "Follow with the playhead in the middle", 1}, {"transport.follow.left", "Follow with the playhead at the left", 2}})
+    r.add(id, "Transport", T(title), "", [=, mode = mode] { s->followMode = mode; s->follow = true; QSettings().setValue("edit/followMode", mode); emit s->flagsChanged(); }, [=, mode = mode] { return s->followMode == mode; });
   r.add("transport.follow", "Transport", T("Follow the playhead"), "F", [=] { s->follow = !s->follow; emit s->flagsChanged(); }, [=] { return s->follow; });
   // Metronome state lives in the document; the engine takes it as a command.
   auto sent = std::make_shared<int>(0);

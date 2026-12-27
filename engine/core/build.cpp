@@ -226,6 +226,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
   for (int i = 0; i < N; ++i) {
     const json& t = *tj[i];
     Node& nd = nodes[i];
+    nd.cue = jv<bool>(jo(t, "extra"), "cue", false);
     if (nd.kind == Kind::Vca) { nd.outTarget = -1; }
     else if (i == masterI || i == monitorI) {
       nd.outTarget = -2;

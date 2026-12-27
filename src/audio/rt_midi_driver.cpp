@@ -37,6 +37,7 @@ class RtMidiDriver : public sonora::IMidiDriver {
 
   bool openOutput(const std::string& id) override {
     std::lock_guard<std::mutex> l(mx_);
+    tried_.erase(id);
     return out(id) != nullptr;
   }
 
@@ -80,9 +81,13 @@ class RtMidiDriver : public sonora::IMidiDriver {
     return -1;
   }
 
+  std::map<std::string, std::chrono::steady_clock::time_point> tried_;
   RtMidiOut* out(const std::string& id) {  // opened on first use; mx_ held
     auto it = outs_.find(id);
     if (it != outs_.end()) return it->second.get();
+    const auto now = std::chrono::steady_clock::now();
+    if (auto t = tried_.find(id); t != tried_.end() && now - t->second < std::chrono::seconds(1)) return nullptr;  // a clock sends dozens a second
+    tried_[id] = now;
     try {
       auto o = std::make_unique<RtMidiOut>();
       o->setErrorCallback(onError);

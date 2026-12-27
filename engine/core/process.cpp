@@ -209,8 +209,9 @@ void Engine::Impl::doSends(Graph& g, Node& nd, int point, int n) {
       const float *l = nd.b[c0], *r = nd.b[c0 + 1];
       for (int i = 0; i < n; ++i) { sp[0][i] = (l[i] * ll + r[i] * lr) * gl * g0; sp[1][i] = (l[i] * rl + r[i] * rr) * gr * g0; }
     }
-    if (!s.sidechain && (nd.rt->route0 != 1 || nd.rt->route1 != 1) && !(s.target >= 0 && passes(g, s.target)))
-      for (int c = 0; c < och; ++c) for (int i = 0; i < n; ++i) sp[c][i] *= nd.rt->route0 + (nd.rt->route1 - nd.rt->route0) * float(i + 1) / float(n);
+    const float r0 = point < 2 ? nd.rt->pre0 : nd.rt->route0, r1 = point < 2 ? nd.rt->pre1 : nd.rt->route1;
+    if (!s.sidechain && (r0 != 1 || r1 != 1) && !(s.target >= 0 && (g.nodes[s.target].cue || passes(g, s.target))))
+      for (int c = 0; c < och; ++c) for (int i = 0; i < n; ++i) sp[c][i] *= r0 + (r1 - r0) * float(i + 1) / float(n);
     if (!s.sidechain && s.pdc.delay > 0) { s.pdc.nch = och; s.pdc.process(sp, n); }
     for (int c = 0; c < och; ++c) {
       if (dst) {
@@ -404,6 +405,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
             midiPush(mi, MidiEvent{0, (uint8_t)(0x80 | c), (uint8_t)note, 0, nullptr, 0});
           }
       std::memset(rt.activeNotes, 0, sizeof(rt.activeNotes));
+      std::memset(rt.clipNotes, 0, sizeof(rt.clipNotes));
     }
     bool replace = recording && armed && (nd.recMode == 4 || nd.recMode == 5);
     if (rolling && !nd.midi.empty() && !replace) {
@@ -417,12 +419,29 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
           while (lo < hi) { size_t m = (lo + hi) / 2; if ((double)nd.midi[m].t < t0) lo = m + 1; else hi = m; }
           nd.midiCursor = lo;
         }
+        const bool jump = rt.midiGen != gen || std::fabs(t0 - rt.midiT) > 1.0;
+        if (dir > 0 && (jump || nd.midiNextT < -1e17)) {  // started, moved, gone round the loop, or edited meanwhile
+          uint8_t vel[16][128] = {};  // ponytail: reads every earlier event, on the audio thread; keep the held notes per bar if songs get that long
+          for (size_t e = 0; e < nd.midiCursor; ++e) if (const MidiEv& x = nd.midi[e]; (x.st & 0xE0) == 0x80) vel[x.st & 15][x.d1 & 127] = (x.st & 0xF0) == 0x90 ? x.d2 : 0;
+          const bool sound = jump && chase.load(std::memory_order_relaxed);
+          for (int c = 0; c < 16; ++c) for (int p = 0; p < 128; ++p) {
+            uint64_t& on = rt.clipNotes[c][p >> 6];
+            const uint64_t bit = 1ull << (p & 63);
+            if ((on & bit) && (jump || !vel[c][p])) { pushEv(a, (uint8_t)(0x80 | c), (uint8_t)p, 64, false); on &= ~bit; }
+            if (vel[c][p] && sound) { pushEv(a, (uint8_t)(0x90 | c), (uint8_t)p, vel[c][p], false); on |= bit; }
+          }
+        }
         while (nd.midiCursor < nd.midi.size() && (double)nd.midi[nd.midiCursor].t < t1) {
           const MidiEv& e = nd.midi[nd.midiCursor++];
           int fr = a + (int)((e.t - t0) / speed);
           pushEv((uint32_t)std::clamp(fr, a, b - 1), e.st, e.d1, e.d2, false);
+          if ((e.st & 0xE0) != 0x80) continue;
+          uint64_t& on = rt.clipNotes[e.st & 15][(e.d1 & 127) >> 6];
+          const uint64_t bit = 1ull << (e.d1 & 63);
+          if ((e.st & 0xF0) == 0x90 && e.d2) on |= bit; else on &= ~bit;
         }
-        nd.midiNextT = t1;
+        nd.midiNextT = rt.midiT = t1;
+        rt.midiGen = gen;
         a = b;
       }
     }
@@ -440,8 +459,9 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
         }
         uint32_t fr = (uint32_t)m.ts;  // frame offset computed at block start
         pushEv(fr, m.b[0], m.len > 1 ? m.b[1] : 0, m.len > 2 ? m.b[2] : 0, true);
-        if (recording && armed && rolling && midiRec.size() < midiRec.capacity() - 1)
-          midiRec.push(MidiRecMsg{&rt, posArr[std::min<int>((int)fr, n - 1)], rtFrames + (int64_t)fr, {m.b[0], m.b[1], m.b[2]}});
+        const bool counting = tstate == TState::CountIn;
+        if (recording && armed && (rolling || counting) && midiRec.size() < midiRec.capacity() - 1)
+          midiRec.push(MidiRecMsg{&rt, counting ? std::min(countInEnd, countInPos + fr) : posArr[std::min<int>((int)fr, n - 1)], rtFrames + (int64_t)fr, {m.b[0], m.b[1], m.b[2]}, counting, gen});
       }
     }
     for (int e = 0; e < nd.midiInN; ++e) midiPush(mi, nd.midiIn[e]);
@@ -640,45 +660,40 @@ void Engine::Impl::midiClockBlock(Graph& g, int n) {
     MidiOutMsg m{{b0, b1, b2}, (uint8_t)len, blockNs + (int64_t)(frame * 1e9 / sr)};
     midiOut.push(m);
   };
-  if (clockOut.load(std::memory_order_relaxed)) {
-    if (rolling && !wasRolling) {
-      double q = g.tempo.qnAt(posArr[0] / sr);
-      int spp = (int)std::max(0.0, std::floor(q * 4));
-      send(0, 0xF2, spp & 127, (spp >> 7) & 127, 3);
-      send(0, q <= 1e-9 ? 0xFA : 0xFB, 0, 0, 1);
-      lastClockQn = std::ceil(q * 24) / 24 - 1.0 / 24;
-    }
-    if (!rolling && wasRolling) send(0, 0xFC, 0, 0, 1);
-    if (rolling) {
-      double q0 = g.tempo.qnAt(posArr[0] / sr), q1 = g.tempo.qnAt((posArr[n - 1] + speed) / sr);
-      if (q0 < lastClockQn - 1e-6 || q0 - lastClockQn > 1) lastClockQn = std::ceil(q0 * 24) / 24 - 1.0 / 24;
-      for (double t = lastClockQn + 1.0 / 24; t < q1; t += 1.0 / 24) {
-        int fr = (int)((g.tempo.secondsAt(t) * sr - posArr[0]) / speed);
-        send(std::clamp(fr, 0, n - 1), 0xF8, 0, 0, 1);
+  const bool clock = clockOut.load(std::memory_order_relaxed), code = mtcOut.load(std::memory_order_relaxed);
+  if (clock && !rolling && wasRolling) send(0, 0xFC, 0, 0, 1);
+  for (int a = 0, b; rolling && dir > 0 && (clock || code) && a < n; a = b) {  // one stretch without a jump
+    for (b = a + 1; b < n && posArr[b] >= posArr[b - 1]; ++b) {}
+    const double p0 = posArr[a];
+    double p1 = posArr[b - 1] + speed;
+    if (loopOn && loopE > loopS && pos0 < loopE && p0 < loopE) p1 = std::min(p1, (double)loopE);
+    const bool start = !wasRolling && a == 0, jump = start || std::fabs(p0 - clockPos) > 1;
+    if (clock) {
+      const double q0 = g.tempo.qnAt(p0 / sr), q1 = g.tempo.qnAt(p1 / sr);
+      if (start) {  // from the next sixteenth on: the position is sent in those, and the first clock falls on it
+        const int spp = std::clamp((int)std::ceil(q0 * 4 - 1e-6), 0, 16383);
+        send(0, 0xF2, spp & 127, (spp >> 7) & 127, 3);
+        send(0, spp ? 0xFB : 0xFA, 0, 0, 1);
+        lastClockQn = spp / 4.0 - 1.0 / 24;
+      } else if (jump && loopOn && p0 < clockPos && clockPos >= loopE - 1) lastClockQn -= g.tempo.qnAt(loopE / sr) - g.tempo.qnAt(loopS / sr);  // round the loop: the count goes on
+      if (q0 < lastClockQn - .3 || q0 - lastClockQn > 1) lastClockQn = std::ceil(q0 * 24) / 24 - 1.0 / 24;
+      for (double t = lastClockQn + 1.0 / 24; t < q1 - 1e-9; t += 1.0 / 24) {
+        send(std::clamp(a + (int)((g.tempo.secondsAt(t) * sr - p0) / speed), a, b - 1), 0xF8, 0, 0, 1);
         lastClockQn = t;
       }
     }
-  }
-  if (mtcOut.load(std::memory_order_relaxed) && rolling) {
-    int fps = mtcFps.load();
-    double qfDur = sr / (fps * 4.0);
-    double p0 = posArr[0];
-    if (mtcNext < p0 - 2 * qfDur || mtcNext > p0 + 2 * qfDur + n) { mtcNext = std::ceil(p0 / qfDur) * qfDur; mtcQf = 0; }
-    while (mtcNext < p0 + n * speed) {
-      double secs = mtcNext / sr;
-      int fr = (int)(secs * fps) % fps, s = (int)secs % 60, m = (int)(secs / 60) % 60, h = (int)(secs / 3600) % 24;
-      int rate = fps == 24 ? 0 : fps == 25 ? 1 : fps == 30 ? 3 : 2;
-      int v = 0;
-      switch (mtcQf) {
-        case 0: v = fr & 15; break; case 1: v = fr >> 4; break;
-        case 2: v = s & 15; break; case 3: v = s >> 4; break;
-        case 4: v = m & 15; break; case 5: v = m >> 4; break;
-        case 6: v = h & 15; break; default: v = (h >> 4) | (rate << 1); break;
+    if (code) {  // eight pieces, a quarter frame apart, tell the frame on which the first was sent
+      const int fps = mtcFps.load(), rate = fps == 24 ? 0 : fps == 25 ? 1 : fps == 30 ? 3 : 2;
+      const double frame = sr / fps;
+      auto due = [&] { return (mtcFrame + mtcQf * .25) * frame; };
+      if (jump || due() < p0 - frame || due() > p0 + 2 * frame) { mtcFrame = (int64_t)std::ceil(p0 / frame - 1e-6); mtcQf = 0; }
+      for (; due() < p1; mtcFrame += mtcQf == 7 ? 2 : 0, mtcQf = (mtcQf + 1) & 7) {
+        const int fr = (int)(mtcFrame % fps), s = (int)(mtcFrame / fps % 60), m = (int)(mtcFrame / fps / 60 % 60), h = (int)(mtcFrame / fps / 3600 % 24);
+        const int v[8] = {fr & 15, fr >> 4, s & 15, s >> 4, m & 15, m >> 4, h & 15, (h >> 4) | (rate << 1)};
+        send(std::clamp(a + (int)((due() - p0) / speed), a, b - 1), 0xF1, (uint8_t)((mtcQf << 4) | v[mtcQf]), 0, 2);
       }
-      send(std::clamp((int)((mtcNext - p0) / speed), 0, n - 1), 0xF1, (uint8_t)((mtcQf << 4) | v), 0, 2);
-      mtcQf = (mtcQf + 1) & 7;
-      mtcNext += qfDur;
     }
+    clockPos = p1;
   }
   wasRolling = rolling;
 }
@@ -737,6 +752,7 @@ void Engine::Impl::recordBlock(Graph& g, const float* const* in, int nIn, int n)
         e.b = nd.recMode == 1 ? 1 : nd.recMode == 2 ? 2 : 0;  // OUTPUT / OUTPUT_LATENCY_COMP: no device latency
         if (channel) { const Node& s = g.nodes[nd.srcNode]; const int live = liveSource(g, nd.srcNode); e.b = 3 + live; e.c = s.outTarget == -2 && nd.srcNode != g.master ? std::max(s.outLatency, g.masterLatency) : s.outLatency; }  // late by the plug-ins before it; by the device too when someone is playing
         e.abs = rtFrames + i;
+        e.v = gen;
         recEvents.push(e);
         rt.recActive = true;
         if (pre > 0) {  // flush pre-record buffer first
@@ -856,15 +872,16 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
   bool anySolo = false;
   for (int k = 0; k < N; ++k) {
     TrackRT& r = *g.nodes[k].rt;
-    if (r.solo.load(std::memory_order_relaxed) && r.soloMode.load(std::memory_order_relaxed) == 0 && g.nodes[k].kind != Kind::Master) {
-      soloSet[k / 64] |= 1ull << (k % 64);
-      anySolo = true;
-    }
+    bool on = r.solo.load(std::memory_order_relaxed) && r.soloMode.load(std::memory_order_relaxed) == 0 && g.nodes[k].kind != Kind::Master;
+    for (int v : g.nodes[k].vcas) on |= soloSet[v / 64] >> (v % 64) & 1;  // a VCA comes before what it controls
+    if (!on) continue;
+    soloSet[k / 64] |= 1ull << (k % 64);
+    anySolo |= g.nodes[k].kind != Kind::Vca;  // one that controls nothing silences nothing
   }
   for (int k = 0; k < N; ++k) {
     Node& nd = g.nodes[k];
     bool a = true;
-    if (anySolo && nd.kind != Kind::Master && nd.kind != Kind::Monitor && nd.kind != Kind::Vca) {
+    if (anySolo && nd.kind != Kind::Master && nd.kind != Kind::Monitor && nd.kind != Kind::Vca && !nd.cue) {
       a = (soloSet[k / 64] >> (k % 64) & 1) || nd.rt->soloSafe.load(std::memory_order_relaxed);
       for (int w = 0; w < W && !a; ++w) a = (nd.anc[w] & soloSet[w]) || (nd.desc[w] & soloSet[w]);
     }
@@ -879,11 +896,13 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
     if (anySolo && g.audible[k]) for (auto& f : nd.fx) if (f.sidechainSrc >= 0 && !g.audible[f.sidechainSrc] && !f.rt->bypass.load(std::memory_order_relaxed)) g.audible[f.sidechainSrc] = 2;
     if (anySolo && g.audible[k] && nd.inKind == 4 && nd.srcNode >= 0 && !g.audible[nd.srcNode]) g.audible[nd.srcNode] = 2;  // heard through the track that takes it in
     const float to = g.audible[k] == 1 ? 1.f : g.soloDim > 0 || g.audible[k] ? g.soloDim : nd.rt->route1;  // on its way to silence it stays as it was
-    nd.rt->route0 = nd.rt->wasAudible || g.soloDim > 0 ? nd.rt->route1 : to;
+    nd.rt->route0 = rtFrames && nd.rt->wasHeard ? nd.rt->route1 : to;  // at the very start (an export) there is nothing to fade from
     nd.rt->route1 = to;
-    nd.rt->wasAudible = g.audible[k];
+    nd.rt->wasHeard = g.audible[k] || g.soloDim > 0;
+    const float pre = g.audible[k] == 1 ? 1.f : g.soloDim;
+    nd.rt->pre0 = rtFrames ? nd.rt->pre1 : pre;
+    nd.rt->pre1 = pre;
   }
-  // VCA solo/mute handled through VCA gain (mute); VCA solo ponytail: not propagated
 
   for (auto& nd : g.nodes) {
     int ch = std::max(nd.nch, nd.outCh);

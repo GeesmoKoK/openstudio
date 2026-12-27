@@ -42,6 +42,7 @@ std::string Engine::Impl::renderImpl(const json& req, std::function<void(double)
 
   Engine off;
   off.d->offline = true;
+  off.d->chase.store(chase.load());
   off.d->root = root;
   off.d->routing = json::object();
   off.prepare(sr, 1024, 0, 2);

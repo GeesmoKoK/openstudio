@@ -557,6 +557,8 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
   check(mi, QObject::tr("Send MIDI clock, start and stop"), "midi/clock", true);
   check(mi, QObject::tr("Send MIDI time code"), "midi/mtc", false);
   combo(mi, QObject::tr("Time code frame rate"), "midi/fps", {{"24", 24}, {"25", 25}, {"30", 30}}, 25);
+  check(mi, QObject::tr("Play notes that began before the playback position"), "midi/chase", true);
+  check(mi, QObject::tr("Keep notes played during the count-in"), "midi/keepCountIn", false);
 
   auto* g = page(QObject::tr("General"));
   check(g, QObject::tr("Show the start page when the program opens"), "startPage", true);
@@ -568,6 +570,7 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
 
   auto* e = page(QObject::tr("Editing"));
   check(e, QObject::tr("Follow the playhead"), "edit/follow", true);
+  combo(e, QObject::tr("While following"), "edit/followMode", {{QObject::tr("Turn the page"), 0}, {QObject::tr("Playhead in the middle"), 1}, {QObject::tr("Playhead at the left"), 2}}, 0);
   check(e, QObject::tr("Crossfade overlapping audio events"), "edit/autoCrossfade", true);
   check(e, QObject::tr("Automation follows events"), "edit/automationFollows", true);
   check(e, QObject::tr("Loop follows the selection"), "edit/loopFollows", false);

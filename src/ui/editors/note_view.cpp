@@ -626,7 +626,7 @@ class NoteView : public View {
       s_->ctx->doc->edit("Drum map", [&](json& j) {
         json k = x;
         json& all = arr(j, "drumMaps");
-        const auto same = std::find_if(all.begin(), all.end(), [&](json y) { y.erase("id"); return y == x; });  // the song has it already
+        const auto same = std::find_if(all.begin(), all.end(), [&](json y) { y.erase("id"); for (auto& e : arr(y, "entries")) e.erase("mute"); return y == x; });  // the song has it already; muted rows are the song's own
         if (same != all.end()) k = *same; else { k["id"] = newId("drm"); all.push_back(k); }
         (*Doc::track(j, tid))["drumMapId"] = k["id"];
       });

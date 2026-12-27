@@ -82,8 +82,16 @@ void Engine::Impl::recordDrain(bool final) {
           if (!rf->w) post({{"type", "EngineError"}, {"code", "record"}, {"message", err}});
           else post({{"type", "RecordStarted"}, {"trackId", rt->id}, {"path", rf->path}});
         } else {
-          auto& v = midiTakes[rt];  // drop what was played before the take opened (pre-roll, punch gap)
+          auto& v = midiTakes[rt];  // drop what was played before the take opened (pre-roll, punch gap), but a key still down belongs to it
+          std::map<int, MidiRecMsg> down;
+          for (const MidiRecMsg& x : v) {
+            if (x.abs >= ev.abs || x.gen != (uint32_t)ev.v || (x.b[0] & 0xE0) != 0x80) continue;
+            const int key = (x.b[0] & 15) << 8 | x.b[1];
+            if ((x.b[0] & 0xF0) == 0x90 && x.b[2]) { down[key] = x; continue; }
+            if (auto it = down.find(key); it != down.end()) { if (it->second.early) rf->countIn.push_back({it->second, x.t}); down.erase(it); }
+          }
           v.erase(std::remove_if(v.begin(), v.end(), [&](const MidiRecMsg& x) { return x.abs < ev.abs; }), v.end());
+          for (auto& [key, x] : down) { if (x.early) rf->early[key] = x.t; x.t = ev.t; x.abs = ev.abs; v.insert(v.begin(), x); }
           post({{"type", "RecordStarted"}, {"trackId", rt->id}, {"path", ""}});
         }
       } else if (ev.type == RtEvent::RecStop && rf) {
@@ -101,6 +109,11 @@ void Engine::Impl::recordDrain(bool final) {
           auto qn = [&](double t) { return g ? g->tempo.qnAt(t / sr) : t / sr * 2; };
           double q0 = qn(rf->startT);
           auto& msgs = midiTakes[rt];
+          auto put = [&](int key, const std::pair<double, int>& n, double end) {
+            const double a = qn(n.first) - q0, b = qn(end) - q0;
+            notes.push_back({{"pitch", key & 127}, {"velocity", n.second}, {"startQn", a}, {"lengthQn", std::max(1e-3, b - a)}, {"channel", key >> 8}});
+            if (auto it = rf->early.find(key); it != rf->early.end()) { notes.back()["early"] = q0 - qn(it->second); rf->early.erase(it); }  // how long before the downbeat it was played
+          };
           for (auto& x : msgs) {
             if (x.abs < rf->startAbs || x.abs >= ev.abs) continue;  // belongs to another pass
             double t = x.t; int st = x.b[0], d1 = x.b[1], d2 = x.b[2];
@@ -110,13 +123,15 @@ void Engine::Impl::recordDrain(bool final) {
             else if (type == 0x80 || type == 0x90) {
               auto it = on.find(key);
               if (it == on.end()) continue;
-              double a = qn(it->second.first) - q0, b = qn(t) - q0;
-              notes.push_back({{"pitch", d1}, {"velocity", it->second.second}, {"startQn", a}, {"lengthQn", std::max(1e-3, b - a)}, {"channel", c}});
+              put(key, it->second, t);
               on.erase(it);
             } else if (type == 0xB0) evs.push_back({{"kind", "CC"}, {"positionQn", qn(t) - q0}, {"channel", c}, {"data1", d1}, {"value", d2}});
             else if (type == 0xE0) evs.push_back({{"kind", "PITCH_BEND"}, {"positionQn", qn(t) - q0}, {"channel", c}, {"value", (d2 << 7 | d1) - 8192}});
           }
-          post({{"type", "MidiRecorded"}, {"trackId", rt->id}, {"startSeconds", rf->startT / sr}, {"startQn", q0}, {"notes", notes}, {"events", evs}, {"take", rf->take}});
+          for (const auto& [key, n] : on) put(key, n, rf->startT + (double)(ev.abs - rf->startAbs));  // still down at the end of the take
+          json before = json::array();
+          for (const auto& [x, end] : rf->countIn) before.push_back({{"pitch", x.b[1]}, {"velocity", x.b[2]}, {"startQn", qn(x.t) - q0}, {"lengthQn", std::max(1e-3, qn(end) - qn(x.t))}, {"channel", x.b[0] & 15}});
+          post({{"type", "MidiRecorded"}, {"trackId", rt->id}, {"startSeconds", rf->startT / sr}, {"startQn", q0}, {"notes", notes}, {"countIn", before}, {"events", evs}, {"take", rf->take}});
           msgs.erase(std::remove_if(msgs.begin(), msgs.end(), [&](const MidiRecMsg& x) { return x.abs < ev.abs; }), msgs.end());
         }
         rf.reset();

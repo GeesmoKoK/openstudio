@@ -61,6 +61,8 @@ class ArrangeState : public QObject {
 
   // edit modes
   bool ripple = false, autoCrossfade = true, autoFollow = true, instrumentFollows = false, audioFollows = false, loopFollows = false, relativeSnap = false, snapEvents = false, snapMarkers = false, adaptiveGrid = false;
+  int followMode = 0;  // 0 turns the page, 1 keeps the playhead in the middle, 2 at the left
+  bool keepCountIn = false;  // notes played during the count-in stay in the recording
   bool follow = true, rulerSeconds = false, tracksToLayers = true;
   double quantStrength = 1, swing = 0, fadeMs = 20;
   enum Shape { Free, Line, Curve, Sine, Triangle, Saw, Square };
@@ -123,6 +125,7 @@ class ArrangeState : public QObject {
 
   std::vector<std::string> missingMedia() const;       // sources of the pool whose file is not there
   int locateMissing(const QString& folder);            // looks for them by name, subfolders included; how many it found
+  void poolAudio(const QString& file);  // into the pool, without an event
   void loadSound(const QString& trackId, const QString& fxId, int pad, const QString& file);
   void addPlugin(const QString& pluginId, const QString& name, bool instrument, const QString& format, const QString& trackId);
   // Creates (id empty) or edits a chord, key, signature or lyric from what the user typed; renames markers and sections.

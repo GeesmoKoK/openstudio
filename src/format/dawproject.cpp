@@ -393,6 +393,7 @@ struct Outp {
 
   void channel(Xml& e, const json& tr, const QString& role) {
     const std::string id = jstr(tr, "id");
+    if (const std::string in = jstr(jobj(tr, "input"), "kind"); in == "TRACK" || in == "MIDI_DEVICE" || in == "AUDIO_HW" || jobj(tr, "input").contains("midiChannel")) warn.add("Track inputs are not written");
     Xml& c = e.add("Channel", {{"audioChannels", "2"}, {"role", role}, {"solo", jbool(tr, "solo") ? "true" : "false"}, {"id", channelId[id]}});
     const std::string k = jstr(jobj(tr, "output"), "kind", "PARENT"), par = jstr(tr, "parentId");
     if (role != "master") {

@@ -61,7 +61,8 @@ struct TrackRT {
   std::map<std::string, std::unique_ptr<TouchRT>> touch;  // by target; control thread only, the graph keeps pointers
   Smoother gainSm, panSm, panRSm, widthSm, muteSm;
   float route0 = 1, route1 = 1;   // gain of what it sends on over this block; 0 while it only keys a sidechain (audio thread)
-  uint8_t wasAudible = 1;
+  float pre0 = 1, pre1 = 1;       // the same for its sends before the fader, which the fader cannot silence
+  uint8_t wasHeard = 1;
   Meter meter;
   PlayRing ring;
   SpscAudioRing capture;     // record capture (audio thread -> record thread)
@@ -71,6 +72,9 @@ struct TrackRT {
   bool recActive = false;    // audio thread
   double lastRecPos = -1;    // audio thread: last captured timeline position (loop wrap on a block boundary)
   uint64_t activeNotes[16][2] = {};  // note-on bitmap per channel (audio thread)
+  uint64_t clipNotes[16][2] = {};    // those started by a part, before transposing (audio thread)
+  double midiT = -1e18;              // where its parts were played up to, across graphs, and in which run (audio thread)
+  uint32_t midiGen = 0;
 };
 
 struct FxRT {
@@ -183,6 +187,7 @@ struct Node {
   int midiChannelMask = 0;
   int midiTranspose = 0, midiRemapCh = -1;  // extra.* fields
   bool mpe = false;
+  bool cue = false;               // a headphone mix: solo leaves it alone
   int recMode = 0;                // model RecMode ordinal
   int panMode = 0;                // model PanMode: BALANCE, STEREO, DUAL, BINAURAL, MONO
   std::vector<FxNode> fx;

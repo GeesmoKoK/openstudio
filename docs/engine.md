@@ -51,6 +51,9 @@ fxLoad{enabled} (-> `{loads:{effect id: share of the block time}}`, measured onl
 setStopAt{seconds,enabled} (auto-stop at a position, unless it is inside an active loop; block accurate; ignored if playback started <50 ms before it)
 render{request} (relative outputPath -> project root, parent dirs created) freeze{trackId,outputPath,startSeconds,endSeconds} importAudio{src,dst} peaks{audio,peaks} listProcessors{params?} (params:true adds each processor's ParamInfo).
 `project.extra.mixer.dimSolo` with `dimSoloDb` (-12): what is not soloed is turned down instead of muted, once per path; renders ignore it.
+Solo on a VCA solos its members. Tracks with `extra.cue` and the sends to them are left out of solo.
+`setChase{enabled}`: notes that began before the position sound on play, seek and loop wrap (on by default).
+`MidiRecorded` has `countIn` (notes played and released in the count-in, before 0) and, on a note held into the take, `early` (qn before its start).
 Param paths: `<trackId>/<target>` with targets above plus solo soloSafe recArm phaseInvert.
 
 ## pollEvents()

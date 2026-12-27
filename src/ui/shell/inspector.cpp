@@ -2,6 +2,10 @@
 #include "ui/mixer/plugin_editor.h"
 #include <QDropEvent>
 #include <QTimer>
+#include <QApplication>
+#include <QHBoxLayout>
+#include <QPointer>
+#include <QSettings>
 #include <algorithm>
 #include <QMimeData>
 #include <QCheckBox>
@@ -17,6 +21,7 @@
 #include <QSlider>
 #include <QVBoxLayout>
 #include <cmath>
+#include "ui/mixer/controls.h"
 #include "ui/mixer/mixer_ops.h"
 #include "shell.h"
 #include "sonora/processor_registry.h"
@@ -40,10 +45,40 @@ class Inspector : public QScrollArea {
     setMinimumWidth(210);
     connect(s->ctx, &AppContext::selectionChanged, this, [this] { build(); });
     connect(s->ctx->doc, &Doc::changed, this, [this] { if (key() != key_) build(); else for (auto& f : refresh_) f(); });
+    connect(s->ctx->engine, &EngineBridge::polled, this, [this](const json& e) {
+      if (!meter_ || !meter_->isVisible()) return;
+      const json& all = jx::at(e, "meters");
+      if (const auto it = all.find(trackId_); it != all.end()) meter_->feed(*it);
+    });
     build();
   }
 
  private:
+  QPointer<ui::Meter> meter_;
+  json faderBase_;  // the session when the fader was taken: grouped channels keep their distance to it
+  void buildFader(QFormLayout* f, const std::string& id, const std::string& kind) {
+    auto* row = new QHBoxLayout;
+    auto *fader = new ui::Fader;
+    meter_ = new ui::Meter;
+    fader->setObjectName("inspectorFader"); meter_->setObjectName("inspectorMeter");
+    fader->setFixedSize(40, 180); meter_->setFixedSize(20, 180);
+    meter_->setVisible(kind != "VCA");
+    row->addStretch(); row->addWidget(fader); row->addWidget(meter_); row->addStretch();
+    f->addRow(row);
+    auto touch = [this, id](bool on) {
+      const json* t = Doc::track(p(), id);
+      const std::string m = t ? jx::s(*t, "automationMode", "READ") : "READ";
+      if (m == "TOUCH" || m == "LATCH" || m == "WRITE" || m == "TRIM") s_->ctx->engine->command({{"op", "touch"}, {"trackId", id}, {"target", "volume"}, {"touching", on}});
+    };
+    fader->pressed = [this, touch] { faderBase_ = p(); touch(true); };
+    fader->changed = [this, id](double g) {
+      if (faderBase_.is_null()) faderBase_ = p();
+      const bool link = !(QApplication::keyboardModifiers() & Qt::AltModifier);  // Alt suspends the group
+      s_->ctx->doc->edit(tr("Volume"), [&](json& j) { mix::setValue(j, faderBase_, id, "volume", g, link); }, "mix.volume." + QString::fromStdString(id));
+    };
+    fader->done = [this, touch] { touch(false); faderBase_ = nullptr; s_->ctx->doc->endMerge(); };
+    refresh_.push_back([this, fader, id] { if (const json* t = Doc::track(p(), id)) fader->setGain(jx::d(*t, "volume", 1)); });
+  }
   QTimer settle_;
   QString turning_;  // merge key of the value being turned
 
@@ -177,6 +212,8 @@ class Inspector : public QScrollArea {
       f->addRow(tr("Colour"), c);
     }
     number(f, tr("Volume"), -100, 6, 1, .5, " dB", [=] { return toDb(jx::d(cur(), "volume", 1)); }, [this](double d) { editTrack(tr("Volume"), [&](json& k) { k["volume"] = fromDb(d); }, "ivol"); });
+    check(f, tr("Show the fader"), [] { return QSettings().value("inspector/fader", false).toBool(); }, [this](bool on) { QSettings().setValue("inspector/fader", on); build(); });
+    if (QSettings().value("inspector/fader", false).toBool()) buildFader(f, id, kind);
     number(f, tr("Pan"), -100, 100, 0, 5, "", [=] { return jx::d(cur(), "pan") * 100; }, [this](double d) { editTrack(tr("Pan"), [&](json& k) { k["pan"] = d / 100; }, "ipan"); });
     if (kind == "AUDIO" || kind == "INSTRUMENT" || kind == "MIDI") {
       if (!jx::at(jx::at(t, "extra"), "frozen").is_object()) combo(f, tr("Input"), s_->inputChoices(kind, trackId_), [=] { return ops::inputCode(cur()); }, [this](const QString& d) { editTrack(tr("Input"), [&](json& k) { ops::setInput(k, d); }); });

@@ -226,6 +226,14 @@ class Browser : public QWidget {
       m.exec(place->mapToGlobal(QPoint(0, place->height())));
     });
     connect(tree_, &QTreeView::doubleClicked, this, [this](const QModelIndex& i) { if (!fs_->isDir(i)) use(fs_->filePath(i)); });
+    for (QAbstractItemView* view : {static_cast<QAbstractItemView*>(tree_), static_cast<QAbstractItemView*>(found_)}) {
+      view->setContextMenuPolicy(Qt::CustomContextMenu);
+      connect(view, &QWidget::customContextMenuRequested, this, [this, view](const QPoint& at) {
+        const QTreeWidgetItem* hit = view == found_ ? found_->itemAt(at) : nullptr;
+        const QModelIndex i = view == tree_ ? tree_->indexAt(at) : QModelIndex();
+        fileMenu(hit ? hit->toolTip(0) : i.isValid() ? fs_->filePath(i) : QString(), view->viewport()->mapToGlobal(at));
+      });
+    }
     s_->ctx->folderAt = [me = QPointer(this)](QPoint at) -> QString {
       if (!me || !me->tree_->isVisible()) return {};
       const QPoint in = me->tree_->viewport()->mapFromGlobal(at);
@@ -304,6 +312,67 @@ class Browser : public QWidget {
 
  private:
   void drop(const std::string& id) { s_->ctx->doc->edit(tr("Remove from the pool"), [&](json& p) { json& l = jx::arr(jx::obj(p, "pool"), "sources"); for (size_t i = 0; i < l.size(); ++i) if (jx::s(l[i], "id") == id) { l.erase(l.begin() + i); break; } }); }
+  // The menu of a file or folder; an empty path is the space below them, in the folder shown.
+  void fileMenu(const QString& path, QPoint at) {
+    const QFileInfo f(path.isEmpty() ? dir_ : path);
+    const QString in = f.isDir() ? f.absoluteFilePath() : f.absolutePath();
+    auto* m = new QMenu(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    m->setObjectName("fileMenu");
+    m->addAction(tr("New folder..."), this, [this, in] {
+      bool ok; const QString n = fileName(QInputDialog::getText(this, tr("New folder"), tr("Name"), QLineEdit::Normal, {}, &ok));
+      if (ok && !n.isEmpty() && !QDir(in).mkdir(n)) QMessageBox::warning(this, tr("New folder"), tr("%1 could not be made. There may be one with that name.").arg(n));
+    });
+    if (!path.isEmpty()) {
+      m->addAction(tr("Rename..."), this, [this, f] { renameFile(f); });
+      m->addAction(tr("Move to the trash..."), this, [this, f] { trashFile(f); });
+    }
+    m->addAction(tr("Show in folder"), this, [f, path] { QDesktopServices::openUrl(QUrl::fromLocalFile(path.isEmpty() ? f.absoluteFilePath() : f.absolutePath())); });
+    if (!path.isEmpty() && f.isFile() && QDir::match(kAudio, f.fileName())) m->addAction(tr("Import to the pool"), this, [this, f] { s_->poolAudio(f.absoluteFilePath()); });
+    m->addSeparator();
+    if (!path.isEmpty() && f.isDir()) m->addAction(tr("Open as the top folder"), this, [this, in] { go(in); });
+    m->addAction(tr("Go up"), this, [this] { QDir d(dir_); if (d.cdUp()) go(d.absolutePath()); })->setEnabled(!QDir(dir_).isRoot());
+    m->popup(at);
+  }
+  static QString fileName(QString n) {
+    for (QChar& c : n) if (c.unicode() < 32 || QStringLiteral("/\\:*?\"<>|").contains(c)) c = '-';
+    n = n.trimmed();
+    return n.startsWith('.') ? QString() : n;
+  }
+  std::vector<std::string> usedIn(const QFileInfo& f) const {  // sources of the session that are this file or lie in this folder
+    std::vector<std::string> v;
+    const QString path = f.absoluteFilePath();
+    for (const json& x : jx::arr(jx::at(p(), "pool"), "sources")) if (const QString a = QFileInfo(s_->absPath(jx::s(x, "path"))).absoluteFilePath(); a == path || (f.isDir() && a.startsWith(path + '/'))) v.push_back(jx::s(x, "id"));
+    return v;
+  }
+  bool holdsSession(const QFileInfo& f) {  // a folder that cannot go away under the open session
+    const QString path = f.absoluteFilePath() + '/', media = QFileInfo(s_->mediaDir()).absoluteFilePath() + '/', root = jx::q(p(), "root") + '/';
+    if (!f.isDir() || (usedIn(f).empty() && !media.startsWith(path) && !root.startsWith(path))) return false;
+    QMessageBox::warning(this, f.fileName(), tr("Files of the open session are in this folder. It was left as it is."));
+    return true;
+  }
+  void renameFile(const QFileInfo& f) {
+    if (holdsSession(f)) return;
+    const bool dir = f.isDir();
+    const QString was = dir ? f.fileName() : f.completeBaseName();
+    bool ok; const QString n = fileName(QInputDialog::getText(this, tr("Rename"), tr("Name"), QLineEdit::Normal, was, &ok));
+    if (!ok || n.isEmpty() || n == was) return;
+    if (const auto ids = usedIn(f); !ids.empty()) {
+      renameMedia(ids[0], f.absoluteFilePath(), n);
+      emit s_->message(tr("The session uses this file, so the one with the old name stays too"));
+    } else if (const QString to = f.absolutePath() + '/' + n + (dir || f.suffix().isEmpty() ? QString() : '.' + f.suffix()); QFileInfo::exists(to) || !QFile::rename(f.absoluteFilePath(), to))
+      QMessageBox::warning(this, tr("Rename"), QFileInfo::exists(to) ? tr("%1 already exists.").arg(QFileInfo(to).fileName()) : tr("%1 could not be renamed.").arg(f.fileName()));
+    search();
+  }
+  void trashFile(const QFileInfo& f) {
+    if (holdsSession(f)) return;
+    const QString path = QDir::toNativeSeparators(f.absoluteFilePath());
+    if (QMessageBox::question(this, tr("Move to the trash"), (usedIn(f).empty() ? QString() : tr("Events of this session use this file and will be silent. ")) + (f.isDir() ? tr("Move the folder %1 and everything in it to the trash?") : tr("Move %1 to the trash?")).arg(path), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    if (!QFile::moveToTrash(f.absoluteFilePath())) QMessageBox::warning(this, tr("Move to the trash"), tr("%1 could not be moved to the trash. Nothing was changed.").arg(path));
+    else emit s_->message(tr("%1 is in the trash").arg(f.fileName()));
+    search();
+  }
+  const json& p() const { return s_->p(); }
   // The file gets a second name and the session uses it. The first one stays, because undo, saved versions and the
   // session as it was last saved still ask for it; a hard link takes no space, and where there are none it is a copy.
   void renameMedia(const std::string& id, const QString& file, QString n) {

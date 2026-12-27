@@ -452,6 +452,16 @@ void ArrangeState::replaceAudio(const ops::Ids& ids, const QString& file, const 
     put({}, secs, [&](json& p) { addSource(p, dst, QFileInfo(file).completeBaseName(), sr, secs * sr, 0); p["pool"]["sources"].back()["originalPath"] = file.toStdString(); });
   });
 }
+void ArrangeState::poolAudio(const QString& file) {
+  const QString dst = freeName(mediaDir(), safeName(QFileInfo(file).completeBaseName()));
+  auto r = std::make_shared<json>();
+  job(tr("Importing audio"), [=, this] { *r = importFile(ctx->engine->engine(), file, dst); }, [=, this] {
+    if (!r->is_object() || r->contains("error")) { emit message(tr("Could not import: %1").arg(QFileInfo(file).fileName())); return; }
+    const double sr = jx::d(*r, "sampleRate", 48000);
+    ctx->doc->edit(tr("Import to the pool"), [&](json& p) { addSource(p, dst, QFileInfo(file).completeBaseName(), sr, jx::d(*r, "seconds") * sr, 0); p["pool"]["sources"].back()["originalPath"] = file.toStdString(); });
+    emit message(tr("%1 is in the pool").arg(QFileInfo(file).fileName()));
+  });
+}
 void ArrangeState::importAudio(const QStringList& files, const QString& trackId, double q, bool print) {
   struct Item { QString src, dst; json r; };
   auto items = std::make_shared<std::vector<Item>>();
@@ -956,13 +966,31 @@ void ArrangeState::takeRecorded(const json& ev) {
 }
 
 void ArrangeState::midiRecorded(const json& ev) {
-  json notes = jx::arr(ev, "notes");
-  const json& evs = jx::arr(ev, "events");
+  json notes = jx::arr(ev, "notes"), evs = jx::arr(ev, "events");
+  double at = jx::d(ev, "startQn");
+  {  // what was played during the count-in: a key still down counts from the downbeat, unless all of it is to stay
+    const json* t = Doc::track(p(), jx::s(ev, "trackId"));
+    double from = 0;
+    for (const json& n : jx::arr(ev, "countIn")) if (at + jx::d(n, "startQn") >= 0) from = std::min(from, jx::d(n, "startQn"));
+    for (const json& n : notes) if (at - jx::d(n, "early") >= 0) from = std::min(from, -jx::d(n, "early"));
+    bool keep = keepCountIn && t && from < 0 && jx::s(*t, "recMode") != "MIDI_REPLACE";
+    if (keep) for (const json& c : jx::arr(*t, "clips")) if (jx::i(c, "lane", -1) < 0 && ops::q0(c, tm_) < at - 1e-6 && ops::q1(c, tm_) > tm_.barQn(tm_.bar(at + from)) + 1e-6) { keep = false; emit message(tr("There is an event where the count-in was: its notes were not kept")); break; }
+    if (keep) for (const json& n : jx::arr(ev, "countIn")) if (at + jx::d(n, "startQn") >= 0) notes.push_back(n);
+    for (json& n : notes) {
+      const double e = jx::d(n, "early");
+      n.erase("early");
+      if (!keep) continue;
+      const double back = at - e >= 0 ? e : 0;
+      n["startQn"] = jx::d(n, "startQn") - back - from;
+      n["lengthQn"] = jx::d(n, "lengthQn") + back;
+    }
+    if (keep) { for (json& e : evs) e["positionQn"] = jx::d(e, "positionQn") - from; at += from; }
+  }
   if (notes.empty() && evs.empty()) return;
   double end = 0;  // as played: quantizing must not make the part any longer
   for (const json& n : notes) end = std::max(end, jx::d(n, "startQn") + jx::d(n, "lengthQn"));
   for (const json& e : evs) end = std::max(end, jx::d(e, "positionQn"));
-  const double at = jx::d(ev, "startQn"), a = std::max(0.0, tm_.barQn(tm_.bar(at)));  // whole bars, so the part loops cleanly
+  const double a = std::max(0.0, tm_.barQn(tm_.bar(at)));  // whole bars, so the part loops cleanly
   int lastBar = tm_.bar(at + end);
   if (tm_.barQn(lastBar) < at + end - 1e-6) ++lastBar;
   const double b = std::max(tm_.barQn(lastBar), a + tm_.sig(a).barLen());

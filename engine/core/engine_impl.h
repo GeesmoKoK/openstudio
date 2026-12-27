@@ -36,7 +36,7 @@ struct RtEvent {
 
 struct MidiInMsg { uint32_t port; uint32_t trackHash; uint8_t b[3]; uint8_t len; int64_t ts; };
 struct MidiOutMsg { uint8_t b[3]; uint8_t len; int64_t tsNanos; };
-struct MidiRecMsg { TrackRT* rt; double t; int64_t abs; uint8_t b[3]; };
+struct MidiRecMsg { TrackRT* rt; double t; int64_t abs; uint8_t b[3]; bool early = false; uint32_t gen = 0; };  // early: during the count-in; gen: the run it belongs to
 
 uint32_t hashId(const std::string& s);
 int64_t nowNanos();
@@ -151,9 +151,10 @@ struct Engine::Impl {
   double lastBeatQn = -1e9;
   DelayLine clickPdc;
   // MIDI clock
+  std::atomic<bool> chase{true};  // notes that began earlier sound when playback starts in them
   std::atomic<bool> clockOut{false}, mtcOut{false};
   std::atomic<int> mtcFps{25};
-  double lastClockQn = -1e9; int mtcQf = 0; double mtcNext = 0;
+  double lastClockQn = -1e9, clockPos = -1e18; int mtcQf = 0; int64_t mtcFrame = 0;  // clockPos: timeline position sent up to
   bool wasRolling = false;
 
   // published (any thread)
@@ -209,6 +210,8 @@ struct Engine::Impl {
     int comp = 0;       // latency compensation frames
     int take = 0;
     int64_t startAbs = 0;  // MIDI: absolute audio frame of RecStart
+    std::map<int, double> early;                           // MIDI: keys down since the count-in, and when they went down
+    std::vector<std::pair<MidiRecMsg, double>> countIn;    // MIDI: notes played and released during it
   };
   std::map<TrackRT*, std::unique_ptr<RecFile>> recFiles;   // record thread
   std::map<TrackRT*, std::deque<RtEvent>> recPending;      // record thread
