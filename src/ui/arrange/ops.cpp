@@ -1226,6 +1226,23 @@ bool fitBar(json& p, double bar, double sec) {
   }
   return true;
 }
+bool followBeats(json& p, const std::vector<double>& sec, bool each) {
+  const TimeMap m(p);
+  const double first = m.qn(sec.front()), last = double(sec.size()) - 1;
+  int bar = m.bar(first);
+  if (first - m.barQn(bar) > m.barQn(bar + 1) - first) ++bar;
+  const double q0 = m.barQn(bar);
+  std::vector<double> at;
+  if (q0 > 0) at.push_back(0);  // the song begins where it begins: a first bar takes up what is before the first beat
+  if (each) for (double x = 1; x <= last; ++x) at.push_back(x);
+  else for (int b = bar + 1; m.barQn(b) - q0 <= last + 1e-6; ++b) at.push_back(m.barQn(b) - q0);
+  if (at.empty() || at.back() < last - 1e-6) at.push_back(last);
+  for (double x : at) {
+    const size_t i = std::min(size_t(x + 1e-9), sec.size() - 2);
+    if (!fitBar(p, q0 + x, sec[i] + (x - double(i)) * (sec[i + 1] - sec[i]))) return false;
+  }
+  return true;
+}
 // Tempo and signatures of a song put together from stretches {from, to} of another; the last one has no end.
 static json rejoined(const json& map, const TimeMap& m, const std::vector<std::pair<double, double>>& all) {
   std::vector<std::pair<double, double>> l;

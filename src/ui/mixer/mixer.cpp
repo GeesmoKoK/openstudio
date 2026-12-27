@@ -43,7 +43,7 @@ class Rack : public QWidget {
   std::function<void(std::string, double)> level;
   std::function<void()> levelDone;
   std::function<void(std::string, QPoint)> menu;           // empty id = add
-  std::function<void(std::string, QPoint, bool)> drop;     // id, global position, copy
+  std::function<void(std::string, QPoint, bool)> drop;     // id, global position; an insert: copy it, a send: take it away here
   int indexAt(double y) const { return int(y / kRow) - 1 + scroll_; }
   QSize sizeHint() const override { return {60, kRow * (most_ + 1)}; }  // gives rows up first when the console is low
 
@@ -83,6 +83,7 @@ class Rack : public QWidget {
     current = pressed_ = r->id;
     start_ = e->position();
     from_ = r->level;
+    send_ = r->level >= 0;
     if (pick) pick(current);
     if (start_.x() < 8 && toggle) { pressed_.clear(); toggle(current); }
     update();
@@ -90,6 +91,7 @@ class Rack : public QWidget {
   void mouseMoveEvent(QMouseEvent* e) override {
     if (pressed_.empty()) return;
     const QPointF d = e->position() - start_;
+    if (from_ >= 0 && drop && !dragging_ && std::fabs(d.y()) > 6 && std::fabs(d.y()) > std::fabs(d.x())) { from_ = -1; setCursor(Qt::DragCopyCursor); }  // up or down out of the row: the send itself
     if (from_ >= 0) {
       if (!dragging_ && std::fabs(d.x()) < 3) return;
       dragging_ = true;
@@ -101,10 +103,11 @@ class Rack : public QWidget {
     const std::string id = pressed_;
     dragging_ = false;
     pressed_.clear();
+    unsetCursor();
     update();
     if (!was || id.empty()) return;
     if (from_ >= 0) { if (levelDone) levelDone(); }
-    else if (drop) drop(id, e->globalPosition().toPoint(), e->modifiers() & Qt::ControlModifier);
+    else if (drop) drop(id, e->globalPosition().toPoint(), e->modifiers() & (send_ ? Qt::AltModifier : Qt::ControlModifier));
   }
   void mouseDoubleClickEvent(QMouseEvent* e) override { if (const Row* r = at(e->position()); r && e->position().x() >= 8 && open) open(r->id); }
   void wheelEvent(QWheelEvent* e) override {
@@ -121,7 +124,7 @@ class Rack : public QWidget {
   QPointF start_;
   QPoint dragPos_;
   double from_ = -1;
-  bool dragging_ = false;
+  bool dragging_ = false, send_ = false;
 };
 
 // Pan field. Upper half: pan (left handle in Dual). Lower half: width, or the right handle in Dual.
@@ -329,7 +332,10 @@ class Console : public QWidget {
   Meter::Mode meterMode = Meter::Peak;
   bool meterPre = false;  // read before the fader; a setting of the program
   void setMeter(Meter::Mode m, bool pre);
-  void meterMenu(QPoint at);
+  void meterMenu(QPoint at, bool main);
+  int kScale = 0;  // of the main meter
+  void setK(int k) { kScale = k; QSettings().setValue("mixer/kScale", k); }
+  void dropSend(const std::string& track, const std::string& snd, QPoint global, bool take);
   bool globalDim() const { return dim_; }
   QMenu* popup() { auto* m = new QMenu(this); m->setAttribute(Qt::WA_DeleteOnClose); return m; }
 
@@ -411,6 +417,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
     r->menu = [this, cue](std::string x, QPoint at) { con_->sendMenu(id, x, at, cue); };
     r->level = [this](std::string x, double g) { con_->edit("Send level", [&](json& j) { if (json* n = mix::send(*Doc::track(j, id), x)) { (*n)["level"] = g; if (n->contains("extra")) (*n)["extra"].erase("followMain"); } }, "mix.send." + q(x)); };
     r->levelDone = [this] { con_->release(); };
+    if (!cue) { r->drop = [this](std::string x, QPoint at, bool take) { con_->dropSend(id, x, at, take); }; r->setToolTip(tr("Drag along a send for its level, or onto another channel to copy it (Alt: move it)")); }
   };
   if (sec.sends) sendRack(sends, "Sends", 4, false);
   if (sec.cues) sendRack(cues, "Cue mixes", 2, true);
@@ -445,7 +452,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   auto* fr = new QHBoxLayout; fr->setSpacing(1);
   fader = new Fader(this); fader->setObjectName("fader");
   meter = new Meter(this); meter->setObjectName("meter"); meter->setFixedWidth(narrow ? 12 : 20);
-  meter->menu = [this](QPoint at) { con_->meterMenu(at); };
+  meter->menu = [this](QPoint at) { con_->meterMenu(at, kind == "MAIN"); };
   meter->setContextMenuPolicy(Qt::PreventContextMenu);
   fader->pressed = [this] { con_->grab(); con_->touch(id, "volume", true); };
   fader->changed = [this](double g) { con_->value(id, "volume", g); if (overs_ && over_) overs(con_->overs = 0); };
@@ -560,9 +567,10 @@ void Strip::feed(const json& meters) {
   auto it = meters.find(id);
   if (it == meters.end()) return;
   meter->setMode(con_->meterMode);
+  meter->setK(kind == "MAIN" ? con_->kScale : 0);
   meter->feed(*it);
   if (overs_ && over_ != con_->overs) overs(con_->overs);
-  if (peak_) peak_->setText(con_->meterMode == Meter::Lufs ? dbText(jv(*it, "lufsIntegrated", -200.0)) : dbText(meter->holdDb()));
+  if (peak_) peak_->setText(con_->meterMode == Meter::Lufs && !meter->k() ? dbText(jv(*it, "lufsIntegrated", -200.0)) : dbText(meter->holdDb()));
 }
 void Strip::paintEvent(QPaintEvent*) {
   QPainter g(this);
@@ -792,6 +800,7 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
   });
   btn("mixer.solo.clear", -1, "Clear S"); btn("mixer.mute.clear", -1, "Clear M");
   auto* mm = btn("mixer.meter.mode", int(Ico::Wave), "Peak"); mm->setObjectName("meterMode");
+  if (const int k = QSettings().value("mixer/kScale", 0).toInt(); k == 20 || k == 14 || k == 12) kScale = k;
   setMeter(meterMode, QSettings().value("mixer/preFader", false).toBool());
   bar->addStretch();
   btn("mixer.group.create", int(Ico::Link), "Group"); btn("mixer.scene.menu", int(Ico::Scene), "Scenes"); btn("mixer.add.menu", int(Ico::Plus), "Channel");
@@ -925,6 +934,16 @@ void Strip::dropEvent(QDropEvent* e) {
   Console* con = con_;  // the edit may rebuild the strips
   const std::string to = id;
   con->edit("Add insert", [&](json& p) { con->focusInsert(to, mix::addInsert(p, to, js(j, "id"), js(j, "name"), jv(j, "instrument", false), index)); });
+}
+void Console::dropSend(const std::string& track, const std::string& snd, QPoint global, bool take) {
+  for (Strip* x : strips_) {
+    if (x->id == track || !x->visibleRegion().contains(x->mapFromGlobal(global))) continue;
+    json now = p();
+    if (mix::copySend(now, track, snd, x->id).empty()) { emit ctx->message("This send cannot go on that channel"); return; }
+    if (take) mix::removeSend(now, track, snd);
+    edit(take ? "Move send" : "Copy send", [&](json& j) { j = std::move(now); });  // may rebuild the strips
+    return;
+  }
 }
 void Console::dropInsert(const std::string& track, const std::string& fx, QPoint global, bool copy) {
   for (Strip* x : strips_) {
@@ -1242,13 +1261,24 @@ void Console::setMeter(Meter::Mode m, bool pre) {
     b->setToolTip(pre ? "Meters read before the fader" : "Meters read after the fader");
   }
 }
-void Console::meterMenu(QPoint at) {
+void Console::meterMenu(QPoint at, bool main) {
   auto* m = popup();
   m->setObjectName("meterMenu");
   for (auto [mode, name] : {std::pair{Meter::Peak, "Peak"}, {Meter::Rms, "RMS"}, {Meter::Lufs, "LUFS"}}) {
     QAction* a = m->addAction(name);
-    a->setCheckable(true); a->setChecked(meterMode == mode);
-    connect(a, &QAction::triggered, this, [this, mode = mode] { setMeter(mode, meterPre); });
+    a->setCheckable(true); a->setChecked(meterMode == mode && !(main && kScale));
+    connect(a, &QAction::triggered, this, [this, main, mode = mode] { if (main) setK(0); setMeter(mode, meterPre); });
+  }
+  if (main) for (int k : {20, 14, 12}) {
+    QAction* a = m->addAction(QString("K-%1").arg(k));
+    a->setCheckable(true); a->setChecked(kScale == k);
+    connect(a, &QAction::triggered, this, [this, k] { setK(k); });
+  }
+  m->addSeparator();
+  for (auto [s, name] : {std::pair{0, "No peak hold"}, {2, "Hold peaks for 2 seconds"}, {5, "Hold peaks for 5 seconds"}, {-1, "Hold peaks until clicked"}}) {
+    QAction* a = m->addAction(name);
+    a->setCheckable(true); a->setChecked(peakHold() == s);
+    connect(a, &QAction::triggered, this, [s = s] { setPeakHold(s); });
   }
   m->addSeparator();
   QAction* a = m->addAction("Pre-fader metering");

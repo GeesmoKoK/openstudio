@@ -340,15 +340,18 @@ class NoteView : public View {
     drag_ = h.edge < 0 ? Left : h.edge > 0 ? Right : e->modifiers() & Qt::AltModifier ? Copy : Move;
     s_->changed();
   }
+  double turn_ = 0;  // the pass a note is being drawn in, from the first
   void insert(QPointF p, bool free) {
     const double o = s_->origin(), q = std::max(o, s_->snapDown(qnAt(p.x()), free));
     const int pitch = drums_ ? pitchAt(p.y()) : s_->fitPitch(pitchAt(p.y()));
+    turn_ = s_->turnAt(q - o);
+    const double at = q - o - turn_;
     std::vector<std::string> ids;
     s_->ctx->doc->edit("Draw note", [&](json& j) {
       json* m = midiOf(j, s_->clip);
       ensureIds(*m);
-      if (s_->chord >= 0 && !drums_) ids = addChord(*m, pitch, chords()[s_->chord], s_->inversion, q - o, s_->entryLen(), s_->velocity);
-      else ids = {addNote(*m, pitch, q - o, s_->entryLen(), s_->velocity)};
+      if (s_->chord >= 0 && !drums_) ids = addChord(*m, pitch, chords()[s_->chord], s_->inversion, at, s_->entryLen(), s_->velocity);
+      else ids = {addNote(*m, pitch, at, s_->entryLen(), s_->velocity)};
       s_->growTo(j, q + s_->entryLen());
     }, "note.draw");
     s_->sel = Sel(ids.begin(), ids.end());
@@ -431,7 +434,7 @@ class NoteView : public View {
         const json g = noteBy(grab_);
         const double o = s_->origin(), a = o + jv(g, "startQn", 0.0), b = a + jv(g, "lengthQn", .25);
         const bool drawing = !key_.isEmpty();
-        const double at = drag_ == Left ? s_->snap(a + dq, free) - a : drawing ? std::max(a + s_->entryLen(), s_->snapDown(qnAt(p.x()), free) + s_->grid()) - b : s_->snap(b + dq, free) - b;
+        const double at = drag_ == Left ? s_->snap(a + dq, free) - a : drawing ? std::max(a + s_->entryLen(), s_->snapDown(qnAt(p.x()), free) - turn_ + s_->grid()) - b : s_->snap(b + dq, free) - b;
         s_->ctx->doc->edit(drawing ? "Draw note" : "Resize notes", [&](json& j) {
           json* m = midiOf(j, s_->clip);
           *m = base_;
@@ -451,7 +454,7 @@ class NoteView : public View {
         const json first = noteBy(grab_);
         const double o = s_->origin(), g = s_->grid(), a = jv(first, "startQn", 0.0);
         const double from = a < 1e-6 && s_->ctx->snap ? s_->snapDown(o + a) - o : a;  // a first hit held at the start of the part is off the grid; the others are not
-        const int pitch = jv(first, "pitch", 60), n = int(std::floor((std::max(o, qnAt(p.x())) - o - from) / g + 1e-6));
+        const int pitch = jv(first, "pitch", 60), n = int(std::floor((std::max(o, qnAt(p.x()) - turn_) - o - from) / g + 1e-6));
         s_->ctx->doc->edit("Draw note", [&](json& j) {
           json* m = midiOf(j, s_->clip);
           *m = base_;
@@ -459,7 +462,7 @@ class NoteView : public View {
           double end = 0;
           for (int k = std::min(n, 0); k <= std::max(n, 0); ++k) {
             const double q = from + k * g;
-            if (q < -1e-6 || std::any_of((*m)["notes"].begin(), (*m)["notes"].end(), [&](const json& x) { return jv(x, "pitch", -1) == pitch && std::fabs(jv(x, "startQn", 0.0) - q) < g / 2 - 1e-6; })) continue;
+            if (q < -1e-6 || s_->turnAt(q) > 0 || std::any_of((*m)["notes"].begin(), (*m)["notes"].end(), [&](const json& x) { return jv(x, "pitch", -1) == pitch && std::fabs(jv(x, "startQn", 0.0) - q) < g / 2 - 1e-6; })) continue;
             s_->sel.insert(addNote(*m, pitch, q, s_->entryLen(), s_->velocity));
             end = std::max(end, o + q + s_->entryLen());
           }

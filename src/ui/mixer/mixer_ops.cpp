@@ -245,6 +245,16 @@ std::string addSend(json& p, const std::string& track, const std::string& target
   arr(need(p, track), "sends").push_back(x);
   return x["id"];
 }
+std::string copySend(json& p, const std::string& from, const std::string& id, const std::string& to) {
+  const json* x = send(need(p, from), id);
+  if (!x || to == "master" || kindOf(need(p, to)) == "VCA") return {};
+  const std::string target = js(*x, "targetTrackId");
+  if (target == to || feeds(p, target, to)) return {};
+  json c = *x;
+  c["id"] = newId("snd");
+  arr(need(p, to), "sends").push_back(c);
+  return c["id"];
+}
 void removeSend(json& p, const std::string& track, const std::string& id) {
   json& t = need(p, track);
   eraseIf(arr(t, "sends"), [&](const json& x) { return js(x, "id") == id; });

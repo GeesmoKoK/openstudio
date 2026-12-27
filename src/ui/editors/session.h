@@ -36,6 +36,11 @@ class Session {
     return c ? clipStartQn(ctx, *c) - (t ? ui::jv(*t, "startOffset", 0.0) : 0) : 0;
   }
   double origin() const { return originOf(clip); }
+  double turnAt(double t) const {  // start of the pass source time t falls in: a looped part repeats its content, and only the first pass holds notes
+    const json *c = clipJson(), *m = source();
+    const double len = m ? ui::jv(*m, "lengthQn", 4.0) : 0;
+    return c && ui::jv(*c, "loopSource", false) && len > 1e-6 && t > 0 ? std::floor(t / len + 1e-9) * len : 0;
+  }
   double grid() const { return ctx->gridQn > 0 ? ctx->gridQn : .25; }
   double entryLen() const { return noteLen > 0 ? noteLen : grid(); }
   double snap(double qn, bool free = false) const { return free ? qn : ctx->snapQn(qn); }

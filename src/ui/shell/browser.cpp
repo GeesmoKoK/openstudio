@@ -339,14 +339,15 @@ class Browser : public QWidget {
     n = n.trimmed();
     return n.startsWith('.') ? QString() : n;
   }
+  static QString real(const QFileInfo& f) { const QString c = f.canonicalFilePath(); return c.isEmpty() ? f.absoluteFilePath() : c; }  // the same file through any link
   std::vector<std::string> usedIn(const QFileInfo& f) const {  // sources of the session that are this file or lie in this folder
     std::vector<std::string> v;
-    const QString path = f.absoluteFilePath();
-    for (const json& x : jx::arr(jx::at(p(), "pool"), "sources")) if (const QString a = QFileInfo(s_->absPath(jx::s(x, "path"))).absoluteFilePath(); a == path || (f.isDir() && a.startsWith(path + '/'))) v.push_back(jx::s(x, "id"));
+    const QString path = real(f);
+    for (const json& x : jx::arr(jx::at(p(), "pool"), "sources")) if (const QString a = real(QFileInfo(s_->absPath(jx::s(x, "path")))); a == path || (f.isDir() && a.startsWith(path + '/'))) v.push_back(jx::s(x, "id"));
     return v;
   }
   bool holdsSession(const QFileInfo& f) {  // a folder that cannot go away under the open session
-    const QString path = f.absoluteFilePath() + '/', media = QFileInfo(s_->mediaDir()).absoluteFilePath() + '/', root = jx::q(p(), "root") + '/';
+    const QString path = real(f) + '/', media = real(QFileInfo(s_->mediaDir())) + '/', at = jx::q(p(), "root"), root = (at.isEmpty() ? at : real(QFileInfo(at))) + '/';
     if (!f.isDir() || (usedIn(f).empty() && !media.startsWith(path) && !root.startsWith(path))) return false;
     QMessageBox::warning(this, f.fileName(), tr("Files of the open session are in this folder. It was left as it is."));
     return true;

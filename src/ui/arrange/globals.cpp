@@ -77,7 +77,7 @@ void GlobalLanes::paintEvent(QPaintEvent*) {
   if (heads_) {
     static const QHash<QString, QString> names{{"markers", tr("Markers")}, {"arranger", tr("Arranger")}, {"chords", tr("Chords")}, {"key", tr("Key")}, {"tempo", tr("Tempo")}, {"signature", tr("Signature")}, {"lyrics", tr("Lyrics")}};
     g.setPen(dim);
-    g.drawText(QRect(8, 0, width() - 40, kRuler), Qt::AlignVCenter, s->rulerSeconds ? tr("Seconds") : tr("Bars"));
+    g.drawText(QRect(8, 0, width() - 40, kRuler), Qt::AlignVCenter, s->ruler == ArrangeState::Seconds ? tr("Seconds") : s->ruler == ArrangeState::Frames ? tr("Time code, %1 fps").arg(s->fps) : s->ruler == ArrangeState::Samples ? tr("Samples") : tr("Bars"));
     for (const QString& k : keys()) {
       const int y = laneY(k);
       g.setPen(line); g.drawLine(0, y, width(), y);
@@ -91,14 +91,18 @@ void GlobalLanes::paintEvent(QPaintEvent*) {
   // ruler
   g.fillRect(0, 0, width(), kRuler, QColor(0x25, 0x29, 0x27));
   QFont small = font(); small.setPointSizeF(small.pointSizeF() * .85); g.setFont(small);
-  if (s->rulerSeconds) {
+  if (s->ruler) {
+    const bool secs = s->ruler == ArrangeState::Seconds;
+    std::vector<double> steps{.1, .5, 1., 5., 10., 30., 60., 300., 600.};
+    if (s->ruler == ArrangeState::Frames) { steps.erase(steps.begin(), steps.begin() + 2); steps.insert(steps.begin(), {1. / s->fps, 2. / s->fps, 5. / s->fps, 10. / s->fps}); }
+    if (s->ruler == ArrangeState::Samples) { steps.clear(); for (double k = 1 / jx::d(s->p(), "sampleRate", 48000); k < 1000; k *= 10) for (double n : {1., 2., 5.}) steps.push_back(k * n); }
     double step = .1;
-    const double pxSec = s->pxQn * m.bpm(qa) / 60;
-    for (double k : {.1, .5, 1., 5., 10., 30., 60., 300., 600.}) { step = k; if (k * pxSec > 74) break; }
-    for (double t = std::floor(m.sec(qa) / step) * step; t < m.sec(qb); t += step) {
-      const double x = s->x(m.qn(t));
+    const double pxSec = s->pxQn * m.bpm(qa) / 60, wide = secs ? 74 : g.fontMetrics().horizontalAdvance(QStringLiteral("00:00:00:00")) + 12;
+    for (double k : steps) { step = k; if (k * pxSec > wide) break; }
+    for (qint64 i = qint64(m.sec(qa) / step); double(i) * step < m.sec(qb); ++i) {
+      const double t = double(i) * step, x = s->x(m.qn(t));
       g.setPen(dim); g.drawLine(QPointF(x, kRuler - 12), QPointF(x, kRuler));
-      g.setPen(text); g.drawText(QPointF(x + 4, kRuler - 6), step < 1 ? TimeMap::clock(t).mid(3, 7) : TimeMap::clock(t).mid(t >= 3600 ? 0 : 3, t >= 3600 ? 8 : 5));
+      g.setPen(text); g.drawText(QPointF(x + 4, kRuler - 6), !secs ? s->clock(t) : step < 1 ? TimeMap::clock(t).mid(3, 7) : TimeMap::clock(t).mid(t >= 3600 ? 0 : 3, t >= 3600 ? 8 : 5));
     }
   } else {
     int step = 1;
@@ -208,7 +212,7 @@ void GlobalLanes::mousePressEvent(QMouseEvent* e) {
   s->ctx->doc->endMerge();
   if (heads_) {
     if (const QString k = keyAt(pressY_); !k.isEmpty() && x > width() - 30) create(k, s->ctx->cursorQn);
-    else if (pressY_ < kRuler) s->ctx->run("view.rulerSeconds");
+    else if (pressY_ < kRuler) s->ctx->run("view.ruler.next");
     return;
   }
   if (pressY_ < kRuler) {
@@ -378,7 +382,7 @@ void GlobalLanes::editItem(const QString& key, const QString& id) {
 }
 void GlobalLanes::contextMenuEvent(QContextMenuEvent* e) {
   const QString k = keyAt(e->pos().y());
-  if (k.isEmpty() || heads_) { v->menu({"view.rulerSeconds", "transport.loop", "transport.loopSelection", "-", "view.global.markers", "view.global.arranger", "view.global.chords", "view.global.key", "view.global.tempo", "view.global.signature", "view.global.lyrics"}, e->globalPos()); return; }
+  if (k.isEmpty() || heads_) { v->menu({"view.ruler.bars", "view.ruler.seconds", "view.ruler.frames", "view.ruler.samples", "-", "transport.loop", "transport.loopSelection", "-", "view.global.markers", "view.global.arranger", "view.global.chords", "view.global.key", "view.global.tempo", "view.global.signature", "view.global.lyrics"}, e->globalPos()); return; }
   const auto l = items(k);
   const Item* i = itemAt(l, k, e->pos().x());
   const double q = s->snap(s->qAt(e->pos().x()));

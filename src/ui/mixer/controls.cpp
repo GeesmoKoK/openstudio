@@ -5,6 +5,7 @@
 #include <QPainterPath>
 #include <QToolButton>
 #include <QWheelEvent>
+#include <QSettings>
 
 namespace tram::ui {
 const json& ja(const json& o, const char* k) {
@@ -326,27 +327,42 @@ void Fader::paintEvent(QPaintEvent*) {
 }
 
 // ---------------------------------------------------------------- Meter
+static int& holdTime() { static int v = std::clamp(QSettings().value("mixer/peakHold", -1).toInt(), -1, 60); return v; }
+int peakHold() { return holdTime(); }
+void setPeakHold(int s) { holdTime() = s; QSettings().setValue("mixer/peakHold", s); }
+void Meter::setK(int k) {
+  if (k == k_) return;
+  k_ = k; lvl_[0] = lvl_[1] = mark_ = -200;
+  setToolTip(k ? tr("K-%1: 0 is at -%1 dBFS. Bar: average. Line: peak").arg(k) : QString());
+  update();
+}
 Meter::Meter(QWidget* p) : QWidget(p) { setAccessibleName("Meter"); }
 void Meter::feed(const json& m) {
-  const char* key = mode_ == Rms ? "rms" : "peak";
+  const char* key = mode_ == Rms || k_ ? "rms" : "peak";
   const json& v = ja(m, key);
-  nch_ = mode_ == Lufs ? 1 : std::clamp<int>(int(v.size()), 1, 2);
+  const bool lufs = mode_ == Lufs && !k_;
+  double top = -200;
+  nch_ = lufs ? 1 : std::clamp<int>(int(v.size()), 1, 2);
   for (int c = 0; c < nch_; ++c) {
-    const double db = mode_ == Lufs ? jv(m, "lufsShort", -200.0) : c < int(v.size()) && v[c].is_number() ? toDb(v[c].get<double>()) : -200;
-    lvl_[c] = std::max(db, lvl_[c] - (mode_ == Lufs ? 200 : .9));  // ~27 dB/s fall at 30 Hz
+    const double db = lufs ? jv(m, "lufsShort", -200.0) : c < int(v.size()) && v[c].is_number() ? toDb(v[c].get<double>()) + (k_ ? 3.01 : 0) : -200;  // on a K scale a sine reads the same as its peak
+    lvl_[c] = std::max(db, lvl_[c] - (lufs ? 200 : .9));  // ~27 dB/s fall at 30 Hz
     if (lvl_[c] < -120) lvl_[c] = -200;
-    hold_ = std::max(hold_, db);
+    top = std::max(top, db);
   }
+  if (k_) { top = -200; for (const json& x : ja(m, "peak")) if (x.is_number()) top = std::max(top, toDb(x.get<double>())); }
+  hold_ = std::max(hold_, top);
+  if (const int s = peakHold(); top >= mark_ || !s || (s > 0 && since_.elapsed() > s * 1000)) { mark_ = top; since_.restart(); }
   if (nch_ == 1) lvl_[1] = lvl_[0];
   integrated_ = jv(m, "lufsIntegrated", -200.0);
   clip_ |= jv(m, "clip", false);
   update();
 }
-void Meter::mousePressEvent(QMouseEvent* e) { if (e->button() == Qt::RightButton && menu) { menu(e->globalPosition().toPoint()); return; } hold_ = -200; clip_ = false; update(); if (cleared) cleared(); }
+void Meter::mousePressEvent(QMouseEvent* e) { if (e->button() == Qt::RightButton && menu) { menu(e->globalPosition().toPoint()); return; } hold_ = mark_ = -200; clip_ = false; update(); if (cleared) cleared(); }
 void Meter::paintEvent(QPaintEvent*) {
   QPainter g(this);
   const double top = 9, hgt = height() - 18, w = (width() - 2.0) / nch_;
   auto y = [&](double db) { return top + (1 - faderPos(db)) * hgt; };
+  const double warm = k_ ? -k_ : -9, hot = k_ ? 4 - k_ : 0;
   g.fillRect(QRectF(0, 0, width(), 5), clip_ ? theme::rec : theme::line);
   for (int c = 0; c < nch_; ++c) {
     const QRectF col(1 + c * w, top, w - 1, hgt);
@@ -354,13 +370,14 @@ void Meter::paintEvent(QPaintEvent*) {
     const double db = std::min(lvl_[c], kTopDb);
     if (db > kFloorDb) {
       const double y0 = y(db);
-      g.fillRect(QRectF(col.x(), std::max(y0, y(-9)), col.width(), top + hgt - std::max(y0, y(-9))), theme::meter);
-      if (db > -9) g.fillRect(QRectF(col.x(), std::max(y0, y(0)), col.width(), y(-9) - std::max(y0, y(0))), theme::solo);
-      if (db > 0) g.fillRect(QRectF(col.x(), y0, col.width(), y(0) - y0), theme::rec);
+      g.fillRect(QRectF(col.x(), std::max(y0, y(warm)), col.width(), top + hgt - std::max(y0, y(warm))), theme::meter);
+      if (db > warm) g.fillRect(QRectF(col.x(), std::max(y0, y(hot)), col.width(), y(warm) - std::max(y0, y(hot))), theme::solo);
+      if (db > hot) g.fillRect(QRectF(col.x(), y0, col.width(), y(hot) - y0), theme::rec);
     }
   }
-  if (hold_ > kFloorDb) g.fillRect(QRectF(1, y(std::min(hold_, kTopDb)) - 1, width() - 2, 1.5), hold_ > 0 ? theme::rec : theme::text);
-  if (mode_ == Lufs) {
+  if (mark_ > kFloorDb && (k_ || peakHold())) g.fillRect(QRectF(1, y(std::min(mark_, kTopDb)) - 1, width() - 2, 1.5), mark_ > 0 ? theme::rec : theme::text);
+  if (k_) { g.setPen(QPen(theme::text, 1, Qt::DotLine)); g.drawLine(QPointF(0, y(-k_)), QPointF(width(), y(-k_))); }
+  else if (mode_ == Lufs) {
     if (integrated_ > kFloorDb) g.fillRect(QRectF(0, y(integrated_) - 1, width(), 2), theme::accent);
     g.setPen(QPen(theme::dim, 1, Qt::DotLine));
     g.drawLine(QPointF(0, y(-14)), QPointF(width(), y(-14)));

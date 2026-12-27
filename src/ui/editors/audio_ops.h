@@ -9,5 +9,6 @@ double sourceAt(const json& take, double t);     // source second heard at clip 
 double clipTimeOf(const json& take, double src);  // inverse
 double gainAt(const json& clip, double t);
 void setGainPoint(json& clip, double t, double gain, double grab);  // moves the point within `grab` seconds or adds one
+void rangeGain(json& clip, double a, double b, double factor);  // from a to b only, over the gain drawn there
 void clearGain(json& clip);
 }  // namespace tram::ed

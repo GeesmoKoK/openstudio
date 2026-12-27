@@ -211,7 +211,7 @@ class Inspector : public QScrollArea {
       refresh_.push_back([=] { c->setStyleSheet(QStringLiteral("background:%1; min-height:12px").arg(QColor::fromRgb(jx::argb(cur())).name())); });
       f->addRow(tr("Colour"), c);
     }
-    number(f, tr("Volume"), -100, 6, 1, .5, " dB", [=] { return toDb(jx::d(cur(), "volume", 1)); }, [this](double d) { editTrack(tr("Volume"), [&](json& k) { k["volume"] = fromDb(d); }, "ivol"); });
+    number(f, tr("Volume"), -100, ui::kTopDb, 1, .5, " dB", [=] { return toDb(jx::d(cur(), "volume", 1)); }, [this](double d) { editTrack(tr("Volume"), [&](json& k) { k["volume"] = fromDb(d); }, "ivol"); });
     check(f, tr("Show the fader"), [] { return QSettings().value("inspector/fader", false).toBool(); }, [this](bool on) { QSettings().setValue("inspector/fader", on); build(); });
     if (QSettings().value("inspector/fader", false).toBool()) buildFader(f, id, kind);
     number(f, tr("Pan"), -100, 100, 0, 5, "", [=] { return jx::d(cur(), "pan") * 100; }, [this](double d) { editTrack(tr("Pan"), [&](json& k) { k["pan"] = d / 100; }, "ipan"); });

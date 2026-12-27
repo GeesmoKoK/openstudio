@@ -127,7 +127,7 @@ class Panel : public QWidget {
     }
     const json* c = s_.clipJson();
     if (!c || !s_.source()) return;
-    const double at = std::max(clipStartQn(ctx_, *c), s_.stepQn) - s_.origin(), len = s_.entryLen();
+    const double at = std::max(clipStartQn(ctx_, *c), s_.stepQn) - s_.origin(), len = s_.entryLen(), start = at - s_.turnAt(at);
     const std::string id = newId("nt");
     if (s_.held.empty()) { trimSteps(); steps_.push_back({s_.stepQn, s_.stepQn, {}}); }
     s_.held.insert(pitch);
@@ -135,7 +135,7 @@ class Panel : public QWidget {
     ctx_->doc->edit("Step input", [&](json& p) {
       json* m = midiOf(p, s_.clip);
       if (!m) return;
-      json n = {{"id", id}, {"pitch", pitch}, {"velocity", vel}, {"startQn", at}, {"lengthQn", len}};
+      json n = {{"id", id}, {"pitch", pitch}, {"velocity", vel}, {"startQn", start}, {"lengthQn", len}};
       if (const json* k = Doc::clip(p, s_.clip)) if (const json* t = ops::activeTake(*k)) ops::asPlayed(*t, n);
       arr(*m, "notes").push_back(std::move(n));
       s_.growTo(p, s_.origin() + at + len);
@@ -325,7 +325,7 @@ class Panel : public QWidget {
       show(Steps);
     });
     add("note.select.all", "Select all notes", "Ctrl+A", [this] { s_.sel.clear(); if (const json* m = s_.source()) { const json& n = ja(*m, "notes"); for (size_t k = 0; k < n.size(); ++k) s_.sel.insert(noteId(n[k], k)); } refresh(); });
-    add("note.delete", "Delete notes", "Del", [this] { if (!s_.sel.empty()) s_.edit("Delete notes", [this](json& m) { removeNotes(m, s_.sel); }); });
+    add("note.delete", "Delete notes", "Del", [this] { if (stack_->currentIndex() == Audio) ctx_->run("audio.range.delete"); else if (!s_.sel.empty()) s_.edit("Delete notes", [this](json& m) { removeNotes(m, s_.sel); }); });
     add("note.duplicate", "Duplicate notes", "D", [this] {
       const json* m = s_.source(); if (!m || s_.sel.empty()) return;
       double a = 1e18, b = 0; const json& n = ja(*m, "notes");

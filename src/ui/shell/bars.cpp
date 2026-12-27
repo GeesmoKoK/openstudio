@@ -1,6 +1,7 @@
 // Toolbar and transport bar.
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -16,6 +17,7 @@
 #include "icons.h"
 #include "shell.h"
 #include "ui/theme.h"
+namespace tram::ui { int peakHold(); }  // mixer/controls.h, whose names would hide those of this file
 
 namespace tram::shell {
 using namespace theme;
@@ -45,26 +47,26 @@ namespace {
 QWidget* gap(int w = 10) { auto* g = new QWidget; g->setFixedWidth(w); return g; }
 QLabel* small(const QString& t) { auto* l = new QLabel(t); l->setObjectName("dim"); return l; }
 
-class Meter : public QWidget {
+class Meter : public QWidget {  // peaks are held as the console is told to
  public:
   explicit Meter(ArrangeState* s) : s_(s) {
     setFixedSize(168, 22);
     setAccessibleName(QObject::tr("Main output level"));
-    setToolTip(QObject::tr("Main output. Click to clear the clip light"));
+    setToolTip(QObject::tr("Main output. Click to clear the clip light and the peaks"));
     connect(s, &ArrangeState::ticked, this, [this] {
       const json& m = jx::at(jx::at(s_->last, "meters"), "master");
       const json& pk = jx::arr(m, "peak");
       for (int c = 0; c < 2; ++c) {
         const double v = c < int(pk.size()) && pk[c].is_number() ? pk[c].get<double>() : 0;
         lv_[c] = std::max(v, lv_[c] * .86);
-        if (v > hold_[c]) hold_[c] = v; else hold_[c] *= .985;
+        if (const int s = ui::peakHold(); v >= hold_[c] || !s || (s > 0 && since_[c].elapsed() > s * 1000)) { hold_[c] = v; since_[c].restart(); }
       }
       clip_ |= jx::b(m, "clip");
       update();
     });
   }
  protected:
-  void mousePressEvent(QMouseEvent*) override { clip_ = false; update(); }
+  void mousePressEvent(QMouseEvent*) override { clip_ = false; hold_[0] = hold_[1] = 0; update(); }
   void paintEvent(QPaintEvent*) override {
     QPainter g(this);
     g.fillRect(rect(), line);
@@ -73,7 +75,7 @@ class Meter : public QWidget {
       const int y = 2 + c * 10, w = pos(lv_[c]), hot = pos(.7);
       g.fillRect(QRect(2, y, std::min(w, hot), 8), meter);
       if (w > hot) g.fillRect(QRect(2 + hot, y, w - hot, 8), solo);
-      if (const int h = pos(hold_[c]); h > 1) g.fillRect(QRect(1 + h, y, 2, 8), text);
+      if (const int h = pos(hold_[c]); h > 1 && ui::peakHold()) g.fillRect(QRect(1 + h, y, 2, 8), text);
     }
     g.setPen(raised);
     for (double db : {-48., -36., -24., -12., -6.}) { const int x = 2 + pos(std::pow(10, db / 20)); g.drawLine(x, 2, x, 20); }
@@ -82,6 +84,7 @@ class Meter : public QWidget {
  private:
   ArrangeState* s_;
   double lv_[2] = {}, hold_[2] = {};
+  QElapsedTimer since_[2];
   bool clip_ = false;
 };
 
@@ -124,7 +127,7 @@ class Position : public QWidget {
   explicit Position(ArrangeState* s) : s_(s) {
     setFixedSize(186, 40);
     setAccessibleName(QObject::tr("Position"));
-    setToolTip(QObject::tr("Double-click to type a position: 12.3 or 1:05.5"));
+    setToolTip(QObject::tr("Double-click to type a position: 12.3 or 1:05.5, or what the clock below shows"));
     connect(s, &ArrangeState::ticked, this, qOverload<>(&QWidget::update));
   }
  protected:
@@ -140,14 +143,14 @@ class Position : public QWidget {
     f.setPointSizeF(8.5);
     g.setFont(f);
     g.setPen(dim);
-    g.drawText(QRect(8, 22, width() - 16, 16), Qt::AlignVCenter | Qt::AlignRight, TimeMap::clock(s_->posSec));
+    g.drawText(QRect(8, 22, width() - 16, 16), Qt::AlignVCenter | Qt::AlignRight, s_->clock(s_->posSec));
     if (jx::b(jx::at(s_->last, "transport"), "countingIn")) { g.setPen(solo); g.drawText(QRect(8, 22, 80, 16), Qt::AlignVCenter, QObject::tr("count-in"));
       f.setPointSizeF(15); f.setBold(true); g.setFont(f);
       g.drawText(QRect(8, 1, 60, 22), Qt::AlignVCenter, QString::number(jx::i(jx::at(s_->last, "transport"), "countInBeats")));  // beats left
     }
   }
   void mouseDoubleClickEvent(QMouseEvent*) override {
-    auto* e = new QLineEdit(s_->tm().bars(s_->posQn), this);
+    auto* e = new QLineEdit(s_->ruler < ArrangeState::Frames ? s_->tm().bars(s_->posQn) : s_->clock(s_->posSec), this);
     e->setGeometry(rect());
     e->selectAll();
     e->show();
@@ -157,7 +160,7 @@ class Position : public QWidget {
       e->setEnabled(false);
       bool ok;
       const QString t = e->text();
-      const double q = s_->tm().parse(t, &ok);
+      const double q = s_->parseClock(t, &ok);
       if (ok) s_->setCursor(q); else emit s_->message(QObject::tr("Not a position: %1").arg(t));
       e->deleteLater();
     });

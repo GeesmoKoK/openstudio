@@ -110,6 +110,8 @@ void registerArrangeCommands(ArrangeState* s) {
     if (!any) emit s->message(QObject::tr("Nothing to fit: the file tempo is not known, or the event is already at the session tempo"));
   });
   r.add("event.detectTempo", "Event", T("Detect the tempo of the file"), "", [=] { s->detectTempo(R->clips()); });
+  r.add("event.tempoTrack", "Event", T("Tempo track from the audio: one tempo per bar"), "", [=] { s->tempoFromAudio(R->clips(), false); });
+  r.add("event.tempoTrackBeats", "Event", T("Tempo track from the audio: one tempo per beat"), "", [=] { s->tempoFromAudio(R->clips(), true); });
   r.add("transport.stop", "Transport", T("Stop"), "Num+0", stop);
   r.add("transport.record", "Transport", T("Record"), "Num+*", [=] {
     if (s->recording) { e->record(false); return; }
@@ -217,7 +219,10 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("view.zoomOut", "View", T("Zoom out"), "W", [=] { s->zoom(1 / 1.4, s->x(R->at()) > 0 ? s->x(R->at()) : 0); });
   r.add("view.taller", "View", T("Taller tracks"), "Shift+E", [=] { s->zoomTracks(1.25); });
   r.add("view.shorter", "View", T("Shorter tracks"), "Shift+W", [=] { s->zoomTracks(.8); });
-  flag("view.rulerSeconds", "View", T("Ruler in seconds"), "", &ArrangeState::rulerSeconds);
+  auto ruler = [=](int unit) { s->ruler = unit; QSettings().setValue("view/ruler", unit); emit s->flagsChanged(); emit s->ticked(); };
+  for (const auto& [id, title, unit] : {std::tuple{"view.ruler.bars", "Ruler in bars", ArrangeState::Bars}, {"view.ruler.seconds", "Ruler in seconds", ArrangeState::Seconds}, {"view.ruler.frames", "Ruler in time code", ArrangeState::Frames}, {"view.ruler.samples", "Ruler in samples", ArrangeState::Samples}})
+    r.add(id, "View", T(title), "", [=, unit = unit] { ruler(unit); }, [=, unit = unit] { return s->ruler == unit; });
+  r.add("view.ruler.next", "View", T("Next unit of the ruler"), "", [=] { ruler((s->ruler + 1) % 4); });
   for (const auto& [k, t] : std::initializer_list<std::pair<const char*, const char*>>{{"markers", "Marker track"}, {"arranger", "Arranger track"}, {"chords", "Chord track"}, {"key", "Key track"}, {"tempo", "Tempo track"}, {"signature", "Signature track"}, {"lyrics", "Lyrics track"}}) {
     const QString key = k;
     r.add(("view.global." + key).toLatin1().constData(), "View", T(t), "", [=] { s->globals[key] = !s->globals[key]; emit s->flagsChanged(); }, [=] { return s->globals.value(key); });

@@ -155,7 +155,7 @@ struct Engine::Impl {
   std::atomic<bool> clockOut{false}, mtcOut{false};
   std::atomic<int> mtcFps{25};
   double lastClockQn = -1e9, clockPos = -1e18; int mtcQf = 0; int64_t mtcFrame = 0;  // clockPos: timeline position sent up to
-  bool wasRolling = false;
+  bool wasRolling = false, clocked = false;  // clocked: a start was sent and no stop yet
 
   // published (any thread)
   std::atomic<double> pubSr{48000};

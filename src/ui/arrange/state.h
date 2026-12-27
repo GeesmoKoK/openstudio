@@ -63,7 +63,11 @@ class ArrangeState : public QObject {
   bool ripple = false, autoCrossfade = true, autoFollow = true, instrumentFollows = false, audioFollows = false, loopFollows = false, relativeSnap = false, snapEvents = false, snapMarkers = false, adaptiveGrid = false;
   int followMode = 0;  // 0 turns the page, 1 keeps the playhead in the middle, 2 at the left
   bool keepCountIn = false;  // notes played during the count-in stay in the recording
-  bool follow = true, rulerSeconds = false, tracksToLayers = true;
+  bool follow = true, tracksToLayers = true;
+  enum Ruler { Bars, Seconds, Frames, Samples };
+  int ruler = Bars, fps = 25;                                // what the ruler and the clock count in
+  QString clock(double sec) const;
+  double parseClock(const QString& text, bool* ok) const;    // a typed position: bars, or what the clock shows
   double quantStrength = 1, swing = 0, fadeMs = 20;
   enum Shape { Free, Line, Curve, Sine, Triangle, Saw, Square };
   Shape shape = Free;
@@ -134,6 +138,7 @@ class ArrangeState : public QObject {
   std::function<void(const QString& path)> openFile;  // sessions and MIDI files; set by the main window
   json clipboard, cutShared;  // cutShared: the last cut with its links, until it is pasted
   bool returnToStart = true, fitImports = false;
+  void tempoFromAudio(const QSet<QString>& clips, bool beats);  // the tempo track follows what one event plays
   void detectTempo(const QSet<QString>& clips);  // of the files they play, kept in the pool
 
  signals:

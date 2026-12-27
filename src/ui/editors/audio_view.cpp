@@ -1,4 +1,5 @@
 // Audio event editor: waveform, transients, slicing, gain envelope, bend markers.
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QSlider>
@@ -71,6 +72,21 @@ void setGainPoint(json& c, double t, double g, double grab) {
   size_t i = 0;
   while (i < pts.size() && jv(pts[i], "time", 0.0) < t) ++i;
   pts.insert(pts.begin() + long(i), json{{"time", t}, {"value", g}});
+}
+void rangeGain(json& c, double a, double b, double factor) {
+  constexpr double edge = .002;  // so that it does not click
+  json& pts = arr(*gainLane(c, true), "points");
+  const json old = pts;
+  auto put = [&](double t, double v) { pts.push_back({{"time", t}, {"value", v}}); };
+  auto up = [&](double t) { put(t, std::clamp(valueAt(old, t) * factor, 0.0, 4.0)); };
+  pts = json::array();
+  for (const json& q : old) if (jv(q, "time", 0.0) < a - edge - 1e-9) pts.push_back(q);
+  if (a > edge) put(a - edge, valueAt(old, a - edge));
+  up(a);
+  for (const json& q : old) if (const double t = jv(q, "time", 0.0); t > a + 1e-9 && t < b - 1e-9) up(t);
+  up(b);
+  put(b + edge, valueAt(old, b + edge));
+  for (const json& q : old) if (jv(q, "time", 0.0) > b + edge + 1e-9) pts.push_back(q);
 }
 void clearGain(json& c) {
   json& e = arr(c, "envelopes");
@@ -167,6 +183,11 @@ class AudioView : public View {
     });
     reg(c, this, "audio.reverse", "Audio", "Reverse", "", [this] { clipEdit("Reverse", [](json& x) { if (json* t = activeTake(x)) (*t)["reverse"] = !jv(*t, "reverse", false); }); });
     reg(c, this, "audio.gain.clear", "Audio", "Clear gain envelope", "", [this] { clipEdit("Clear gain envelope", [](json& x) { clearGain(x); }); });
+    reg(c, this, "audio.range.delete", "Audio", "Delete the range", "", [this] { cutOut("Delete range", [](json& p, const std::string& id) { json* t = nullptr; if (Doc::clip(p, id, &t)) { json& l = (*t)["clips"]; l.erase(std::remove_if(l.begin(), l.end(), [&](const json& x) { return js(x, "id") == id; }), l.end()); } }); });
+    reg(c, this, "audio.range.split", "Audio", "Split at the ends of the range", "", [this] { cutOut("Split at range", [](json&, const std::string&) {}); });
+    reg(c, this, "audio.range.mute", "Audio", "Mute the range", "", [this] { cutOut("Mute range", [](json& p, const std::string& id) { if (json* x = Doc::clip(p, id)) (*x)["mute"] = true; }); });
+    for (const auto& [id, title, db] : {std::tuple{"audio.range.louder", "Range 1 dB louder", 1.0}, {"audio.range.quieter", "Range 1 dB quieter", -1.0}})
+      reg(c, this, id, "Audio", title, "", [this, db = db] { AudioRef a; double x, y; if (marked(a, x, y)) clipEdit("Gain of the range", [&](json& k) { rangeGain(k, x, y, toGain(db)); }); });
     reg(c, this, "audio.bend.transients", "Audio", "Add bend markers at transients", "", [this] {
       detect();
       AudioRef a;
@@ -179,7 +200,7 @@ class AudioView : public View {
     });
   }
   void sync() override { load(); update(); }
-  void opened() override { x0_ = 0; pps_ = 0; load(); update(); }
+  void opened() override { ra_ = rb_ = 0; x0_ = 0; pps_ = 0; load(); update(); }
   void zoom(double f) override { fit(); const double mid = tAt(width() / 2.0); pps_ = std::clamp(pps_ * f, 2.0, 48000.0); x0_ = std::max(0.0, mid - width() / 2.0 / pps_); update(); }
   QPointF pointAt(double qn, int db) const override { return {xOf(s_->ctx->qnToSec(qn) - start()), yOf(toGain(db))}; }
 
@@ -192,6 +213,27 @@ class AudioView : public View {
   double gainOf(double y) const { const QRectF b = body(); const double db = (b.bottom() - y) / b.height() * 48 - 36; return db <= -36 ? 0 : std::pow(10, std::min(12.0, db) / 20); }
   bool ref(AudioRef& a) const { return audioRef(s_->ctx, s_->p(), s_->clip, a) && wave_ && wave_->ok && wave_->path == a.path; }
   void clipEdit(const QString& n, const std::function<void(json&)>& fn, const QString& key = {}) { s_->ctx->doc->edit(n, [&](json& p) { if (json* c = Doc::clip(p, s_->clip)) fn(*c); }, key); }
+  bool marked(AudioRef& a, double& x, double& y) {
+    if (audioRef(s_->ctx, s_->p(), s_->clip, a)) { x = std::clamp(std::min(ra_, rb_), 0.0, a.length); y = std::clamp(std::max(ra_, rb_), 0.0, a.length); if (y - x > .006) return true; }
+    emit s_->ctx->message("Drag over the waveform to mark a range first");
+    return false;
+  }
+  void cutOut(const QString& name, const std::function<void(json&, const std::string&)>& fn) {  // the range as an event of its own
+    AudioRef a; double x, y;
+    if (!marked(a, x, y)) return;
+    if (a.reverse) { emit s_->ctx->message("A reversed event cannot be cut"); return; }
+    std::string shown = s_->clip;
+    s_->ctx->doc->edit(name, [&](json& p) {
+      const auto ids = sliceClip(s_->ctx, p, s_->clip, {x, y});
+      const bool from0 = x <= .005;
+      if (ids.empty() && !from0) return;
+      const std::string id = ids.empty() ? s_->clip : ids[from0 ? 0 : 1];
+      fn(p, id);
+      if (!Doc::clip(p, shown) && ids.size() > 1) shown = ids[1];
+    });
+    s_->clip = shown; ra_ = rb_ = 0;
+    s_->changed();
+  }
   void fit() { AudioRef a; if (pps_ <= 0 && audioRef(s_->ctx, s_->p(), s_->clip, a)) pps_ = std::max(2.0, (width() - 12) / std::max(.05, a.length)); }
   void load() {
     AudioRef a;
@@ -246,6 +288,7 @@ class AudioView : public View {
       }
       g.setPen(QPen(theme::solo, 1, Qt::DotLine));
       for (double h : wave_->hits) { const double x = xOf(clipTimeOf(take, h)); if (x >= xOf(0) && x <= xOf(a.length)) g.drawLine(QPointF(x, b.y()), QPointF(x, b.bottom())); }
+      if (ra_ != rb_) { QColor k = theme::accent; k.setAlpha(70); g.fillRect(QRectF(QPointF(xOf(std::min(ra_, rb_)), b.y()), QPointF(xOf(std::min(a.length, std::max(ra_, rb_))), b.bottom())), k); }
     } else { g.setPen(theme::dim); g.drawText(b, Qt::AlignCenter, failed_ ? "The audio file could not be read" : "Reading audio..."); }
     g.setRenderHint(QPainter::Antialiasing);
     const json& bends = ja(*activeTake(*c), "stretchMarkers");
@@ -262,10 +305,11 @@ class AudioView : public View {
     }
     g.setPen(theme::dim);
     g.drawText(QRectF(102, height() - kStrip, width() - 108, kStrip), Qt::AlignVCenter,
-               a.reverse && !bends.empty() ? "Bend markers have no effect on a reversed event" : "Pencil: draw gain    Knife: split    Double-click: bend marker, then drag it");
+               a.reverse && !bends.empty() ? "Bend markers have no effect on a reversed event" : "Drag: mark a range    Pencil: draw gain    Knife: split    Double-click: bend marker, then drag it");
     const double px = xOf(s_->ctx->qnToSec(s_->playQn) - start());
     g.setPen(QPen(theme::play, 1.5)); g.drawLine(QPointF(px, 0), QPointF(px, b.bottom()));
   }
+  double near(double t, QMouseEvent* e) const { return s_->ctx->qnToSec(s_->snap(s_->ctx->secToQn(start() + t), e->modifiers() & Qt::ShiftModifier)) - start(); }
   void mousePressEvent(QMouseEvent* e) override {
     AudioRef a;
     if (!audioRef(s_->ctx, s_->p(), s_->clip, a)) return;
@@ -275,8 +319,14 @@ class AudioView : public View {
     bend_ = -1; drawing_ = false;
     if (e->position().y() < kRuler) { ruler_ = true; zoomY_ = rulerY_ = e->position().y(); zoomT_ = t; s_->playQn = s_->ctx->secToQn(start() + std::max(0.0, t)); s_->ctx->engine->command({{"op", "seek"}, {"qn", s_->playQn}}); update(); return; }
     if (t < 0 || t > a.length) return;
+    if (e->button() == Qt::RightButton && ra_ != rb_) {
+      auto* m = new QMenu(this); m->setAttribute(Qt::WA_DeleteOnClose); m->setObjectName("rangeMenu");
+      for (const char* id : {"audio.range.delete", "audio.range.split", "audio.range.mute", "audio.range.louder", "audio.range.quieter"}) m->addAction(s_->ctx->commands.value(id).title, this, [this, id] { s_->ctx->run(id); });
+      m->popup(e->globalPosition().toPoint());
+      return;
+    }
     if (s_->tool == Session::Split) {
-      const double at = s_->ctx->qnToSec(s_->snap(s_->ctx->secToQn(start() + t), e->modifiers() & Qt::ShiftModifier)) - start();
+      const double at = near(t, e);
       s_->ctx->doc->edit("Split event", [&](json& p) { sliceClip(s_->ctx, p, s_->clip, {at}); });
       return;
     }
@@ -284,6 +334,7 @@ class AudioView : public View {
     const json& m = ja(*activeTake(*s_->clipJson()), "stretchMarkers");
     for (size_t i = 0; i < m.size(); ++i) if (std::fabs(xOf(jv(m[i], "dstPos", 0.0)) - e->position().x()) < 6) bend_ = int(i);
     if (bend_ >= 0 && (e->button() == Qt::RightButton || s_->tool == Session::Erase)) { const size_t i = size_t(bend_); bend_ = -1; clipEdit("Remove bend marker", [&](json& c) { (*activeTake(c))["stretchMarkers"].erase(i); }); }
+    else if (bend_ < 0 && e->button() == Qt::LeftButton && s_->tool == Session::Select) { marking_ = true; ra_ = rb_ = std::clamp(near(t, e), 0.0, a.length); update(); }
   }
   void mouseMoveEvent(QMouseEvent* e) override {
     if (ruler_ && (e->buttons() & Qt::LeftButton)) {
@@ -298,7 +349,8 @@ class AudioView : public View {
     AudioRef a;
     if (!(e->buttons() & Qt::LeftButton) || !audioRef(s_->ctx, s_->p(), s_->clip, a)) return;
     const double t = std::clamp(tAt(e->position().x()), 0.0, a.length);
-    if (drawing_) { const double g = gainOf(e->position().y()); clipEdit("Draw gain", [&](json& c) { setGainPoint(c, t, g, 5 / pps_); }, "audio.gain"); }
+    if (marking_) { rb_ = std::clamp(near(t, e), 0.0, a.length); update(); }
+    else if (drawing_) { const double g = gainOf(e->position().y()); clipEdit("Draw gain", [&](json& c) { setGainPoint(c, t, g, 5 / pps_); }, "audio.gain"); }
     else if (bend_ >= 0) clipEdit("Move bend marker", [&](json& c) {
       json& m = (*activeTake(c))["stretchMarkers"];
       const size_t i = size_t(bend_);
@@ -306,8 +358,9 @@ class AudioView : public View {
       if (lo < hi) m[i]["dstPos"] = std::clamp(t, lo, hi);
     }, "audio.bend");
   }
-  void mouseReleaseEvent(QMouseEvent*) override { drawing_ = false; bend_ = -1; s_->ctx->doc->endMerge(); }
+  void mouseReleaseEvent(QMouseEvent*) override { marking_ = drawing_ = false; bend_ = -1; s_->ctx->doc->endMerge(); }
   void keyPressEvent(QKeyEvent* e) override {
+    if (e->key() == Qt::Key_Escape && ra_ != rb_) { marking_ = false; ra_ = rb_ = 0; update(); return; }
     if (e->key() != Qt::Key_Escape || (!drawing_ && bend_ < 0)) { View::keyPressEvent(e); return; }
     drawing_ = false; bend_ = -1;
     if (s_->ctx->doc->inGesture()) s_->ctx->doc->cancel();
@@ -339,7 +392,8 @@ class AudioView : public View {
   std::shared_ptr<Wave> wave_;
   double x0_ = 0, pps_ = 0;
   int bend_ = -1;
-  bool drawing_ = false, failed_ = false;
+  double ra_ = 0, rb_ = 0;  // the marked range, in seconds of the event; none when equal
+  bool drawing_ = false, marking_ = false, failed_ = false;
 };
 }  // namespace
 View* createAudioView(Session* s, QWidget* p) { return new AudioView(s, p); }

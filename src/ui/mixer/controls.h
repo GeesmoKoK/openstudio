@@ -1,5 +1,6 @@
 // Small painted controls and helpers shared by the console, the plug-in editor and the event editors.
 #pragma once
+#include <QElapsedTimer>
 #include <QTextDocument>
 #include <QAbstractButton>
 #include <QIcon>
@@ -153,6 +154,9 @@ class Fader : public QWidget {
   double lastY_ = 0;
 };
 
+int peakHold();  // of every meter: seconds, 0 for no mark, -1 until it is clicked
+void setPeakHold(int seconds);
+
 class Meter : public QWidget {
  public:
   enum Mode { Peak, Rms, Lufs };
@@ -160,6 +164,9 @@ class Meter : public QWidget {
   void feed(const json& m);  // one entry of polled()["meters"]
   void setMode(Mode m) { mode_ = m; update(); }
   Mode mode() const { return mode_; }
+  void setK(int k);  // K scale: average, with its zero at -k dBFS, and peak as a line. 0: none
+  int k() const { return k_; }
+  double markDb() const { return mark_; }
   double shownDb(int ch) const { return lvl_[ch]; }
   double holdDb() const { return hold_; }
   bool clipped() const { return clip_; }
@@ -173,6 +180,9 @@ class Meter : public QWidget {
 
  private:
   Mode mode_ = Peak;
+  int k_ = 0;
+  double mark_ = -200;  // the line; hold_ is the highest since the last click
+  QElapsedTimer since_;
   double lvl_[2] = {-200, -200}, hold_ = -200, integrated_ = -200;
   int nch_ = 2;
   bool clip_ = false;

@@ -380,22 +380,33 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
   auto pushEv = [&](uint32_t frame, uint8_t st, uint8_t d1, uint8_t d2, bool fromLive) {
     uint8_t type = st & 0xF0;
     int chn = st & 15;
+    const bool key = type == 0x90 || type == 0x80, down = type == 0x90 && d2;
+    uint16_t* as = key ? &rt.sent[chn][d1 & 127] : nullptr;
+    if (as && !down && *as) {
+      const int to = *as - 1;
+      *as = 0;
+      rt.activeNotes[to >> 7][(to & 127) >> 6] &= ~(1ull << (to & 63));
+      midiPush(mi, MidiEvent{frame, (uint8_t)(type | to >> 7), (uint8_t)(to & 127), d2, nullptr, 0});
+      return;
+    }
     if (st < 0xF0 && !nd.mpe) {
       if (nd.midiChannelMask && !(nd.midiChannelMask >> chn & 1)) return;
       if (nd.midiRemapCh >= 0) st = (uint8_t)(type | (nd.midiRemapCh & 15));
     }
-    if ((type == 0x90 || type == 0x80) && nd.midiTranspose) {
+    if (key && nd.midiTranspose) {
       int p = d1 + nd.midiTranspose;
       if (p < 0 || p > 127) return;
       d1 = (uint8_t)p;
     }
     chn = st & 15;
-    if (type == 0x90 && d2) rt.activeNotes[chn][d1 >> 6] |= 1ull << (d1 & 63);
-    else if (type == 0x80 || type == 0x90) rt.activeNotes[chn][d1 >> 6] &= ~(1ull << (d1 & 63));
+    if (down) { rt.activeNotes[chn][d1 >> 6] |= 1ull << (d1 & 63); *as = (uint16_t)((chn << 7 | (d1 & 127)) + 1); }
+    else if (key) rt.activeNotes[chn][d1 >> 6] &= ~(1ull << (d1 & 63));
     midiPush(mi, MidiEvent{frame, st, d1, d2, nullptr, 0});
     (void)fromLive;
   };
-  bool hasMidiPath = !nd.midi.empty() || nd.inKind == 2 || nd.inKind == 3 || nd.midiInN > 0;
+  bool held = false;  // by a part: one that has no notes left still has to let go of them
+  for (const auto& c : rt.clipNotes) held |= (c[0] | c[1]) != 0;
+  bool hasMidiPath = held || !nd.midi.empty() || nd.inKind == 2 || nd.inKind == 3 || nd.midiInN > 0;
   if (hasMidiPath || panicPending) {
     if (panicPending) {
       for (int c = 0; c < 16; ++c)
@@ -406,9 +417,15 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
           }
       std::memset(rt.activeNotes, 0, sizeof(rt.activeNotes));
       std::memset(rt.clipNotes, 0, sizeof(rt.clipNotes));
+      std::memset(rt.sent, 0, sizeof(rt.sent));
+      held = false;
     }
     bool replace = recording && armed && (nd.recMode == 4 || nd.recMode == 5);
-    if (rolling && !nd.midi.empty() && !replace) {
+    if (replace && held) {  // the take goes over the part: what it was playing ends here
+      for (int c = 0; c < 16; ++c) for (int p = 0; p < 128; ++p) if (rt.clipNotes[c][p >> 6] >> (p & 63) & 1) pushEv(0, (uint8_t)(0x80 | c), (uint8_t)p, 64, false);
+      std::memset(rt.clipNotes, 0, sizeof(rt.clipNotes));
+    }
+    if (rolling && (held || !nd.midi.empty()) && !replace) {
       int a = 0;
       while (a < n) {
         int b = a + 1;
@@ -661,13 +678,13 @@ void Engine::Impl::midiClockBlock(Graph& g, int n) {
     midiOut.push(m);
   };
   const bool clock = clockOut.load(std::memory_order_relaxed), code = mtcOut.load(std::memory_order_relaxed);
-  if (clock && !rolling && wasRolling) send(0, 0xFC, 0, 0, 1);
+  if (clocked && !(clock && rolling)) { send(0, 0xFC, 0, 0, 1); clocked = false; }
   for (int a = 0, b; rolling && dir > 0 && (clock || code) && a < n; a = b) {  // one stretch without a jump
     for (b = a + 1; b < n && posArr[b] >= posArr[b - 1]; ++b) {}
     const double p0 = posArr[a];
     double p1 = posArr[b - 1] + speed;
     if (loopOn && loopE > loopS && pos0 < loopE && p0 < loopE) p1 = std::min(p1, (double)loopE);
-    const bool start = !wasRolling && a == 0, jump = start || std::fabs(p0 - clockPos) > 1;
+    const bool start = clock && !clocked, jump = (!wasRolling && a == 0) || std::fabs(p0 - clockPos) > 1;
     if (clock) {
       const double q0 = g.tempo.qnAt(p0 / sr), q1 = g.tempo.qnAt(p1 / sr);
       if (start) {  // from the next sixteenth on: the position is sent in those, and the first clock falls on it
@@ -675,6 +692,7 @@ void Engine::Impl::midiClockBlock(Graph& g, int n) {
         send(0, 0xF2, spp & 127, (spp >> 7) & 127, 3);
         send(0, spp ? 0xFB : 0xFA, 0, 0, 1);
         lastClockQn = spp / 4.0 - 1.0 / 24;
+        clocked = true;
       } else if (jump && loopOn && p0 < clockPos && clockPos >= loopE - 1) lastClockQn -= g.tempo.qnAt(loopE / sr) - g.tempo.qnAt(loopS / sr);  // round the loop: the count goes on
       if (q0 < lastClockQn - .3 || q0 - lastClockQn > 1) lastClockQn = std::ceil(q0 * 24) / 24 - 1.0 / 24;
       for (double t = lastClockQn + 1.0 / 24; t < q1 - 1e-9; t += 1.0 / 24) {

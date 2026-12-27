@@ -36,6 +36,7 @@ void copyChain(json& p, const std::string& from, const Ids& to);
 // --- routing. False (and no change) when the connection would feed back.
 bool feeds(const json& p, const std::string& from, const std::string& to);  // signal path from -> to exists
 std::string addSend(json& p, const std::string& track, const std::string& target, const char* point = "POST_FADER");
+std::string copySend(json& p, const std::string& from, const std::string& sendId, const std::string& to);  // with its level, pan and point; empty where it cannot go
 void removeSend(json& p, const std::string& track, const std::string& sendId);
 bool setOutput(json& p, const std::string& track, const std::string& kind, const std::string& target = {}, int hw = 0);
 bool setSidechain(json& p, const std::string& track, const std::string& fx, const std::string& source);

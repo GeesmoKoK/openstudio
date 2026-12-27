@@ -1196,7 +1196,7 @@ void Canvas::contextMenuEvent(QContextMenuEvent* e) {
   if (!h.clip.isEmpty()) {
     if (!s->ctx->clips.contains(h.ids())) s->ctx->select({QString::fromStdString(v->rows[h.row].track)}, h.ids());
     v->menu({"tool.*", "-", "event.edit", "event.rename", "event.color", "event.colorReset", "-", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.duplicateInsert", "edit.duplicateShared", "edit.separateShared", "edit.repeat", "edit.delete", "-", "event.split", "event.splitGrid", "event.glue", "event.dissolve", "event.bounce", "-", "event.quantize", "event.quantizeHalf", "event.restoreTiming", "-",
-             "event.nextTake", "event.previousTake", "-", "event.crossfade", "event.clearFades", "event.normalize", "event.gainReset", "event.reverse", "event.transposeUp", "event.transposeDown", "chords.extract", "event.loopSource", "-", "event.mute", "event.lock", "event.group", "event.ungroup"}, e->globalPos());
+             "event.nextTake", "event.previousTake", "-", "event.crossfade", "event.clearFades", "event.normalize", "event.gainReset", "event.reverse", "event.transposeUp", "event.transposeDown", "chords.extract", "event.tempoTrack", "event.loopSource", "-", "event.mute", "event.lock", "event.group", "event.ungroup"}, e->globalPos());
     return;
   }
   v->menu({"tool.arrow", "tool.range", "tool.split", "tool.erase", "tool.paint", "tool.mute", "tool.bend", "tool.listen", "arrow.smart", "-", "edit.paste", "edit.pasteOriginal", "edit.selectAll", "-", "track.addMany", "track.addAudio", "track.addInstrument", "track.addFolder", "-", "transport.loopSelection", "section.fromSelection", "marker.add", "time.insert", "time.delete", "-", "track.showAutomation", "track.showLayers"}, e->globalPos());

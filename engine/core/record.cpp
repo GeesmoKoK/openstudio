@@ -83,15 +83,18 @@ void Engine::Impl::recordDrain(bool final) {
           else post({{"type", "RecordStarted"}, {"trackId", rt->id}, {"path", rf->path}});
         } else {
           auto& v = midiTakes[rt];  // drop what was played before the take opened (pre-roll, punch gap), but a key still down belongs to it
-          std::map<int, MidiRecMsg> down;
+          std::map<int, MidiRecMsg> down, set;  // set: controllers, as they stood
           for (const MidiRecMsg& x : v) {
-            if (x.abs >= ev.abs || x.gen != (uint32_t)ev.v || (x.b[0] & 0xE0) != 0x80) continue;
+            if (x.abs >= ev.abs || x.gen != (uint32_t)ev.v) continue;
+            if ((x.b[0] & 0xF0) == 0xB0 && x.b[1] < 120) set[(x.b[0] & 15) << 8 | x.b[1]] = x;
+            if ((x.b[0] & 0xE0) != 0x80) continue;
             const int key = (x.b[0] & 15) << 8 | x.b[1];
             if ((x.b[0] & 0xF0) == 0x90 && x.b[2]) { down[key] = x; continue; }
             if (auto it = down.find(key); it != down.end()) { if (it->second.early) rf->countIn.push_back({it->second, x.t}); down.erase(it); }
           }
           v.erase(std::remove_if(v.begin(), v.end(), [&](const MidiRecMsg& x) { return x.abs < ev.abs; }), v.end());
           for (auto& [key, x] : down) { if (x.early) rf->early[key] = x.t; x.t = ev.t; x.abs = ev.abs; v.insert(v.begin(), x); }
+          for (auto& [key, x] : set) if (x.b[2]) { x.t = ev.t; x.abs = ev.abs; v.insert(v.begin(), x); }
           post({{"type", "RecordStarted"}, {"trackId", rt->id}, {"path", ""}});
         }
       } else if (ev.type == RtEvent::RecStop && rf) {

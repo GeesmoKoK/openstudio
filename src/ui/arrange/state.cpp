@@ -194,6 +194,25 @@ void ArrangeState::setCursor(double q, bool seek) {
   emit ticked();
 }
 
+QString ArrangeState::clock(double sec) const {
+  if (ruler < Frames) return TimeMap::clock(sec);
+  const qint64 n = qint64(std::floor(std::max(0.0, sec) * (ruler == Frames ? fps : jx::d(p(), "sampleRate", 48000)) + 1e-4));
+  if (ruler == Samples) return QString::number(n);
+  auto two = [](qint64 v) { return QStringLiteral("%1").arg(v, 2, 10, QChar('0')); };
+  return two(n / fps / 3600) + ':' + two(n / fps / 60 % 60) + ':' + two(n / fps % 60) + ':' + two(n % fps);
+}
+double ArrangeState::parseClock(const QString& text, bool* ok) const {
+  const QString t = text.trimmed();
+  if (ruler == Samples && !t.contains('.') && !t.contains(':')) { const qint64 n = t.toLongLong(ok); return tm_.qn(double(std::max(qint64(0), n)) / jx::d(p(), "sampleRate", 48000)); }
+  if (const auto at = t.lastIndexOf(':'); ruler == Frames && t.count(':') == 3) {
+    bool a, b;
+    const double sec = TimeMap::parseClock(t.left(at), &a) + t.mid(at + 1).toInt(&b) / double(fps);
+    *ok = a && b;
+    return tm_.qn(sec);
+  }
+  return tm_.parse(t, ok);
+}
+
 static std::vector<float> monoOf(const QString& file, double* sr) {  // empty when unreadable
   sonora::dsp::WavData w;
   if (!sonora::dsp::loadWavFile(file.toStdString(), w) || w.channels <= 0) return {};
@@ -215,6 +234,57 @@ void ArrangeState::detectTempo(const QSet<QString>& clips) {
       for (json& s : jx::arr(jx::obj(p, "pool"), "sources")) if (auto it = files->find(jx::s(s, "id")); it != files->end() && it->second.second > 0) { s["bpm"] = it->second.second; said << QString::number(it->second.second); }
     });
     emit message(said.isEmpty() ? tr("No steady tempo was found") : tr("Tempo of the file: %1 bpm").arg(said.join(", ")));
+  });
+}
+// Beats as they were played. The first clear attack is one; from each, the best attack near where the next is due; with none there, the last pace goes on.
+static std::vector<double> playedBeats(const std::vector<float>& x, double sr) {
+  const double bpm = sonora::dsp::estimateTempo(x.data(), int(x.size()), sr).bpm;
+  const auto hits = sonora::dsp::detectTransients(x.data(), int(x.size()), sr);
+  if (bpm <= 0 || hits.timesSec.empty() || hits.strength.size() != hits.timesSec.size()) return {};
+  const float loud = *std::max_element(hits.strength.begin(), hits.strength.end());
+  size_t i = 0;
+  while (hits.strength[i] < loud / 4) ++i;
+  double per = 60 / bpm;
+  std::vector<double> out{hits.timesSec[i]};
+  size_t heard = 1;
+  for (const double end = double(x.size()) / sr; out.back() + per < end;) {
+    const double due = out.back() + per, reach = per * .2;
+    double best = 0, at = due;
+    for (; i < hits.timesSec.size() && hits.timesSec[i] < due + reach; ++i)
+      if (const double score = hits.strength[i] * (1 - std::abs(hits.timesSec[i] - due) / reach); score > best) { best = score; at = hits.timesSec[i]; }
+    while (i > 0 && hits.timesSec[i - 1] > at) --i;
+    per = (per + at - out.back()) / 2;
+    out.push_back(at);
+    if (best > 0) heard = out.size();
+  }
+  out.resize(heard);  // nothing is played after the last attack
+  return out;
+}
+void ArrangeState::tempoFromAudio(const QSet<QString>& clips, bool beats) {
+  const json* c = clips.size() == 1 ? ops::findClip(p(), clips.begin()->toStdString()) : nullptr;
+  ed::AudioRef a;
+  if (!c || !ed::audioRef(ctx, p(), jx::s(*c, "id"), a)) { emit message(tr("Select one audio event")); return; }
+  if (a.reverse || jx::b(*c, "loopSource")) { emit message(tr("The tempo cannot be read from a reversed or looped event")); return; }
+  const std::string id = jx::s(*c, "id");
+  auto found = std::make_shared<std::vector<double>>();  // seconds of the file
+  const double from = std::max(0.0, a.offset), to = ed::sourceAt(*ops::activeTake(*c), a.length);
+  job(tr("Following the beat"), [=, file = QString::fromStdString(a.path)] {
+    double sr = 0;
+    auto mono = monoOf(file, &sr);
+    if (mono.empty()) return;
+    const size_t f0 = std::min(mono.size(), size_t(from * sr)), f1 = std::clamp(size_t(std::max(0.0, to) * sr), f0, mono.size());
+    *found = playedBeats({mono.begin() + long(f0), mono.begin() + long(f1)}, sr);
+    for (double& t : *found) t += from;
+  }, [=, this] {
+    const json* k = ops::findClip(p(), id);
+    if (!k || !ops::activeTake(*k)) return;
+    std::vector<double> at;
+    for (double t : *found) at.push_back(ops::secStart(*k, tm_) + ed::clipTimeOf(*ops::activeTake(*k), t));
+    json now = p();
+    for (json& t : jx::arr(now, "tracks")) for (const json& x : jx::arr(std::as_const(t), "clips")) if (jx::s(x, "id") == id && jx::s(jx::at(t, "extra"), "tempoMode") == "stretch") { jx::obj(t, "extra")["tempoMode"] = "follow"; break; }  // it leads now
+    if (at.size() < 2 || !ops::followBeats(now, at, beats)) { emit message(tr("No steady beat was found: the tempo track was left as it is")); return; }
+    ctx->doc->edit(tr("Tempo track from audio"), [&](json& p) { p = std::move(now); });
+    emit message(tr("The tempo track follows %1 beats. The first attack of the event counts as the start of a bar").arg(at.size()));
   });
 }
 QString ArrangeState::fileOf(const json& c) const {
@@ -974,7 +1044,8 @@ void ArrangeState::midiRecorded(const json& ev) {
     for (const json& n : jx::arr(ev, "countIn")) if (at + jx::d(n, "startQn") >= 0) from = std::min(from, jx::d(n, "startQn"));
     for (const json& n : notes) if (at - jx::d(n, "early") >= 0) from = std::min(from, -jx::d(n, "early"));
     bool keep = keepCountIn && t && from < 0 && jx::s(*t, "recMode") != "MIDI_REPLACE";
-    if (keep) for (const json& c : jx::arr(*t, "clips")) if (jx::i(c, "lane", -1) < 0 && ops::q0(c, tm_) < at - 1e-6 && ops::q1(c, tm_) > tm_.barQn(tm_.bar(at + from)) + 1e-6) { keep = false; emit message(tr("There is an event where the count-in was: its notes were not kept")); break; }
+    const bool over = t && jx::s(*t, "recMode") == "MIDI_OVERDUB";  // goes into the part that is there, which cannot begin any earlier
+    if (keep) for (const json& c : jx::arr(*t, "clips")) if (jx::i(c, "lane", -1) < 0 && ops::q0(c, tm_) < at + (over ? 1e-6 : -1e-6) && ops::q1(c, tm_) > tm_.barQn(tm_.bar(at + from)) + 1e-6) { keep = false; emit message(tr("There is an event where the count-in was: its notes were not kept")); break; }
     if (keep) for (const json& n : jx::arr(ev, "countIn")) if (at + jx::d(n, "startQn") >= 0) notes.push_back(n);
     for (json& n : notes) {
       const double e = jx::d(n, "early");

@@ -162,6 +162,7 @@ class GlobalLanes : public QWidget {
   std::vector<Item> items(const QString& key) const;
   void create(const QString& key, double q);
   void editItem(const QString& key, const QString& id);
+  bool dragging() const { return mode_ != Idle; }
   QStringList keys() const;
   int laneY(const QString& key) const;
   static constexpr int kRuler = 34;

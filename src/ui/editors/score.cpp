@@ -415,7 +415,7 @@ class ScoreView : public View {
       const int pitch = 12 * ((step - letter) / 7 + 1) + kPc[letter] + keyAlter(letter, t.fifths) - jv(jo(*s_->source(), "notation"), "transposeSemis", 0);
       const double u = std::clamp((p.x() - t.r.x() - 2 * sp_) / (t.r.width() - 2.5 * sp_), 0.0, .999), q = t.qn + std::floor(u * t.len / s_->grid() + .25) * s_->grid();
       std::string id;
-      s_->edit("Write note", [&](json& m) { id = addNote(m, pitch, q - s_->origin(), s_->entryLen(), s_->velocity); });
+      s_->edit("Write note", [&](json& m) { const double t = q - s_->origin(); id = addNote(m, pitch, t - s_->turnAt(t), s_->entryLen(), s_->velocity); });
       s_->sel = {id};
       s_->changed();
       return;
