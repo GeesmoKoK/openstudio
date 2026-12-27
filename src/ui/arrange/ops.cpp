@@ -1104,6 +1104,7 @@ static void thaw(json& p, const TimeMap& m, const std::function<bool(double end)
     return touched(end);
   });
 }
+constexpr double kGlideEnd = .001;  // a glide that is cut off reaches its value this much before the next tempo
 static bool moved(const TimeMap& a, const TimeMap& b, double end) {
   for (double q = 0; q < end; q += .25) if (std::abs(a.sec(q) - b.sec(q)) > 1e-6) return true;
   return std::abs(a.sec(end) - b.sec(end)) > 1e-6;
@@ -1173,7 +1174,7 @@ void editTempo(json& p, const std::function<void(json&)>& fn) {
   json& tm = jx::obj(p, "tempoMap");
   fn(tm);
   json& t = jx::arr(tm, "tempi");
-  std::sort(t.begin(), t.end(), [](const json& x, const json& y) { return jx::d(x, "qn") < jx::d(y, "qn"); });
+  std::stable_sort(t.begin(), t.end(), [](const json& x, const json& y) { return jx::d(x, "qn") < jx::d(y, "qn"); });
   if (t.empty()) t.push_back({{"qn", 0.0}, {"bpm", 120.0}});
   { const TimeMap now(p); thaw(p, before, [&](double end) { return moved(before, now, end); }); }
   retimeImpl(p, before, [](double q) { return q; }, true);
@@ -1197,7 +1198,7 @@ void setSignature(json& p, int bar, int num, int den) {
 bool fitBar(json& p, double bar, double sec) {
   const TimeMap m(p);
   json l = jx::arr(jx::at(p, "tempoMap"), "tempi");
-  std::sort(l.begin(), l.end(), [](const json& x, const json& y) { return jx::d(x, "qn") < jx::d(y, "qn"); });
+  std::stable_sort(l.begin(), l.end(), [](const json& x, const json& y) { return jx::d(x, "qn") < jx::d(y, "qn"); });
   if (l.empty()) l.push_back({{"qn", 0.0}, {"bpm", 120.0}});
   size_t i = 0;
   while (i + 1 < l.size() && jx::d(l[i + 1], "qn") < bar - 1e-6) ++i;
@@ -1206,27 +1207,88 @@ bool fitBar(json& p, double bar, double sec) {
   if (i + 1 >= l.size() || jx::d(l[i + 1], "qn") > bar + 1e-6) { json k = l[i]; k["qn"] = bar; k["bpm"] = m.bpm(bar); l.insert(l.begin() + i + 1, k); }
   l[i]["bpm"] = bpm;
   l[i]["shape"] = "STEP";  // a glide has no one tempo to set
+  if (i && jx::s(l[i - 1], "shape", "STEP") != "STEP") l.insert(l.begin() + i, json{{"qn", from - kGlideEnd}, {"bpm", m.bpm(from - kGlideEnd)}, {"shape", "STEP"}});  // the glide into this tempo keeps where it was going
+  p = thawed(std::move(p), from);  // its events, not the rendering, are what stays in time
+  // Tracks with audio stay in time as a whole: events and automation.
   std::map<std::string, double> at;
-  for (const json& t : jx::arr(std::as_const(p), "tracks")) for (const json& c : jx::arr(t, "clips")) if (!isMidi(c)) at[jx::s(c, "id")] = secStart(c, m);
+  std::map<std::pair<std::string, std::string>, std::vector<double>> points;
+  auto holds = [](const json& t) { const json& c = jx::arr(t, "clips"); return jx::s(jx::at(t, "extra"), "tempoMode", "follow") == "follow" && std::any_of(c.begin(), c.end(), [](const json& k) { return !isMidi(k); }); };
+  for (const json& t : jx::arr(std::as_const(p), "tracks")) if (holds(t)) {
+    for (const json& c : jx::arr(t, "clips")) if (!isMidi(c)) at[jx::s(c, "id")] = secStart(c, m);
+    for (const json& k : jx::arr(t, "automation")) for (const json& pt : jx::arr(k, "points")) points[{jx::s(t, "id"), jx::s(k, "target")}].push_back(m.sec(laneQ(k, jx::d(pt, "time"), m)));
+  }
   editTempo(p, [&](json& t) { t["tempi"] = l; });
   const TimeMap now(p);
-  for (json& t : jx::arr(p, "tracks")) if (const std::string mode = jx::s(jx::at(t, "extra"), "tempoMode", "follow"); mode == "follow")
+  for (json& t : jx::arr(p, "tracks")) if (holds(t)) {
     for (json& c : jx::arr(t, "clips")) if (const auto k = at.find(jx::s(c, "id")); k != at.end()) c["position"] = beats(c, "TIME") ? now.qn(k->second) : k->second;
+    for (json& k : jx::arr(t, "automation")) if (const auto was = points.find({jx::s(t, "id"), jx::s(k, "target")}); was != points.end())
+      for (size_t n = 0; n < was->second.size(); ++n) k["points"][n]["time"] = laneT(k, now.qn(was->second[n]), now);
+  }
   return true;
+}
+// Tempo and signatures of a song put together from stretches {from, to} of another; the last one has no end.
+static json rejoined(const json& map, const TimeMap& m, const std::vector<std::pair<double, double>>& all) {
+  std::vector<std::pair<double, double>> l;
+  for (const auto& [s, e] : all) if (e > s + 1e-6) { if (!l.empty() && std::abs(l.back().second - s) < 1e-6) l.back().second = e; else l.push_back({s, e}); }
+  json out = map;
+  const json& old = jx::arr(map, "tempi");
+  if (old.size() > 1) {
+    json t = json::array();
+    auto glides = [&](size_t i) { return i + 1 < old.size() && jx::s(old[i], "shape", "STEP") != "STEP"; };
+    auto add = [&](json k, double q, double bpm, const json* shape) {
+      k["qn"] = q; k["bpm"] = bpm;
+      if (shape) k["shape"] = *shape; else k.erase("shape");
+      if (shape || t.empty() || t.back().contains("shape") || std::abs(jx::d(t.back(), "bpm") - bpm) > 1e-9) t.push_back(std::move(k));
+    };
+    double q = 0;
+    for (const auto& [s, e] : l) {
+      size_t i = 0;
+      while (i + 1 < old.size() && jx::d(old[i + 1], "qn") <= s + 1e-6) ++i;
+      add(json::object(), q, m.bpm(s), glides(i) ? &old[i]["shape"] : nullptr);
+      while (i + 1 < old.size() && jx::d(old[i + 1], "qn") < e - 1e-6) { ++i; add(old[i], q + jx::d(old[i], "qn") - s, jx::d(old[i], "bpm", 120), glides(i) ? &old[i]["shape"] : nullptr); }
+      if (std::isfinite(e) && glides(i)) add(json::object(), q + e - s - kGlideEnd, m.bpm(e - kGlideEnd), nullptr);  // where it was going is no longer next to it
+      q += e - s;
+    }
+    out["tempi"] = std::move(t);
+  }
+  const json& sigs = jx::arr(map, "timeSigs");
+  auto line = [&](double q) { return std::abs(m.barQn(m.bar(q + 1e-6)) - q) < 1e-6; };
+  if (sigs.size() > 1 && std::all_of(l.begin(), l.end(), [&](const auto& k) { return line(k.first) && (!std::isfinite(k.second) || line(k.second)); })) {
+    json t = json::array();
+    auto add = [&](int bar, int num, int den) { if (t.empty() || jx::i(t.back(), "num") != num || jx::i(t.back(), "den") != den) t.push_back({{"bar", bar}, {"num", num}, {"den", den}}); };
+    int bar = 0;
+    for (const auto& [s, e] : l) {
+      const int from = m.bar(s + 1e-6), to = std::isfinite(e) ? m.bar(e + 1e-6) : 1 << 24;
+      add(bar, m.sig(s + 1e-6).num, m.sig(s + 1e-6).den);
+      for (const json& k : sigs) if (const int b = jx::i(k, "bar"); b > from && b < to) add(bar + b - from, jx::i(k, "num", 4), jx::i(k, "den", 4));
+      bar += to - from;
+    }
+    out["timeSigs"] = std::move(t);
+  }
+  return out;
 }
 void moveSection(json& p, const std::string& id, double at, bool copy) {
   const TimeMap m(p);
-  const json was = jx::arr(std::as_const(p), "regions");
+  const json was = jx::arr(std::as_const(p), "regions"), speeds = jx::at(p, "tempoMap");
   size_t n = 0;
   while (n < was.size() && jx::s(was[n], "id") != id) ++n;
   if (n == was.size()) return;
   json reg = was[n];
-  const double a = beats(reg, "TIME") ? jx::d(reg, "start") : m.qn(jx::d(reg, "start")), b = beats(reg, "TIME") ? jx::d(reg, "end") : m.qn(jx::d(reg, "end")), len = b - a;
+  auto edge = [&](const json& r, const char* k) { return beats(r, "TIME") ? jx::d(r, k) : m.qn(jx::d(r, k)); };
+  const double a = edge(reg, "start"), b = edge(reg, "end"), len = b - a, end = INFINITY;
   if (len <= 0 || at < 0 || (!copy && std::abs(at - a) < 1e-6)) return;
   p = thawed(std::move(p), std::min(a, at));
+  // A locked event goes along, and is locked again where it lands.
+  if (!copy) for (json& t : jx::arr(p, "tracks")) for (json& c : jx::arr(t, "clips")) if (jx::b(c, "locked") && q0(c, m) < b - 1e-6 && q1(c, m) > a + 1e-6) { c.erase("locked"); c["_locked"] = true; }
   Ids all;
   for (const json& t : jx::arr(std::as_const(p), "tracks")) all.insert(jx::q(t, "id"));
-  const json events = copyRange(p, all, a, b, m, true, !copy, true);
+  json events = copyRange(p, all, a, b, m, true, !copy, true);
+  if (p.contains("master")) {
+    json main = p["master"];
+    main["id"] = "master";
+    const json rides = copyRange({{"tracks", json::array({main})}}, {"master"}, a, b, m, true);
+    for (const json& l : rides["auto"]) events["auto"].push_back(l);
+  }
   // the global tracks go along: {list, what is in the section, with its place as beats from the start of the section}
   auto place = [&](const json& e, const char* def) { return beats(e, def) ? jx::d(e, "position") : m.qn(jx::d(e, "position")); };
   std::vector<std::pair<const char*, json>> along;
@@ -1237,37 +1299,20 @@ void moveSection(json& p, const std::string& id, double at, bool copy) {
     along.push_back({k, l});
   }
   std::vector<json> inner;
-  for (size_t i = 0; i < was.size(); ++i) if (i != n) { const bool q = beats(was[i], "TIME"); const double s = q ? jx::d(was[i], "start") : m.qn(jx::d(was[i], "start")), e = q ? jx::d(was[i], "end") : m.qn(jx::d(was[i], "end")); if (s >= a - kEps && e <= b + kEps) { json k = was[i]; k["_a"] = s - a; k["_b"] = e - a; inner.push_back(k); } }
-  json tempi = json::array();
-  const json& speeds = jx::arr(jx::at(p, "tempoMap"), "tempi");
-  if (speeds.size() > 1) { json first = {{"qn", 0.0}, {"bpm", m.bpm(a)}}; for (const json& t : speeds) { const double q = jx::d(t, "qn"); if (q > a + 1e-6 && q < b - 1e-6) { json k = t; k["qn"] = q - a; tempi.push_back(k); } else if (q <= a + 1e-6 && t.contains("shape")) first["shape"] = t["shape"]; } tempi.insert(tempi.begin(), first); }
-  std::vector<std::tuple<int, int, int>> sigs;  // {bars from the start of the section, num, den}
-  const int ba = m.bar(a + 1e-6), bb = m.bar(b + 1e-6);
-  if (jx::arr(jx::at(p, "tempoMap"), "timeSigs").size() > 1 && std::abs(m.barQn(ba) - a) < 1e-6 && std::abs(m.barQn(bb) - b) < 1e-6) {
-    sigs.push_back({0, m.sig(a + 1e-3).num, m.sig(a + 1e-3).den});
-    for (const json& s : jx::arr(jx::at(p, "tempoMap"), "timeSigs")) if (jx::i(s, "bar") > ba && jx::i(s, "bar") < bb) sigs.push_back({jx::i(s, "bar") - ba, jx::i(s, "num", 4), jx::i(s, "den", 4)});
-  }
-  if (!copy) removeTime(p, a, b);
-  const TimeMap mid(p);
-  const int bar = mid.bar(at + 1e-6);
-  const TimeMap::Sig next = mid.sig(at + 1e-3);
-  if (std::abs(mid.barQn(bar) - at) > 1e-6) sigs.clear();
-  const double onward = mid.bpm(at);
+  for (size_t i = 0; i < was.size(); ++i) if (const double s = edge(was[i], "start"), e = edge(was[i], "end"); i != n && s >= a - kEps && e <= b + kEps) { json k = was[i]; k["_a"] = s - a; k["_b"] = e - a; inner.push_back(k); }
+  auto song = [&](const std::vector<std::pair<double, double>>& l) {  // everything keeps its beat; what is stored in seconds follows
+    const TimeMap before(p);
+    p["tempoMap"] = rejoined(speeds, m, l);
+    retime(p, before, [](double q) { return q; });
+  };
+  if (!copy) { removeTime(p, a, b); song({{0, a}, {b, end}}); }
   insertTime(p, at, len);
-  if (!tempi.empty()) editTempo(p, [&](json& t) {
-    json& l = jx::arr(t, "tempi");
-    const bool there = std::any_of(l.begin(), l.end(), [&](const json& x) { return std::abs(jx::d(x, "qn") - at - len) < 1e-6; });
-    if (!there) l.push_back({{"qn", at + len}, {"bpm", onward}});
-    eraseIf(l, [&](const json& x) { return std::abs(jx::d(x, "qn") - at) < 1e-6; });
-    for (json k : tempi) { k["qn"] = jx::d(k, "qn") + at; l.push_back(std::move(k)); }
-  });
-  if (!sigs.empty()) {
-    for (auto [i, num, den] : sigs) setSignature(p, bar + i, num, den);
-    const bool there = [&] { for (const json& s : jx::arr(p["tempoMap"], "timeSigs")) if (jx::i(s, "bar") == bar + bb - ba) return true; return false; }();
-    if (!there) setSignature(p, bar + bb - ba, next.num, next.den);
-  }
+  if (copy) song({{0, at}, {a, b}, {at, end}});
+  else if (at < a) song({{0, at}, {a, b}, {at, a}, {b, end}});
+  else song({{0, a}, {b, at + len}, {a, b}, {at + len, end}});
   const TimeMap now(p);
   paste(p, events, at, "", now);
+  for (json& t : jx::arr(p, "tracks")) for (json& c : jx::arr(t, "clips")) if (c.contains("_locked")) { c.erase("_locked"); c["locked"] = true; }
   for (auto& [k, l] : along) for (json& e : l) {
     const double q = at + jx::d(e, "_q");
     e.erase("_q");

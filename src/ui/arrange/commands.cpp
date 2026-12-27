@@ -3,6 +3,7 @@
 #include <QInputDialog>
 #include <QColorDialog>
 #include "ui/mixer/mixer_ops.h"
+#include "ui/mixer/plugin_editor.h"
 #include <QApplication>
 #include <QDateTime>
 #include <cmath>
@@ -552,7 +553,7 @@ void registerArrangeCommands(ArrangeState* s) {
     for (const json& t : jx::arr(d->p(), "tracks")) n += jx::s(t, "kind") == kind;
     json t = ops::newTrack(kind, base + ' ' + QString::number(n), int(jx::arr(d->p(), "tracks").size()));
     const QString id = jx::q(t, "id");
-    if (std::string(kind) == "INSTRUMENT") t["fx"]["slots"].push_back({{"id", newId("fx")}, {"pluginId", "sonora.piano"}, {"name", "Piano"}, {"position", "INPUT"}, {"enabled", true}});
+    if (std::string(kind) == "INSTRUMENT") { t["fx"]["slots"].push_back({{"id", newId("fx")}, {"pluginId", "sonora.piano"}, {"name", "Piano"}, {"position", "INPUT"}, {"enabled", true}}); ui::startPreset(t["fx"]["slots"][0]); }
     const std::string after = R->track();
     d->edit(QObject::tr("Add track"), [&](json& p) { ops::insertTrack(p, t, after); });
     c->select({id}, {});
@@ -572,7 +573,8 @@ void registerArrangeCommands(ArrangeState* s) {
     json f = ops::newTrack("FOLDER", QObject::tr("Folder"), int(c->tracks.size()));
     const std::string fid = f["id"];
     const Ids ids = c->tracks;
-    d->edit(QObject::tr("Pack folder"), [&](json& p) {
+    json p = d->p();
+    {
       const json* t = Doc::track(p, first);
       if (const std::string up = jx::s(*t, "parentId"); !up.empty()) f["parentId"] = up;
       json& a = jx::arr(p, "tracks");
@@ -586,7 +588,9 @@ void registerArrangeCommands(ArrangeState* s) {
         if (before == id.toStdString()) { (*Doc::track(p, before))["parentId"] = fid; continue; }
         ops::moveTrack(p, id.toStdString(), before, fid);
       }
-    });
+    }
+    if (mix::inLoop(p, fid) && !mix::inLoop(d->p(), first)) { emit s->message(QObject::tr("In one folder, one of these tracks would hear itself")); return; }
+    d->edit(QObject::tr("Pack folder"), [&](json& now) { now = std::move(p); });
     c->select({QString::fromStdString(fid)}, {});
   });
   r.add("track.unpackFolder", "Track", T("Dissolve folder"), "", [=] { Ids f; for (const QString& id : c->tracks) if (const json* t = Doc::track(d->p(), id.toStdString()); t && jx::s(*t, "kind") == "FOLDER") f.insert(id); if (!f.isEmpty()) d->edit(QObject::tr("Dissolve folder"), [&](json& p) { ops::removeTracks(p, f); }); });

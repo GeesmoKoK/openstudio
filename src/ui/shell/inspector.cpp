@@ -1,4 +1,5 @@
 // Left panel: the selected track on top, the selected event below.
+#include "ui/mixer/plugin_editor.h"
 #include <QDropEvent>
 #include <QTimer>
 #include <algorithm>
@@ -239,8 +240,9 @@ class Inspector : public QScrollArea {
     connect(add, &QPushButton::clicked, this, [this, add] {
       QMenu m(add);
       QMap<QString, QMenu*> cats;
+      const QStringList hidden = ui::hiddenPlugins();
       for (const auto& d : sonora::ProcessorRegistry::list()) {
-        if (d.isInstrument) continue;
+        if (d.isInstrument || hidden.contains(QString::fromStdString(d.id))) continue;
         const QString c = QString::fromStdString(d.category), n = QString::fromStdString(d.displayName), id = QString::fromStdString(d.id);
         if (!cats.contains(c)) cats[c] = m.addMenu(c);
         cats[c]->addAction(n, this, [=, this] { s_->addPlugin(id, n, false, id.startsWith("vst3:") ? "VST3" : "BUILTIN", QString::fromStdString(trackId_)); });

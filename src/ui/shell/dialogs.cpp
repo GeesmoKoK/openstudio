@@ -1,4 +1,5 @@
 // Start page, options, key commands, macros, undo history and export.
+#include "ui/mixer/plugin_editor.h"
 #include <cmath>
 #include <QCheckBox>
 #include <QComboBox>
@@ -900,7 +901,7 @@ QDialog* createAddTracks(ArrangeState* s, QWidget* parent) {
           else t["input"] = {{"kind", "NONE"}};
           if (arm->isChecked()) t["recArm"] = true;
         }
-        if (k == "INSTRUMENT") t["fx"]["slots"].push_back({{"id", newId("fx")}, {"pluginId", "sonora.piano"}, {"name", "Piano"}, {"position", "INPUT"}, {"enabled", true}});
+        if (k == "INSTRUMENT") { t["fx"]["slots"].push_back({{"id", newId("fx")}, {"pluginId", "sonora.piano"}, {"name", "Piano"}, {"position", "INPUT"}, {"enabled", true}}); ui::startPreset(t["fx"]["slots"][0]); }
         if (!to.empty() && out->isEnabled()) t["output"] = {{"kind", "TRACK"}, {"targetTrackId", to}};
         made.insert(jx::q(t, "id"));
         ops::insertTrack(p, std::move(t), "");
@@ -992,6 +993,13 @@ QDialog* createMetronome(ArrangeState* s, QWidget* parent) {
   QObject::connect(bars, &QSpinBox::valueChanged, d, [=](int n) { put("countInBars", n); });
   follow(bars, [=](const json& t) { bars->setValue(jx::i(t, "countInBars")); });
   f->addRow(QObject::tr("Count-in bars"), bars);
+  auto* only = new QCheckBox(QObject::tr("Click only during the count-in"));
+  only->setObjectName("clickCountInOnly");
+  only->setChecked(jx::b(now, "clickCountInOnly"));
+  play->setEnabled(!only->isChecked());
+  QObject::connect(only, &QCheckBox::toggled, d, [=](bool on) { put("clickCountInOnly", on); });
+  follow(only, [=](const json& t) { only->setChecked(jx::b(t, "clickCountInOnly")); play->setEnabled(!only->isChecked()); });
+  f->addRow(QString(), only);
   auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
   QObject::connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
   f->addRow(bb);

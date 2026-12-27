@@ -429,10 +429,13 @@ void ArrangeState::extractChords() {
   const TimeMap m = tm_;
   struct Note { double a, b; int pitch; };
   std::vector<Note> notes;
+  std::vector<std::pair<double, double>> parts;
+  auto inPart = [&](double x, double y) { return std::any_of(parts.begin(), parts.end(), [&](const auto& k) { return y > k.first + 5e-6 && x < k.second - 5e-6; }); };
   double lo = 1e18, hi = 0;
   for (const json& t : jx::arr(p(), "tracks")) for (const json& c : jx::arr(t, "clips")) {
-    if (!ctx->clips.contains(jx::q(c, "id")) || !ops::isMidi(c)) continue;
+    if (!ctx->clips.contains(jx::q(c, "id")) || !ops::isMidi(c) || jx::b(c, "mute")) continue;
     const double a = ops::q0(c, m);
+    parts.push_back({a, ops::q1(c, m)});
     lo = std::min(lo, a); hi = std::max(hi, ops::q1(c, m));
     for (const json& n : ops::heardNotes(c, m)) if (!jx::b(n, "muted")) notes.push_back({a + jx::d(n, "startQn"), a + jx::d(n, "startQn") + jx::d(n, "lengthQn"), jx::i(n, "pitch")});
   }
@@ -443,18 +446,20 @@ void ArrangeState::extractChords() {
     return kinds.size() > 2 ? ed::chordName(l) : QString();
   };
   std::vector<std::pair<double, QString>> found;
-  auto put = [&](double q, const QString& t) { if (!t.isEmpty() && (found.empty() || found.back().second != t)) found.push_back({q, t}); };
+  bool gap = false;  // between two parts the chord may have been another
+  auto put = [&](double q, const QString& t) { if (!t.isEmpty() && (gap || found.empty() || found.back().second != t)) { found.push_back({q, t}); gap = false; } };
   for (int bar = m.bar(lo + 1e-6); m.barQn(bar) < hi - 1e-6; ++bar) {
-    const double a = std::max(lo, m.barQn(bar)), b = std::min(hi, m.barQn(bar + 1)), beat = m.sig(a + 1e-3).beatLen();
+    const double from = m.barQn(bar), a = std::max(lo, from), b = std::min(hi, m.barQn(bar + 1)), beat = m.sig(from + 1e-3).beatLen();
     bool any = false;
-    for (double x = a; x < b - 1e-6; x += beat) if (const QString t = name(x, std::min(b, x + beat)); !t.isEmpty()) { put(x, t); any = true; }
+    if (!inPart(a, b)) { gap = true; continue; }
+    for (double x = from; x < b - 1e-6; x += beat) if (x + beat > a + 1e-6) if (const QString t = name(std::max(a, x), std::min(b, x + beat)); !t.isEmpty()) { put(std::max(a, x), t); any = true; }
     if (!any) put(a, name(a, b));  // broken chords: all the notes of the bar
   }
   if (found.empty()) { emit message(tr("No chords were recognised in these notes")); return; }
   ctx->doc->edit(tr("Extract chords"), [&](json& p) {
     json& l = jx::arr(p, "chords");
     json keep = json::array();
-    for (json& e : l) if (const double q = toQ(e, "position", m, "BEATS"); q < lo - 1e-6 || q >= hi - 1e-6) keep.push_back(std::move(e));
+    for (json& e : l) if (const double q = toQ(e, "position", m, "BEATS"); !inPart(q, q + 1e-5)) keep.push_back(std::move(e));
     for (const auto& [q, t] : found) { json e = {{"id", newId("chd")}, {"position", q}, {"timeBase", "BEATS"}}; chordText(e, t); keep.push_back(std::move(e)); }
     std::stable_sort(keep.begin(), keep.end(), [&](const json& x, const json& y) { return toQ(x, "position", m, "BEATS") < toQ(y, "position", m, "BEATS"); });
     l = std::move(keep);

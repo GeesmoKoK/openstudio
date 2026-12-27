@@ -151,7 +151,7 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   menus();
 
   connect(ctx_, &AppContext::openEditor, this, &MainWindow::openEditorFor);
-  connect(ctx_, &AppContext::openPlugin, this, &MainWindow::openPluginFor);
+  connect(ctx_, &AppContext::openPlugin, this, [this](const QString& t, const QString& fx) { openPluginFor(t, fx); });
   connect(ctx_, &AppContext::message, s_, &ArrangeState::message);
   connect(ctx_, &AppContext::showPanel, this, &MainWindow::panel);
   auto say = [this](const QString& t) { status_->setText(t); lastProblems << t; };
@@ -179,6 +179,12 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
     if (arrange::projectEnd(doc_->p(), s_->tm()) > 0) view_->zoomToFit(); else { s_->pxQn = 24; emit s_->viewChanged(); }
     retitle();
     showStart(false);
+    if (const auto gone = s_->missingMedia().size(); gone && !opt_.headless) {
+      auto* b = new QMessageBox(QMessageBox::Warning, tr("Missing files"), tr("%1 audio files of this session are not where they were.").arg(gone), QMessageBox::Close, this);
+      b->setAttribute(Qt::WA_DeleteOnClose);
+      connect(b->addButton(tr("Locate..."), QMessageBox::AcceptRole), &QAbstractButton::clicked, this, [this] { ctx_->run("pool.locateMissing"); });
+      b->open();
+    }
   });
   connect(session_, &Session::saved, this, [this] { if (dialogs_["versions"]) dialogs_["versions"]->close(); retitle(); status_->setText(tr("Saved")); });
   connect(session_, &Session::warnings, this, [this](const QStringList& l) {
@@ -315,7 +321,7 @@ void MainWindow::panel(const QString& n, bool on) {
   emit s_->flagsChanged();
 }
 void MainWindow::openEditorFor(const QString&) { showStart(false); panel("editor", true); }  // the panel itself follows openEditor
-void MainWindow::openPluginFor(const QString& track, const QString& fx) {
+void MainWindow::openPluginFor(const QString& track, const QString& fx, QDialog* in) {
 #ifdef TRAM_HAS_HOST
   if (host_->openEditor(track, fx)) return;
 #endif
@@ -326,16 +332,23 @@ void MainWindow::openPluginFor(const QString& track, const QString& fx) {
     QString name;
     if (t) for (const json& f : jx::arr(jx::at(*t, "fx"), "slots")) if (jx::q(f, "id") == fx) name = jx::q(f, "name").isEmpty() ? jx::q(f, "pluginId") : jx::q(f, "name");
     if (name.isEmpty()) return;
-    auto* d = new QDialog(this);
+    auto* d = in ? in : new QDialog(this);
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle(jx::q(*t, "name") + ": " + name);
-    auto* v = new QVBoxLayout(d);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->addWidget(createPluginEditor(ctx_, track, fx, d));
-    connect(doc_, &Doc::changed, d, [this, d, track, fx] {  // the slot can vanish: undo, removal, another session
-      if (const json* k = Doc::track(doc_->p(), track.toStdString())) for (const json& f : jx::arr(jx::at(*k, "fx"), "slots")) if (jx::q(f, "id") == fx) return;
-      d->close();
-    });
+    if (!in) {
+      auto* v = new QVBoxLayout(d);
+      v->setContentsMargins(0, 0, 0, 0);
+      connect(doc_, &Doc::changed, d, [this, d, track] {  // the slot can vanish: undo, removal, another session
+        if (const json* k = Doc::track(doc_->p(), track.toStdString())) for (const json& f : jx::arr(jx::at(*k, "fx"), "slots")) if (jx::q(f, "id") == d->property("fx").toString()) return;
+        d->close();
+      });
+    } else {
+      dialogs_.remove("fx/" + track + '/' + d->property("fx").toString());
+      while (QLayoutItem* i = d->layout()->takeAt(0)) { i->widget()->hide(); i->widget()->deleteLater(); delete i; }  // the click came from in there
+    }
+    d->setProperty("fx", fx);
+    d->layout()->addWidget(createPluginEditor(ctx_, track, fx, d, [this, track, d](const QString& other) { openPluginFor(track, other, d); }));
+    if (in) d->adjustSize();
     dialogs_[key] = d;
   }
   dialogs_[key]->show();
@@ -551,6 +564,16 @@ void MainWindow::commands() {
   add("tools.keys", "Tools", tr("Key commands..."), "", [=, this] { dialog("keys", [this] { return createKeyEditor(s_, this); }); });
   add("tools.macros", "Tools", tr("Macros..."), "", [=, this] { dialog("macros", [this] { return createMacroEditor(s_, this); }); });
   add("tools.audioRestart", "Tools", tr("Restart audio"), "", [this] { s_->beforeRender(); bridge_->engine().start(audioConfig().dump()); });
+  add("pool.locateMissing", "Tools", tr("Locate missing files..."), "", [this] {
+    const int gone = int(s_->missingMedia().size());
+    if (!gone) { emit s_->message(tr("No files are missing")); return; }
+    const QString dir = QFileDialog::getExistingDirectory(this, tr("Folder with the missing files"), QSettings().value("browserDir").toString());
+    if (dir.isEmpty()) return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const int n = s_->locateMissing(dir);
+    QApplication::restoreOverrideCursor();
+    emit s_->message(tr("%1 of %2 missing files found").arg(n).arg(gone));
+  });
   add("pool.removeUnused", "Tools", tr("Remove unused media from the pool"), "", [this] {
     std::string used;  // takes can sit in clips, layers, frozen tracks and snapshots: look for the id anywhere outside the pool
     { json rest = doc_->p(); rest.erase("pool"); used = rest.dump(); }
@@ -613,7 +636,7 @@ void MainWindow::menus() {
   o->addSeparator();
   macroMenu_ = o->addMenu(tr("Macros"));
   connect(macroMenu_, &QMenu::aboutToShow, this, [this] { macroMenu_->clear(); for (const Command& c : ctx_->commands) if (c.id.startsWith("macro.")) macroMenu_->addAction(QString(c.title).replace("&", "&&"), this, [this, id = c.id] { ctx_->run(id); }); if (macroMenu_->isEmpty()) macroMenu_->addAction(tr("Nothing yet"))->setEnabled(false); });
-  more(o, {"tools.find", "tools.macros", "tools.keys", "-", "pool.removeUnused", "tools.audioRestart", "tools.options"});
+  more(o, {"tools.find", "tools.macros", "tools.keys", "-", "pool.locateMissing", "pool.removeUnused", "tools.audioRestart", "tools.options"});
   build(tr("&Help"), {"help.about"});
   syncActions();
 }

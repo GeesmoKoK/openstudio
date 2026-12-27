@@ -47,7 +47,7 @@ class MainWindow : public QMainWindow {
   bool maybeSave();                          // false: the user wants to stay
   bool save(bool as);
   void openEditorFor(const QString& clipId);
-  void openPluginFor(const QString& trackId, const QString& fxId);
+  void openPluginFor(const QString& trackId, const QString& fxId, QDialog* in = nullptr);  // in: the window that shows it instead of what it had
   void complain(const QString& title, const QString& text);
   void applySettings();
   void retitle();

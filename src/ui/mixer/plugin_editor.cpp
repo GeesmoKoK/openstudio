@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QSaveFile>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QInputDialog>
@@ -59,7 +60,8 @@ void setFxParam(json& slot, const Param& p, double v) {
 std::vector<PluginInfo> pluginList(AppContext* ctx) {
   std::vector<PluginInfo> v;
   const json r = ctx->engine->command({{"op", "listProcessors"}});
-  for (const auto& x : ja(r, "processors")) v.push_back({js(x, "id"), jq(x, "name").section(" (", 0, 0), jq(x, "category"), jv(x, "instrument", false)});
+  const QStringList hidden = hiddenPlugins();
+  for (const auto& x : ja(r, "processors")) if (!hidden.contains(jq(x, "id"))) v.push_back({js(x, "id"), jq(x, "name").section(" (", 0, 0), jq(x, "category"), jv(x, "instrument", false)});
   return v;
 }
 QStringList paramChoices(const std::string& pid, const Param& p) {
@@ -345,7 +347,7 @@ QPointer<QWidget>& activeEditor() { static QPointer<QWidget> a; return a; }
 
 class PluginEditor : public QWidget {
  public:
-  PluginEditor(AppContext* c, const QString& track, const QString& fx, QWidget* parent) : QWidget(parent), ctx_(c), track_(s(track)), fx_(s(fx)), keys_(c, {"plugin."}) {
+  PluginEditor(AppContext* c, const QString& track, const QString& fx, QWidget* parent, std::function<void(const QString&)> show) : QWidget(parent), show_(std::move(show)), ctx_(c), track_(s(track)), fx_(s(fx)), keys_(c, {"plugin."}) {
     setObjectName("pluginEditor");
     setStyleSheet(ui::styleSheet());
     setFocusPolicy(Qt::ClickFocus);
@@ -374,6 +376,9 @@ class PluginEditor : public QWidget {
   void copyAB() { edit("Copy to the other side", [&](json& x) { obj(x, "extra")["abOther"] = fullParams(x); }); }
   void bypass() { edit("Bypass insert", [](json& x) { x["bypass"] = !jv(x, "bypass", false); }); }
   void resetAll() { edit("Reset parameters", [&](json& x) { json m = json::object(); for (const Param& p : pluginParams(pid_)) m[std::to_string(p.id)] = p.def; x["params"] = m; x.erase("presetName"); }); }
+  void copy() { if (slot()) copySettings(*slot()); }
+  void paste() { if (canPasteSettings(pid_)) edit("Paste settings", [](json& x) { pasteSettings(x); }); else emit ctx_->message("Copy the settings of another insert of this plug-in first"); }
+  void setDefault(bool on) { if (QString e; slot() && !setDefaultPreset(pid_, on ? *slot() : json(), &e)) QMessageBox::warning(this, "Presets", "The settings could not be stored: " + e); }
   void stepPreset(int d) { if (preset_->count() < 2) return; const int i = std::clamp(preset_->currentIndex() + d, 1, preset_->count() - 1); preset_->setCurrentIndex(i); loadPreset(i); }
   void savePreset() {
     auto* d = new QInputDialog(this);
@@ -431,6 +436,10 @@ class PluginEditor : public QWidget {
     add("plugin.preset.next", "Next preset", "]", [](PluginEditor* e) { e->stepPreset(1); });
     add("plugin.preset.previous", "Previous preset", "[", [](PluginEditor* e) { e->stepPreset(-1); });
     add("plugin.preset.delete", "Delete preset", "", [](PluginEditor* e) { e->deletePreset(); });
+    add("plugin.settings.copy", "Copy settings", "Ctrl+C", [](PluginEditor* e) { e->copy(); });
+    add("plugin.settings.paste", "Paste settings", "Ctrl+V", [](PluginEditor* e) { e->paste(); });
+    add("plugin.preset.default", "Set as default", "", [](PluginEditor* e) { e->setDefault(true); });
+    add("plugin.preset.clearDefault", "Clear default", "", [](PluginEditor* e) { e->setDefault(false); });
     add("plugin.preset.save", "Save preset...", "Ctrl+Shift+S", [](PluginEditor* e) { e->savePreset(); });
   }
   void loadPreset(int i) {
@@ -466,6 +475,23 @@ class PluginEditor : public QWidget {
     auto* v = new QVBoxLayout(this); v->setContentsMargins(8, 8, 8, 8); v->setSpacing(8);
     if (!x) { v->addWidget(new QLabel("This insert no longer exists.")); return; }
     pid_ = js(*x, "pluginId");
+    auto* chain = new QHBoxLayout; chain->setSpacing(2);  // the inserts of the channel, when there are more
+    v->addLayout(chain);
+    sync_.push_back([this, chain, was = json()](const json&) mutable {
+      json now = json::array();
+      for (const auto& o : ja(jo(*Doc::track(ctx_->doc->p(), track_), "fx"), "slots")) now.push_back({js(o, "id"), js(o, "name").empty() ? js(o, "pluginId") : js(o, "name")});
+      if (now == was) return;
+      was = now;
+      while (QLayoutItem* i = chain->takeAt(0)) { if (i->widget()) i->widget()->deleteLater(); delete i; }
+      if (now.size() < 2) return;
+      for (const auto& o : now) {
+        const QString id = q(o[0].get<std::string>());
+        auto* b = new QToolButton(this); b->setObjectName("chain." + id); b->setText(q(o[1].get<std::string>()).replace("&", "&&")); b->setCheckable(true); b->setChecked(s(id) == fx_);
+        connect(b, &QToolButton::clicked, this, [this, b, id] { b->setChecked(s(id) == fx_); if (s(id) == fx_) return; if (show_) show_(id); else emit ctx_->openPlugin(q(track_), id); });
+        chain->addWidget(b);
+      }
+      chain->addStretch();
+    });
     auto* bar = new QHBoxLayout; bar->setSpacing(4);
     power_ = new Toggle("", theme::play, this); power_->setIconKind(Ico::Power); power_->setObjectName("power"); power_->setAccessibleName("Active"); power_->setFixedSize(26, 22);
     connect(power_, &QAbstractButton::clicked, this, [this] { bypass(); });
@@ -476,6 +502,17 @@ class PluginEditor : public QWidget {
     auto btn = [&](const char* id, int ico, const QString& t) { auto* b = cmdButton(ctx_, id, ico, t, this); bar->addWidget(b); connect(static_cast<QToolButton*>(b), &QToolButton::pressed, this, [this] { activeEditor() = this; }); return static_cast<QToolButton*>(b); };
     btn("plugin.preset.save", int(Ico::Plus), "");
     btn("plugin.preset.delete", int(Ico::Trash), "");
+    auto* more = new QToolButton(this); more->setText("..."); more->setObjectName("more"); more->setAccessibleName("Settings menu"); more->setToolTip("Copy, paste, default"); more->setPopupMode(QToolButton::InstantPopup);
+    auto* mm = new QMenu(more); more->setMenu(mm); bar->addWidget(more);
+    connect(mm, &QMenu::aboutToShow, this, [this, mm] {
+      mm->clear();
+      for (const char* id : {"plugin.settings.copy", "plugin.settings.paste", "plugin.preset.default", "plugin.preset.clearDefault"}) {
+        const Command c = ctx_->commands.value(id); auto* a = mm->addAction(c.title); a->setObjectName(id);
+        connect(a, &QAction::triggered, this, [this, n = c.id] { activeEditor() = this; ctx_->run(n); });
+        if (c.id == "plugin.settings.paste") a->setEnabled(canPasteSettings(pid_));
+        if (c.id == "plugin.preset.clearDefault") a->setEnabled(hasDefaultPreset(pid_));
+      }
+    });
     bar->addSpacing(8);
     ab_ = btn("plugin.ab.flip", -1, "A"); btn("plugin.ab.copy", -1, "Copy across"); btn("plugin.reset", -1, "Reset");
     bar->addStretch();
@@ -588,6 +625,7 @@ class PluginEditor : public QWidget {
     for (auto& f : sync_) f(*x);
   }
 
+  std::function<void(const QString&)> show_;
   AppContext* ctx_;
   std::string track_, fx_, pid_;
   KeyRouter keys_;
@@ -602,7 +640,7 @@ class PluginEditor : public QWidget {
 };
 }  // namespace
 
-QWidget* createPluginEditor(AppContext* ctx, const QString& trackId, const QString& fxId, QWidget* parent) { return new PluginEditor(ctx, trackId, fxId, parent); }
+QWidget* createPluginEditor(AppContext* ctx, const QString& trackId, const QString& fxId, QWidget* parent, std::function<void(const QString&)> show) { return new PluginEditor(ctx, trackId, fxId, parent, std::move(show)); }
 }  // namespace tram
 
 namespace tram::ui {
@@ -625,4 +663,33 @@ bool storePresetLibrary(const std::string& pid, const json& l, QString* err) {
   if (err) *err = f.errorString();
   return false;
 }
+namespace {
+json settingsOf(const json& slot) {  // a plug-in with a window of its own hands over a state, ours have parameters
+  if (const std::string state = js(slot, "stateBase64"); !state.empty()) return {{"state", state}};
+  json m = json::object();
+  for (const Param& p : pluginParams(js(slot, "pluginId"))) m[std::to_string(p.id)] = fxParam(slot, p);
+  return {{"params", m}};
+}
+void putSettings(json& slot, const json& o) {
+  if (o.contains("state")) { slot["stateBase64"] = o["state"]; slot.erase("params"); }
+  else { slot["params"] = jo(o, "params"); slot.erase("stateBase64"); }
+}
+json clip;  // {pluginId, params or state}
+}
+void startPreset(json& slot) {
+  const json l = presetLibrary(js(slot, "pluginId") + " default");
+  if (l.empty()) return;
+  putSettings(slot, l[0]);
+  if (const std::string n = js(l[0], "name"); !n.empty()) slot["presetName"] = n;
+}
+bool hasDefaultPreset(const std::string& pid) { return !presetLibrary(pid + " default").empty(); }
+bool setDefaultPreset(const std::string& pid, const json& slot, QString* err) {
+  json l = json::array();
+  if (slot.is_object()) { json o = settingsOf(slot); o["name"] = js(slot, "presetName"); l.push_back(o); }
+  return storePresetLibrary(pid + " default", l, err);
+}
+void copySettings(const json& slot) { clip = settingsOf(slot); clip["pluginId"] = js(slot, "pluginId"); }
+bool canPasteSettings(const std::string& pid) { return clip.is_object() && js(clip, "pluginId") == pid; }
+void pasteSettings(json& slot) { if (canPasteSettings(js(slot, "pluginId"))) { putSettings(slot, clip); slot.erase("presetName"); } }
+QStringList hiddenPlugins() { return QSettings().value("hiddenPlugins").toStringList(); }
 }  // namespace tram::ui

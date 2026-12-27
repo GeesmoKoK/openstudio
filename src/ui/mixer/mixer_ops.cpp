@@ -122,6 +122,7 @@ std::string addInsert(json& p, const std::string& track, const std::string& pid,
   json& sl = arr(obj(t, "fx"), "slots");
   json x = {{"id", newId("fx")}, {"pluginId", pid}, {"name", name}, {"position", "PRE_FADER"}, {"params", defaults(pid)}};
   if (pid.rfind("vst3:", 0) == 0) x["format"] = "VST3";
+  ui::startPreset(x);
   if (instrument) { x["extra"] = {{"instrument", true}}; index = 0; }
   const int n = int(sl.size());
   sl.insert(sl.begin() + (index < 0 || index > n ? n : index), x);
@@ -132,6 +133,7 @@ void replaceInsert(json& p, const std::string& track, const std::string& fx, con
   if (!x) return;
   json n = {{"id", js(*x, "id")}, {"pluginId", pid}, {"name", name}, {"position", js(*x, "position", "POST_FADER")}, {"params", defaults(pid)}, {"bypass", jv(*x, "bypass", false)}};
   if (pid.rfind("vst3:", 0) == 0) n["format"] = "VST3";
+  ui::startPreset(n);
   if (x->contains("sidechainSource")) n["sidechainSource"] = (*x)["sidechainSource"];
   if (jv(jo(*x, "extra"), "instrument", false)) n["extra"] = {{"instrument", true}};
   // automation written for the previous plug-in would drive unrelated parameters

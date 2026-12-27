@@ -576,7 +576,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
 void Engine::Impl::metronomeBlock(Graph& g, int n) {
   bool counting = tstate == TState::CountIn;
   bool rolling = tstate == TState::Rolling;
-  bool on = (metronome && rolling && (!g.clickRecordOnly || recording)) || counting;
+  bool on = (metronome && rolling && !g.clickCountInOnly && (!g.clickRecordOnly || recording)) || counting;
   int trig[16], ntrig = 0;
   bool trigAccent[16];
   if (on) {

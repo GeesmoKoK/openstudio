@@ -121,6 +121,8 @@ class ArrangeState : public QObject {
   void replaceAudio(const ops::Ids& ids, const QString& file, const std::string& pooled = {});  // a file, or one already in the pool
   static json isolate(const json& project, json track, bool withFx);  // one-track project for offline renders
 
+  std::vector<std::string> missingMedia() const;       // sources of the pool whose file is not there
+  int locateMissing(const QString& folder);            // looks for them by name, subfolders included; how many it found
   void addPlugin(const QString& pluginId, const QString& name, bool instrument, const QString& format, const QString& trackId);
   // Creates (id empty) or edits a chord, key, signature or lyric from what the user typed; renames markers and sections.
   void setGlobalText(const QString& key, const QString& id, double q, const QString& text);

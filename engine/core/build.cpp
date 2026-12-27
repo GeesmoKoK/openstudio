@@ -638,6 +638,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
   g->clickGain = (float)jv<double>(tr, "clickGain", 0.5);
   g->accentGain = (float)jv<double>(tr, "clickAccentGain", 1.0);
   g->clickRecordOnly = jv<bool>(tr, "clickDuringRecordOnly", false);
+  g->clickCountInOnly = jv<bool>(tr, "clickCountInOnly", false);
   g->countInBars = jv<int>(tr, "countInBars", 0);
   g->preRoll = jv<double>(tr, "preRollSeconds", 0);
   g->preRollBars = jv<int>(tr, "preRollBars", 0);

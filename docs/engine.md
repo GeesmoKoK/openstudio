@@ -29,7 +29,7 @@ channelMode, take gain/pan/phase, fades (shape LINEAR/FAST/SLOW/SMOOTH/SHARP/EQU
 `clip:gain` envelope, comping lanes (muted/solo). Automation lanes: volume pan panR width trim mute send:<id>:level|pan|mute
 fx:<id>:<param|bypass|wet>, modes OFF/READ/WRITE/TOUCH/LATCH/TRIM (touch/latch/write record any target, also without a lane: send op `touch` while the control is held).
 First-class model fields (read first, legacy `extra` location as fallback): `project.panLaw`, `project.root`, `project.recording{dir,format,bits}`
-(dir relative to root, default `<root>/Media`; setRecordDir overrides until the next load), `transport.{preRecordSeconds,clickSample,clickAccentSample}`,
+(dir relative to root, default `<root>/Media`; setRecordDir overrides until the next load), `transport.{preRecordSeconds,clickSample,clickAccentSample,clickCountInOnly}`,
 `track.{midiTranspose,midiRemapChannel,mpe}`. Legacy extras: `project.extra.panLaw` (CONST_POWER_3DB|LINEAR_6DB|COMPROMISE_4_5DB|BALANCE_0DB), `project.extra.root`,
 `track.extra.{midiTranspose,midiRemapChannel,mpe}`, `transport.extra.{preRecordSeconds,clickSample,clickAccentSample}`.
 

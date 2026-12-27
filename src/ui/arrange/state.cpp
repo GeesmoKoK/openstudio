@@ -3,6 +3,8 @@
 #include "sonora/dsp_api.h"
 #include "ui/editors/audio_ops.h"
 #include "ui/mixer/mixer_ops.h"
+#include "ui/mixer/plugin_editor.h"
+#include <QDirIterator>
 #include <QTemporaryDir>
 #include <QSaveFile>
 #include <QProcess>
@@ -724,9 +726,34 @@ void ArrangeState::freeze(const QString& id, bool on, FreezeWhat w) {
   });
 }
 
+std::vector<std::string> ArrangeState::missingMedia() const {
+  std::vector<std::string> out;
+  for (const json& x : jx::arr(jx::at(p(), "pool"), "sources")) if (const std::string f = jx::s(x, "path"); !f.empty() && !QFile::exists(absPath(f))) out.push_back(jx::s(x, "id"));
+  return out;
+}
+int ArrangeState::locateMissing(const QString& folder) {
+  const auto ids = missingMedia();
+  auto parts = [](const std::string& f) { return QString::fromStdString(f).replace('\\', '/').split('/', Qt::SkipEmptyParts); };  // a session from Windows, too
+  QMultiHash<QString, std::string> want;
+  for (const std::string& id : ids) if (const json* x = source(id)) if (const QStringList l = parts(jx::s(*x, "path")); !l.isEmpty()) want.insert(l.last().toLower(), id);
+  std::map<std::string, std::pair<int, QString>> best;  // of several with the name, the one whose folders are the most alike
+  if (!want.isEmpty()) for (QDirIterator it(folder, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {  // ponytail: synchronous walk; in the background if people point it at whole disks
+    it.next();
+    for (const std::string& id : want.values(it.fileName().toLower())) {
+      const QStringList a = parts(jx::s(*source(id), "path")), b = it.filePath().split('/', Qt::SkipEmptyParts);
+      int same = 0;
+      while (same < std::min(a.size(), b.size()) && !a[a.size() - 1 - same].compare(b[b.size() - 1 - same], Qt::CaseInsensitive)) ++same;
+      if (auto& k = best[id]; same > k.first) k = {same, it.filePath()};
+    }
+  }
+  if (!best.empty()) ctx->doc->edit(tr("Locate missing files"), [&](json& p) { for (json& x : jx::arr(p["pool"], "sources")) if (const auto k = best.find(jx::s(x, "id")); k != best.end()) x["path"] = k->second.second.toStdString(); });
+  return int(best.size());
+}
+
 void ArrangeState::addPlugin(const QString& pid, const QString& name, bool instrument, const QString& format, const QString& trackId) {
   json slot = {{"id", newId("fx")}, {"pluginId", pid.toStdString()}, {"name", name.toStdString()}, {"format", format.isEmpty() ? "BUILTIN" : format.toStdString()},
                {"position", instrument ? "INPUT" : "PRE_FADER"}, {"enabled", true}, {"bypass", false}, {"wet", 1.0}};
+  ui::startPreset(slot);
   QString made = trackId;
   const json* target = trackId.isEmpty() ? nullptr : Doc::track(p(), trackId.toStdString());
   if (instrument && (!target || (jx::s(*target, "kind") != "INSTRUMENT" && jx::s(*target, "kind") != "MIDI"))) {

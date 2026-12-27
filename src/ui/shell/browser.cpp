@@ -1,4 +1,6 @@
 // Right panel: instruments, effects, files and the session pool, all searchable and draggable.
+#include "ui/mixer/plugin_editor.h"
+#include "ui/theme.h"
 #include <filesystem>
 #include <QDesktopServices>
 #include <QInputDialog>
@@ -100,15 +102,25 @@ class Browser : public QWidget {
       connect(t, &QWidget::customContextMenuRequested, this, [this, t](const QPoint& at) {
         const QTreeWidgetItem* i = t->itemAt(at);
         const json j = i ? json::parse(i->data(0, Qt::UserRole).toString().toStdString(), nullptr, false) : json();
-        if (!j.is_object()) return;
-        const QString id = jx::q(j, "id");
         auto* m = new QMenu(this);
         m->setAttribute(Qt::WA_DeleteOnClose);
         m->setObjectName("pluginMenu");
+        QAction* all = new QAction(tr("Show hidden"), m);
+        all->setCheckable(true);
+        all->setChecked(showHidden_);
+        connect(all, &QAction::triggered, this, [this](bool on) { showHidden_ = on; fillPlugins(); });
+        if (!j.is_object()) { m->addAction(all); m->popup(t->viewport()->mapToGlobal(at)); return; }
+        const QString id = jx::q(j, "id");
         QAction* a = m->addAction(tr("Favourite"));
         a->setCheckable(true);
         a->setChecked(QSettings().value("favourites").toStringList().contains(id));
         connect(a, &QAction::triggered, this, [this, id](bool on) { QStringList l = QSettings().value("favourites").toStringList(); l.removeAll(id); if (on) l << id; QSettings().setValue("favourites", l); fillPlugins(); });
+        QAction* h = m->addAction(tr("Hide"));
+        h->setCheckable(true);
+        h->setChecked(ui::hiddenPlugins().contains(id));
+        connect(h, &QAction::triggered, this, [this, id](bool on) { QStringList l = ui::hiddenPlugins(); l.removeAll(id); if (on) l << id; QSettings().setValue("hiddenPlugins", l); fillPlugins(); });
+        m->addSeparator();
+        m->addAction(all);
         m->popup(t->viewport()->mapToGlobal(at));
       });
     }
@@ -248,6 +260,7 @@ class Browser : public QWidget {
         s_->ctx->select(s_->ctx->tracks, k);
         if (out) emit s_->message(tr("Events on hidden tracks or closed layers also use it and were not selected"));
       });
+      m.addAction(tr("Locate missing files..."), this, [&] { s_->ctx->run("pool.locateMissing"); });
       m.addAction(tr("Locate file..."), this, [&] {
         const QString f = QFileDialog::getOpenFileName(this, tr("Locate %1").arg(i->text(0)), dir_, tr("Audio (%1)").arg(kAudio.join(' ')));
         if (!f.isEmpty()) s_->ctx->doc->edit(tr("Relink media"), [&](json& p) { for (json& x : jx::arr(p["pool"], "sources")) if (jx::s(x, "id") == id) x["path"] = f.toStdString(); });
@@ -376,13 +389,17 @@ class Browser : public QWidget {
     const json r = json::parse(s_->ctx->engine->engine().command(R"({"op":"listProcessors"})"), nullptr, false);
     for (ItemTree* t : {instruments_, effects_}) t->clear();
     QMap<QString, QTreeWidgetItem*> groups;
+    const QStringList hidden = ui::hiddenPlugins();
     for (const json& p : jx::arr(r, "processors")) {
+      const bool out = hidden.contains(jx::q(p, "id"));
+      if (out && !showHidden_) continue;
       const bool inst = jx::b(p, "instrument"), vst = jx::s(p, "id").rfind("vst3:", 0) == 0;
       const QString cat = inst ? (vst ? tr("Plug-ins") : tr("Built in")) : jx::q(p, "category", "Other");
       const QString key = (inst ? "i" : "e") + cat;
       if (!groups.contains(key)) { auto* g = new QTreeWidgetItem(inst ? instruments_ : effects_, {cat}); g->setFlags(Qt::ItemIsEnabled); g->setExpanded(inst); groups[key] = g; }
       auto* i = new QTreeWidgetItem(groups[key], {jx::q(p, "name")});
       i->setIcon(0, icon(inst ? "instrument" : "effect"));
+      if (out) i->setForeground(0, theme::dim);
       i->setData(0, Qt::UserRole, QString::fromStdString(json{{"type", "plugin"}, {"id", jx::s(p, "id")}, {"name", jx::s(p, "name")}, {"instrument", inst}, {"format", vst ? "VST3" : "BUILTIN"}}.dump()));
     }
     for (ItemTree* t : {instruments_, effects_}) t->sortItems(0, Qt::AscendingOrder);
@@ -435,6 +452,7 @@ class Browser : public QWidget {
   }
 
   ArrangeState* s_;
+  bool showHidden_ = false;
   QLineEdit* find_;
   QTabWidget* tabs_;
   ItemTree *instruments_, *effects_, *pool_;

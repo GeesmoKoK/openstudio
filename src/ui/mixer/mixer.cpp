@@ -804,7 +804,7 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
   mainRow_ = new QHBoxLayout; h->addLayout(mainRow_);
   v->addLayout(h, 1);
 
-  connect(ctx->doc, &Doc::changed, this, [this] { sync(); });
+  connect(ctx->doc, &Doc::changed, this, [this] { if (ctx->doc->historic() && ctx->doc->historicStep().isEmpty()) overs = 0; sync(); });  // another session
   connect(ctx, &AppContext::selectionChanged, this, [this] { sync(); });
   connect(ctx->engine, &EngineBridge::polled, this, [this](const json& s) { polled(s); });
   sync();
@@ -992,6 +992,19 @@ void Console::insertMenu(const std::string& track, const std::string& fx, QPoint
       if (!std::strcmp(id, "mixer.insert.paste")) a->setEnabled(!clip_.is_null());
       connect(a, &QAction::triggered, this, [this, track, fx, n = std::string(id)] { focusInsert(track, fx); act(track, n.c_str()); });
     }
+    const std::string plug = js(*x, "pluginId");
+    m->addSeparator();
+    connect(m->addAction("Copy settings"), &QAction::triggered, this, [this, track, fx] { ctx->run("plugin.capture"); if (const json* t = Doc::track(p(), track)) if (const json* y = mix::slot(*t, fx)) copySettings(*y); });
+    auto* put = m->addAction("Paste settings"); put->setEnabled(canPasteSettings(plug));
+    connect(put, &QAction::triggered, this, [this, track, fx] { edit("Paste settings", [&](json& j) { if (json* t = Doc::track(j, track)) if (json* y = mix::slot(*t, fx)) pasteSettings(*y); }); });
+    connect(m->addAction("Set as default"), &QAction::triggered, this, [this, track, fx] {
+      ctx->run("plugin.capture");
+      const json* t = Doc::track(p(), track); const json* y = t ? mix::slot(*t, fx) : nullptr;
+      if (QString e; y && !setDefaultPreset(js(*y, "pluginId"), *y, &e)) QMessageBox::warning(this, "Set as default", "The settings could not be stored: " + e);
+    });
+    auto* clear = m->addAction("Clear default"); clear->setEnabled(hasDefaultPreset(plug));
+    connect(clear, &QAction::triggered, this, [plug] { setDefaultPreset(plug, json(), nullptr); });
+    m->addSeparator();
     const auto* d = sonora::ProcessorRegistry::find(js(*x, "pluginId"));
     pluginMenu(m->addMenu("Replace with"), [this, track, fx](const PluginInfo& i) { edit("Replace insert", [&](json& j) { mix::replaceInsert(j, track, fx, i.id, s(i.name)); }); }, d && d->isInstrument ? 1 : -1);
     if (js(*x, "format") == "VST3") {  // its own window has no room for our preset bar

@@ -217,7 +217,7 @@ struct Graph {
   int64_t loopS = 0, loopE = 0, punchS = 0, punchE = 0;
   // metronome
   float clickGain = 0.5f, accentGain = 1.f;
-  bool clickRecordOnly = false;
+  bool clickRecordOnly = false, clickCountInOnly = false;
   int countInBars = 0;
   double preRoll = 0;
   int preRollBars = 0;
