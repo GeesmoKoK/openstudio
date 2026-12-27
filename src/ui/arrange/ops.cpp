@@ -1481,7 +1481,7 @@ Ids importTracks(json& p, json from, const ImportWhat& w) {
   std::map<std::string, std::string> parent;
   for (const json& t : jx::arr(from, "tracks")) parent[jx::s(t, "id")] = jx::s(t, "parentId");
   auto gone = [&](const std::string& s) { return !s.empty() && s != "master" && !w.tracks.contains(QString::fromStdString(s)); };
-  std::vector<json> tracks, sources, midi, marks, chords;
+  std::vector<json> tracks, sources, midi, marks, chords, maps;
   for (json& t : jx::arr(from, "tracks")) {
     if (gone(jx::s(t, "id"))) continue;
     json more;
@@ -1514,10 +1514,11 @@ Ids importTracks(json& p, json from, const ImportWhat& w) {
   for (const json& t : tracks) { media.merge(mediaOf(t, "mediaId")); pooled.merge(mediaOf(t, "midiId")); }
   for (const json& s : jx::arr(jx::obj(from, "pool"), "sources")) if (media.count(jx::s(s, "id"))) sources.push_back(s);
   for (const json& s : jx::arr(from, "midiPool")) if (pooled.count(jx::s(s, "id"))) midi.push_back(s);
+  for (const json& k : jx::arr(from, "drumMaps")) if (std::any_of(tracks.begin(), tracks.end(), [&](const json& t) { return jx::s(t, "drumMapId") == jx::s(k, "id"); })) maps.push_back(k);
   if (w.markers) for (const json& k : jx::arr(from, "markers")) marks.push_back(k);
   if (w.chords) for (const json& k : jx::arr(from, "chords")) chords.push_back(k);
   std::vector<json*> all;
-  for (auto* v : {&tracks, &sources, &midi, &marks, &chords}) for (json& k : *v) all.push_back(&k);
+  for (auto* v : {&tracks, &sources, &midi, &marks, &chords, &maps}) for (json& k : *v) all.push_back(&k);
   std::function<void(json&)> plain = [&](json& j) {  // what ties a piece to its place in a .song file does not hold here
     if (j.is_object() && j.contains("extra") && j["extra"].is_object()) j["extra"].erase("song");
     if (j.is_structured()) for (json& e : j) if (e.is_structured()) plain(e);
@@ -1527,6 +1528,7 @@ Ids importTracks(json& p, json from, const ImportWhat& w) {
   Ids made;
   for (json& s : sources) jx::arr(jx::obj(p, "pool"), "sources").push_back(std::move(s));
   for (json& s : midi) jx::arr(p, "midiPool").push_back(std::move(s));
+  for (json& k : maps) jx::arr(p, "drumMaps").push_back(std::move(k));
   for (json& t : tracks) { made.insert(jx::q(t, "id")); jx::arr(p, "tracks").push_back(std::move(t)); }
   for (json& k : marks) jx::arr(p, "markers").push_back(std::move(k));
   for (json& k : chords) {

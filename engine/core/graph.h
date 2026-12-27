@@ -1,6 +1,8 @@
 // Internal engine data: persistent runtime objects (survive graph rebuilds, keyed by model ids) and the
 // immutable render Graph snapshot built on the control thread and swapped atomically into the audio thread.
 #pragma once
+#include <map>
+#include <set>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -76,6 +78,8 @@ struct FxRT {
   std::atomic<bool> bypass{false};
   AtomicF wet{1};
   std::atomic<float> load{0};  // share of the block it takes, smoothed; only while profiling
+  std::map<int, std::string> sounds;  // files it has been given (control thread)
+  std::set<int> silent;               // those it could not read
   std::string appliedState;  // last applied stateBase64 (control thread)
 };
 

@@ -115,14 +115,24 @@ void StartPage::refresh() {
   }
   int shown = 0;
   for (const QString& f : Session::recent()) {
-    if (++shown > 10) break;
+    const bool stays = Session::pinned().contains(f);
+    if (++shown > 10 && !stays) break;
     const QFileInfo i(f);
     auto* b = new QPushButton(i.completeBaseName() + "     " + i.lastModified().toString("d MMM yyyy  hh:mm"));
     b->setToolTip(f);
     b->setFlat(true);
     b->setStyleSheet("text-align: left; padding: 5px 4px;");
     connect(b, &QPushButton::clicked, this, [this, f] { emit openRequested(f); });
-    recent_->addWidget(b);
+    auto* w = new QWidget;
+    auto* h = new QHBoxLayout(w);
+    h->setContentsMargins(0, 0, 0, 0);
+    auto* x = new QPushButton(stays ? tr("Unpin") : tr("Pin"));
+    x->setObjectName("pin");
+    x->setAccessibleName((stays ? tr("Unpin %1") : tr("Pin %1")).arg(i.completeBaseName()));
+    x->setToolTip(tr("A pinned session stays at the top of the list"));
+    connect(x, &QPushButton::clicked, this, [this, f, stays] { Session::pin(f, !stays); refresh(); });
+    h->addWidget(b, 1); h->addWidget(x);
+    recent_->addWidget(w);
   }
   if (!shown) { auto* l = new QLabel(tr("Sessions you save will be listed here.")); l->setObjectName("dim"); recent_->addWidget(l); }
   const auto rec = Session::recoveries();
@@ -166,6 +176,11 @@ void applyKeys(AppContext* c) {
   st.beginGroup("keys");
   for (const QString& id : st.childKeys()) if (c->commands.contains(id)) c->commands[id].key = QKeySequence::fromString(st.value(id).toString(), QKeySequence::PortableText);
 }
+void resetKeys(AppContext* c) {
+  QSettings().remove("keys");
+  for (const QString& id : c->commands.keys()) c->commands[id].key = defaultKey(c, id);
+  emit c->commandsChanged();
+}
 void setKey(AppContext* c, const QString& id, const QKeySequence& k) {
   if (!c->commands.contains(id)) return;
   defaults(c);
@@ -176,6 +191,36 @@ void setKey(AppContext* c, const QString& id, const QKeySequence& k) {
   emit c->commandsChanged();
 }
 
+QByteArray keysFile(AppContext* c) {  // only what differs from the defaults
+  json k = json::object();
+  for (const Command& x : std::as_const(c->commands)) if (x.key != defaultKey(c, x.id)) k[x.id.toStdString()] = x.key.toString(QKeySequence::PortableText).toStdString();
+  return QByteArray::fromStdString(json{{"openstudioKeys", 1}, {"keys", k}}.dump(1));
+}
+bool loadKeys(AppContext* c, const QByteArray& file) {
+  const json j = json::parse(file.toStdString(), nullptr, false);
+  if (!j.is_object() || !j.contains("openstudioKeys") || !jx::at(j, "keys").is_object()) return false;
+  resetKeys(c);
+  QSettings st;
+  for (const auto& [id, k] : jx::at(j, "keys").items()) if (const QString i = QString::fromStdString(id); k.is_string() && c->commands.contains(i)) {
+    c->commands[i].key = QKeySequence::fromString(QString::fromStdString(k.get<std::string>()), QKeySequence::PortableText);
+    st.setValue("keys/" + i, c->commands[i].key.toString(QKeySequence::PortableText));
+  }
+  // Not one after the other through setKey, which would take a key from a command that is about to lose it anyway. What is
+  // left double (a file of another version) goes to the one the file names.
+  for (const auto& [id, k] : jx::at(j, "keys").items()) if (const QString i = QString::fromStdString(id); c->commands.contains(i) && !c->commands[i].key.isEmpty()) setKey(c, i, c->commands[i].key);
+  emit c->commandsChanged();
+  return true;
+}
+QString keysText(AppContext* c) {
+  QList<Command> l = c->commands.values();
+  std::sort(l.begin(), l.end(), [](const Command& a, const Command& b) { return std::tie(a.group, a.title) < std::tie(b.group, b.title); });
+  QString out, group;
+  for (const Command& k : l) if (!k.key.isEmpty()) {
+    if (k.group != group) out += (out.isEmpty() ? "" : "\n") + (group = k.group) + "\n";
+    out += "  " + k.key.toString(QKeySequence::NativeText).leftJustified(20) + ' ' + k.title + "\n";
+  }
+  return out;
+}
 QDialog* createKeyEditor(ArrangeState* s, QWidget* parent) {
   auto* d = new QDialog(parent);
   AppContext* c = s->ctx;
@@ -242,11 +287,27 @@ QDialog* createKeyEditor(ArrangeState* s, QWidget* parent) {
   QObject::connect(def, &QPushButton::clicked, d, [=] { if (!current().isEmpty()) { setKey(c, current(), defaultKey(c, current())); fill(); } });
   QObject::connect(all, &QPushButton::clicked, d, [=] {
     if (QMessageBox::question(d, QObject::tr("Reset all"), QObject::tr("Return every key command to its default?")) != QMessageBox::Yes) return;
-    QSettings().remove("keys");
-    for (const QString& id : c->commands.keys()) c->commands[id].key = defaultKey(c, id);
-    emit c->commandsChanged();
+    resetKeys(c);
     fill();
   });
+  auto* files = new QHBoxLayout;
+  auto button = [&](const QString& name, const char* id) { auto* b = new QPushButton(name); b->setObjectName(id); b->setAutoDefault(false); files->addWidget(b); return b; };
+  auto store = [=](const QString& title, const QString& name, const QString& filter, const std::function<QByteArray()>& text) {
+    const QString f = QFileDialog::getSaveFileName(d, title, QDir::homePath() + '/' + name, filter);
+    if (f.isEmpty()) return;
+    QFile o(f);
+    if (const QByteArray t = text(); !o.open(QIODevice::WriteOnly) || o.write(t) != t.size() || !o.flush()) QMessageBox::warning(d, title, o.errorString());
+  };
+  QObject::connect(button(QObject::tr("Export..."), "exportKeys"), &QPushButton::clicked, d, [=] { store(QObject::tr("Export key commands"), "keys.json", QObject::tr("Key commands (*.json)"), [=] { return keysFile(c); }); });
+  QObject::connect(button(QObject::tr("Import..."), "importKeys"), &QPushButton::clicked, d, [=] {
+    const QString f = QFileDialog::getOpenFileName(d, QObject::tr("Import key commands"), QDir::homePath(), QObject::tr("Key commands (*.json)"));
+    if (f.isEmpty()) return;
+    if (QFile in(f); !in.open(QIODevice::ReadOnly) || !loadKeys(c, in.readAll())) QMessageBox::warning(d, QObject::tr("Import key commands"), QObject::tr("This is not a file with key commands. Nothing was changed."));
+    fill();
+  });
+  QObject::connect(button(QObject::tr("Export as text..."), "textKeys"), &QPushButton::clicked, d, [=] { store(QObject::tr("Export as text"), "keys.txt", QObject::tr("Text (*.txt)"), [=] { return keysText(c).toUtf8(); }); });
+  files->addStretch();
+  v->addLayout(files);
   fill();
   return d;
 }

@@ -1,6 +1,7 @@
 #include "state.h"
 #include "format/interchange.h"
 #include "sonora/dsp_api.h"
+#include "sonora/processor_registry.h"
 #include "ui/editors/audio_ops.h"
 #include "ui/mixer/mixer_ops.h"
 #include "ui/mixer/plugin_editor.h"
@@ -726,9 +727,40 @@ void ArrangeState::freeze(const QString& id, bool on, FreezeWhat w) {
   });
 }
 
+void ArrangeState::loadSound(const QString& trackId, const QString& fxId, int pad, const QString& file) {
+  auto put = [=, this](const QString& path, double sr, double frames) {
+    const json* t = Doc::track(p(), trackId.toStdString());
+    if (!t || !mix::slot(*t, fxId.toStdString())) return;  // gone while the file was being read
+    ctx->doc->edit(path.isEmpty() ? tr("Remove sound") : tr("Load sound"), [&](json& p) {
+      json& x = *mix::slot(*Doc::track(p, trackId.toStdString()), fxId.toStdString());
+      const std::string k = std::to_string(pad);
+      if (path.isEmpty()) { if (x.contains("samples")) x["samples"].erase(k); return; }
+      const std::string id = addSource(p, path, QFileInfo(file).completeBaseName(), sr, frames, 0);
+      p["pool"]["sources"].back()["originalPath"] = file.toStdString();
+      jx::obj(x, "samples")[k] = {{"mediaId", id}};
+    });
+  };
+  if (file.isEmpty()) return put({}, 0, 0);
+  const json* t = Doc::track(p(), trackId.toStdString());
+  const json* x = t ? mix::slot(*t, fxId.toStdString()) : nullptr;
+  if (x && jx::s(*x, "pluginId") == "sonora.sampler" && QStringList{"sf2", "sfz"}.contains(QFileInfo(file).suffix().toLower())) {  // stays where it is: an .sfz has its sounds around it
+    const std::unique_ptr<sonora::Processor> probe = sonora::ProcessorRegistry::create("sonora.sampler");
+    probe->prepare(48000, 512);
+    if (!probe->loadSound(0, file.toStdString())) { emit message(tr("Could not import: %1").arg(QFileInfo(file).fileName())); return; }
+    return put(QFileInfo(file).absoluteFilePath(), 0, 0);
+  }
+  const QString dst = freeName(mediaDir(), safeName(QFileInfo(file).completeBaseName()));
+  auto r = std::make_shared<json>();
+  job(tr("Importing audio"), [=, this] { *r = importFile(ctx->engine->engine(), file, dst); }, [=, this] {
+    if (!r->is_object() || r->contains("error")) { emit message(tr("Could not import: %1").arg(QFileInfo(file).fileName())); return; }
+    const double sr = jx::d(*r, "sampleRate", 48000);
+    put(dst, sr, jx::d(*r, "seconds") * sr);
+  });
+}
+
 std::vector<std::string> ArrangeState::missingMedia() const {
   std::vector<std::string> out;
-  for (const json& x : jx::arr(jx::at(p(), "pool"), "sources")) if (const std::string f = jx::s(x, "path"); !f.empty() && !QFile::exists(absPath(f))) out.push_back(jx::s(x, "id"));
+  for (const json& x : jx::arr(jx::at(p(), "pool"), "sources")) if (const std::string f = jx::s(x, "path"); !f.empty() && !QFileInfo(absPath(f)).isReadable()) out.push_back(jx::s(x, "id"));
   return out;
 }
 int ArrangeState::locateMissing(const QString& folder) {
@@ -737,7 +769,7 @@ int ArrangeState::locateMissing(const QString& folder) {
   QMultiHash<QString, std::string> want;
   for (const std::string& id : ids) if (const json* x = source(id)) if (const QStringList l = parts(jx::s(*x, "path")); !l.isEmpty()) want.insert(l.last().toLower(), id);
   std::map<std::string, std::pair<int, QString>> best;  // of several with the name, the one whose folders are the most alike
-  if (!want.isEmpty()) for (QDirIterator it(folder, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {  // ponytail: synchronous walk; in the background if people point it at whole disks
+  if (!want.isEmpty()) for (QDirIterator it(folder, QDir::Files | QDir::Readable, QDirIterator::Subdirectories | QDirIterator::FollowSymlinks); it.hasNext();) {  // ponytail: synchronous walk; in the background if people point it at whole disks
     it.next();
     for (const std::string& id : want.values(it.fileName().toLower())) {
       const QStringList a = parts(jx::s(*source(id), "path")), b = it.filePath().split('/', Qt::SkipEmptyParts);

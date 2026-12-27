@@ -60,6 +60,10 @@ QDialog* createExport(ArrangeState*, QWidget* parent, const QString& suggested, 
 // Shortcuts: overrides kept in QSettings on top of each command's own default.
 void applyKeys(AppContext*);
 QString keyScope(const QString& id);  // "" = global; panels route their own keys, so "M" may exist once per scope
+void resetKeys(AppContext*);
+QByteArray keysFile(AppContext*);                       // a mapping to take to another computer
+bool loadKeys(AppContext*, const QByteArray& file);     // instead of the present one; false: not such a file, nothing changed
+QString keysText(AppContext*);                          // to print
 void setKey(AppContext*, const QString& id, const QKeySequence& k);  // also stores it; clears the key elsewhere
 QKeySequence defaultKey(AppContext*, const QString& id);
 struct Macro { QString id, name; QStringList steps; };

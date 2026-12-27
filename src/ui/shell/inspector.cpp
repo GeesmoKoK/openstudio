@@ -82,6 +82,8 @@ class Inspector : public QScrollArea {
     if (const json* t = track()) { k = jx::q(*t, "id") + jx::q(*t, "kind") + (jx::at(jx::at(*t, "extra"), "frozen").is_object() ? "*" : ""); for (const json& f : jx::arr(jx::at(*t, "fx"), "slots")) k += jx::q(f, "id"); for (const json& f : jx::arr(*t, "sends")) k += jx::q(f, "id"); }
     if (const json* c = clip()) k += '/' + jx::q(*c, "id") + QString::number(s_->ctx->clips.size());
     k += QString::number(jx::arr(p(), "tracks").size());
+    for (const json& g : jx::arr(p(), "groups")) k += jx::q(g, "id") + jx::q(g, "name");
+    if (const json* t = track(); t && jx::arr(*t, "groupIds").size() > 1) k += "several";
     return k;
   }
   void editTrack(const QString& n, const std::function<void(json&)>& f, const QString& merge = {}) {
@@ -195,6 +197,13 @@ class Inspector : public QScrollArea {
             [=] { const double g = jx::d(jx::at(cur(), "extra"), "recordQuantize"); for (const char* x : {"1", "0.5", "0.333333333333", "0.25", "0.166666666667", "0.125"}) if (std::abs(QString(x).toDouble() - g) < 1e-6) return QString(x); return QString("0"); },
             [this](const QString& d) { editTrack(tr("Quantize while recording"), [&](json& k) { json& x = jx::obj(k, "extra"); if (d == "0") x.erase("recordQuantize"); else x["recordQuantize"] = d == "0.333333333333" ? 1 / 3.0 : d == "0.166666666667" ? 1 / 6.0 : d.toDouble(); }); });
       combo(f, tr("Record"), {{tr("New part"), "INPUT"}, {tr("Overdub"), "MIDI_OVERDUB"}, {tr("Replace"), "MIDI_REPLACE"}}, [=] { return jx::q(cur(), "recMode", "INPUT"); }, [this](const QString& d) { editTrack(tr("Record mode"), [&](json& k) { k["recMode"] = d.toStdString(); }); });
+    }
+    if (id != "master") {
+      QList<std::pair<QString, QString>> groups{{tr("None"), ""}};
+      for (const json& g : jx::arr(p(), "groups")) groups << std::pair{jx::q(g, "name"), jx::q(g, "id")};
+      if (jx::arr(t, "groupIds").size() > 1) groups << std::pair{tr("Several"), "*"};
+      combo(f, tr("Group"), groups, [=] { const json& l = jx::arr(cur(), "groupIds"); return l.size() > 1 ? QString("*") : l.empty() ? QString("") : QString::fromStdString(l[0].get<std::string>()); },
+            [this](const QString& d) { if (d != "*") editTrack(tr("Group membership"), [&](json& k) { k["groupIds"] = d.isEmpty() ? json::array() : json::array({d.toStdString()}); }); });
     }
     if (id != "master" && kind != "VCA") {
       QList<std::pair<QString, QString>> out{{tr("Main"), "MASTER"}, {tr("Parent"), "PARENT"}, {tr("None"), "NONE"}};

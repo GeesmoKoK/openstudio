@@ -1,4 +1,5 @@
 #include "ui/arrange/ops.h"
+#include "ui/mixer/plugin_editor.h"
 #include "session.h"
 #include <QCoreApplication>
 #include <QDateTime>
@@ -43,6 +44,8 @@ QStringList Session::userTemplates() {
 bool Session::saveTemplate(const QString& name, QString* err) {
   if (beforeSave) beforeSave();
   json p = ctx_->doc->p();
+  const json pool = jx::arr(jx::at(p, "pool"), "sources");
+  const QString root = jx::q(p, "root");
   for (const char* k : {"root", "markers", "regions", "chords", "keyEvents", "loop", "punch"}) p.erase(k);
   if (p.contains("pool")) p["pool"]["sources"] = json::array();
   if (p.contains("extra")) for (const char* k : {"song", "lyrics", "recoveredAt"}) p["extra"].erase(k);
@@ -51,6 +54,11 @@ bool Session::saveTemplate(const QString& name, QString* err) {
     t["clips"] = json::array(); t.erase("lanes"); t["automation"] = json::array(); t["recArm"] = false; };
   if (p.contains("tracks")) for (json& t : p["tracks"]) clean(t);
   if (p.contains("master")) p["master"]["automation"] = json::array();
+  const auto sounds = ops::mediaOf(jx::arr(p, "tracks"), "mediaId");  // of samplers and pads; the template finds them where they are now
+  for (json x : pool) if (sounds.count(jx::s(x, "id"))) {
+    if (const QString f = jx::q(x, "path"); !root.isEmpty() && !QDir::isAbsolutePath(f)) x["path"] = (root + '/' + f).toStdString();
+    p["pool"]["sources"].push_back(std::move(x));
+  }
   const QString file = userTemplateFile(name);
   QDir().mkpath(QFileInfo(file).path());
   QSaveFile f(file);
@@ -111,7 +119,7 @@ json Session::templateProject(const QString& id) {
   auto add = [&](const char* kind, const char* name, const std::string& parent = {}, const char* plugin = nullptr) {
     json t = ops::newTrack(kind, name, int(tracks.size()));
     if (!parent.empty()) t["parentId"] = parent;
-    if (plugin) t["fx"]["slots"].push_back({{"id", newId("fx")}, {"pluginId", plugin}, {"name", name}, {"position", std::string(kind) == "INSTRUMENT" ? "INPUT" : "PRE_FADER"}, {"enabled", true}});
+    if (plugin) { t["fx"]["slots"].push_back({{"id", newId("fx")}, {"pluginId", plugin}, {"name", name}, {"position", std::string(kind) == "INSTRUMENT" ? "INPUT" : "PRE_FADER"}, {"enabled", true}}); ui::startPreset(t["fx"]["slots"][0]); }
     tracks.push_back(t);
     return tracks.back()["id"].get<std::string>();
   };
@@ -282,8 +290,16 @@ bool Session::saveOwn(const QString& f, const QString& dir, QString* err) {
   return true;
 }
 
+QStringList Session::pinned() { return QSettings().value("pinned").toStringList(); }
+void Session::pin(const QString& f, bool on) {
+  QStringList l = pinned();
+  l.removeAll(f);
+  if (on) l << f;
+  QSettings().setValue("pinned", l);
+}
 QStringList Session::recent() {
-  QStringList l = QSettings().value("recent").toStringList();
+  QStringList l = pinned();
+  for (const QString& f : QSettings().value("recent").toStringList()) if (!l.contains(f)) l << f;
   l.removeIf([](const QString& f) { return !QFile::exists(f); });
   return l;
 }

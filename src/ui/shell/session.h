@@ -39,7 +39,9 @@ class Session : public QObject {
   void openImported(json project);      // from another format: untitled; project.root says where its media is
   static QString freshRoot();           // folder for the media of a session without a file
 
-  static QStringList recent();          // existing files, most recent first
+  static QStringList recent();          // existing files, most recent first  // the pinned ones first
+  static QStringList pinned();
+  static void pin(const QString& file, bool on);
   static void remember(const QString& file);
   static QList<Recovery> recoveries();  // left behind by a crash
   bool recover(const Recovery& r, QString* error);

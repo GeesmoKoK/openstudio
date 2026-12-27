@@ -1,5 +1,6 @@
 // SONORA processor contract. Owned by engine-core; dsp/io/CLAP hosts implement it.
 #pragma once
+#include <string>
 #include <cstddef>
 #include <cstdint>
 
@@ -31,6 +32,7 @@ class Processor {                      // fx, instruments, built-in or CLAP-host
   virtual size_t saveState(uint8_t* buf, size_t cap) const = 0;
   virtual bool  loadState(const uint8_t* buf, size_t n) = 0;
   virtual void  reset() {}
+  virtual bool  loadSound(int slot, const std::string& path) { (void)slot; (void)path; return false; }  // sampler: 0, drum machine: the pad; an empty path takes it out. Control thread.
 };
 
 }  // namespace sonora

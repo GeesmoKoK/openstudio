@@ -293,6 +293,21 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
         n->appliedState = state;
         frt = n;
       }
+      if (frt->proc) {
+        std::map<int, std::string> want;  // fx.samples: {"<pad>": {"mediaId"}}
+        for (auto& [k, v] : jo(p, "samples").items()) for (auto& m : ja(jo(P, "pool"), "sources")) if (js(m, "id") == js(v, "mediaId")) want[std::atoi(k.c_str())] = resolvePath(js(m, "path"));
+        std::set<int> all;
+        for (auto* m : {&want, &frt->sounds}) for (auto& [k, v] : *m) all.insert(k);
+        for (int k : all) {
+          const std::string file = want.count(k) ? want[k] : "", had = frt->sounds.count(k) ? frt->sounds[k] : "";
+          if (file == had && !frt->silent.count(k)) continue;
+          if (file.empty()) frt->sounds.erase(k); else frt->sounds[k] = file;
+          if (frt->proc->loadSound(k, file)) { frt->silent.erase(k); continue; }
+          if (file != had) frt->proc->loadSound(k, "");
+          if (file != had) post({{"type", "EngineError"}, {"code", "soundMissing"}, {"message", "sound cannot be read: " + file}});
+          frt->silent.insert(k);
+        }
+      }
       g->keep.push_back(frt);
       frt->bypass.store(chainBypass || jv<bool>(p, "bypass", false));
       frt->wet.set((float)jv<double>(p, "wet", 1));

@@ -442,7 +442,7 @@ class Browser : public QWidget {
     pool_->clear();
     for (const json& x : src) {
       const QString path = s_->absPath(jx::s(x, "path"));
-      const bool there = QFileInfo::exists(path);
+      const bool there = QFileInfo(path).isReadable();
       auto* i = new QTreeWidgetItem(pool_, {(jx::q(x, "name").isEmpty() ? QFileInfo(path).fileName() : jx::q(x, "name")) + (there ? QString() : tr("  (missing)"))});
       i->setIcon(0, icon("audio"));
       i->setToolTip(0, path);

@@ -167,6 +167,7 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   connect(ctx_, &AppContext::toolChanged, this, queue);
   connect(doc_, &Doc::changed, this, queue);
   connect(doc_, &Doc::dirtyChanged, this, &MainWindow::retitle);
+  ctx_->loadSound = [s = QPointer(s_)](const QString& t, const QString& fx, int pad, const QString& f) { if (s) s->loadSound(t, fx, pad, f); };
   connect(session_, &Session::opened, this, [this] {
     for (const auto& d : dialogs_) if (d) d->close();  // they were showing the session that is gone
     s_->clearRange();
@@ -333,6 +334,7 @@ void MainWindow::openPluginFor(const QString& track, const QString& fx, QDialog*
     if (t) for (const json& f : jx::arr(jx::at(*t, "fx"), "slots")) if (jx::q(f, "id") == fx) name = jx::q(f, "name").isEmpty() ? jx::q(f, "pluginId") : jx::q(f, "name");
     if (name.isEmpty()) return;
     auto* d = in ? in : new QDialog(this);
+    const bool byKeys = in && in->focusWidget() && in->focusWidget()->objectName().startsWith("chain.");  // the names take the focus from the keyboard only
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle(jx::q(*t, "name") + ": " + name);
     if (!in) {
@@ -347,8 +349,10 @@ void MainWindow::openPluginFor(const QString& track, const QString& fx, QDialog*
       while (QLayoutItem* i = d->layout()->takeAt(0)) { i->widget()->hide(); i->widget()->deleteLater(); delete i; }  // the click came from in there
     }
     d->setProperty("fx", fx);
-    d->layout()->addWidget(createPluginEditor(ctx_, track, fx, d, [this, track, d](const QString& other) { openPluginFor(track, other, d); }));
+    QWidget* editor = createPluginEditor(ctx_, track, fx, d, [this, track, d](const QString& other) { openPluginFor(track, other, d); });
+    d->layout()->addWidget(editor);
     if (in) d->adjustSize();
+    if (byKeys) if (auto* b = editor->findChild<QWidget*>("chain." + fx)) b->setFocus();
     dialogs_[key] = d;
   }
   dialogs_[key]->show();
@@ -415,7 +419,7 @@ bool MainWindow::openPath(const QString& f) {
           json k = ops::newTrack("INSTRUMENT", jx::q(t, "name"), int(p["tracks"].size()));
           for (auto it = k.begin(); it != k.end(); ++it) if (!t.contains(it.key())) t[it.key()] = it.value();
           t["kind"] = "INSTRUMENT";
-          if (jx::arr(jx::obj(t, "fx"), "slots").empty()) t["fx"]["slots"].push_back({{"id", newId("fx")}, {"pluginId", "sonora.piano"}, {"name", "Piano"}, {"position", "INPUT"}, {"enabled", true}});
+          if (jx::arr(jx::obj(t, "fx"), "slots").empty()) { t["fx"]["slots"].push_back({{"id", newId("fx")}, {"pluginId", "sonora.piano"}, {"name", "Piano"}, {"position", "INPUT"}, {"enabled", true}}); ui::startPreset(t["fx"]["slots"][0]); }
           ops::insertTrack(p, std::move(t));
         }
         for (const json& src : jx::arr(got.project, "midiPool")) jx::arr(p, "midiPool").push_back(src);

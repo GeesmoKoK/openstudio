@@ -33,6 +33,9 @@ First-class model fields (read first, legacy `extra` location as fallback): `pro
 `track.{midiTranspose,midiRemapChannel,mpe}`. Legacy extras: `project.extra.panLaw` (CONST_POWER_3DB|LINEAR_6DB|COMPROMISE_4_5DB|BALANCE_0DB), `project.extra.root`,
 `track.extra.{midiTranspose,midiRemapChannel,mpe}`, `transport.extra.{preRecordSeconds,clickSample,clickAccentSample}`.
 
+`fx.slots[].samples` = `{"<n>": {"mediaId"}}`: the files of a sampler (`"0"`: WAV, SFZ or SF2) or of the pads of the drum machine (`"0"`..`"15"`: WAV), by
+their id in the pool. They are read when the project is loaded; one that cannot be read is reported once as `soundMissing` and tried again at the next load.
+
 ## Commands (`command(json)` -> `{"ok":true}` | `{"ok":false,"error"}`)
 EngineCommands ops: addTrack removeTrack updateTrack (also "master") setParam addClip removeClip moveClip updateClip
 setAutomationPoint removeAutomationPoint setTempoMap setPlugin. Extra: removePlugin, patch{patch: JSON merge-patch on project},

@@ -20,6 +20,11 @@
 #include <QPainterPath>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QFileDialog>
+#include <QMimeData>
+#include <QDropEvent>
+#include <QStyleOptionToolButton>
+#include <QStylePainter>
 #include <QToolButton>
 #include <complex>
 #include <map>
@@ -345,6 +350,21 @@ namespace {
 class PluginEditor;
 QPointer<QWidget>& activeEditor() { static QPointer<QWidget> a; return a; }
 
+class ChainButton : public QToolButton {  // gives way when there are many; the name is cut short, not the window made wide
+ public:
+  using QToolButton::QToolButton;
+  int place = 0;
+  QSize minimumSizeHint() const override { return {24, QToolButton::minimumSizeHint().height()}; }
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QStylePainter g(this);
+    QStyleOptionToolButton o;
+    initStyleOption(&o);
+    o.text = fontMetrics().elidedText(text(), Qt::ElideRight, width() - 14);
+    if (o.text.size() < 5 && o.text != text()) o.text = QString::number(place);  // too little left of the name to tell them apart
+    g.drawComplexControl(QStyle::CC_ToolButton, o);
+  }
+};
 class PluginEditor : public QWidget {
  public:
   PluginEditor(AppContext* c, const QString& track, const QString& fx, QWidget* parent, std::function<void(const QString&)> show) : QWidget(parent), show_(std::move(show)), ctx_(c), track_(s(track)), fx_(s(fx)), keys_(c, {"plugin."}) {
@@ -486,7 +506,7 @@ class PluginEditor : public QWidget {
       if (now.size() < 2) return;
       for (const auto& o : now) {
         const QString id = q(o[0].get<std::string>());
-        auto* b = new QToolButton(this); b->setObjectName("chain." + id); b->setText(q(o[1].get<std::string>()).replace("&", "&&")); b->setCheckable(true); b->setChecked(s(id) == fx_);
+        auto* b = new ChainButton(this); b->place = chain->count() + 1; b->setStyleSheet("padding:3px 4px"); b->setMinimumWidth(28); b->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed); b->setToolTip(q(o[1].get<std::string>())); b->setObjectName("chain." + id); b->setText(q(o[1].get<std::string>()).replace("&", "&&")); b->setCheckable(true); b->setChecked(s(id) == fx_);
         connect(b, &QToolButton::clicked, this, [this, b, id] { b->setChecked(s(id) == fx_); if (s(id) == fx_) return; if (show_) show_(id); else emit ctx_->openPlugin(q(track_), id); });
         chain->addWidget(b);
       }
@@ -530,6 +550,20 @@ class PluginEditor : public QWidget {
     bar->addWidget(new QLabel("Mix")); bar->addWidget(wet);
     v->addLayout(bar);
 
+    if (pid_ == "sonora.sampler" || pid_ == "sonora.drums") {
+      setAcceptDrops(true);
+      auto* h = new QHBoxLayout; h->setSpacing(6);
+      sound_ = new QLabel; sound_->setObjectName("sound"); h->addWidget(sound_, 1);
+      auto* load = new QToolButton(this); load->setText("Load sound..."); load->setObjectName("loadSound"); h->addWidget(load);
+      connect(load, &QToolButton::clicked, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(this, "Load sound", QSettings().value("browserDir").toString(), QString("Sounds (%1)").arg(sounds().join(' ')));
+        if (!f.isEmpty()) loadSound(pad(), f);
+      });
+      unload_ = new QToolButton(this); unload_->setText("Remove sound"); unload_->setObjectName("unloadSound"); h->addWidget(unload_);
+      connect(unload_, &QToolButton::clicked, this, [this] { loadSound(pad(), {}); });
+      v->addLayout(h);
+      sync_.push_back([this](const json&) { showSound(); });
+    }
     if (hasGraph(pid_)) { graph_ = static_cast<Graph*>(createPluginGraph(ctx_, track_, fx_, this)); graph_->setMinimumHeight(170); v->addWidget(graph_, 1); graph_->bandPicked = [this](int b) { showGroup("B" + QString::number(b + 1)); }; }
 
     const auto& ps = pluginParams(pid_);
@@ -607,7 +641,31 @@ class PluginEditor : public QWidget {
     g->setColumnStretch(cols, 1);
     return w;
   }
-  void showGroup(const QString& n) { for (auto& [name, w, b] : pages_) { w->setVisible(name == n); b->setChecked(name == n); } }
+  void showGroup(const QString& n) { for (auto& [name, w, b] : pages_) { w->setVisible(name == n); b->setChecked(name == n); } showSound(); }
+  QStringList sounds() const { QStringList l{"*.wav", "*.aif", "*.aiff", "*.flac", "*.mp3", "*.ogg", "*.m4a", "*.aac"}; if (pid_ == "sonora.sampler") l << "*.sf2" << "*.sfz"; return l; }
+  int pad() const { for (auto& [name, w, b] : pages_) if (b->isChecked() && name.startsWith('P')) return std::max(0, name.mid(1).toInt() - 1); return 0; }
+  void loadSound(int at, const QString& file) { if (ctx_->loadSound) ctx_->loadSound(q(track_), q(fx_), at, file); }
+  void showSound() {
+    if (!sound_ || !slot()) return;
+    const bool drums = pid_ == "sonora.drums";
+    const std::string id = js(jo(jo(*slot(), "samples"), std::to_string(pad()).c_str()), "mediaId");
+    QString name;
+    for (const auto& m : ja(jo(ctx_->doc->p(), "pool"), "sources")) if (js(m, "id") == id) name = jq(m, "name");
+    sound_->setText((drums ? QString("Pad %1: ").arg(pad() + 1) : QString()) + (!name.isEmpty() ? name : drums ? QString("built-in sound") : QString("No sound. Load one, or drop a file here")));
+    unload_->setEnabled(!id.empty());
+  }
+  QString dropped(const QMimeData* m) const {
+    for (const QUrl& u : m->urls()) if (u.isLocalFile() && sounds().contains("*." + QFileInfo(u.toLocalFile()).suffix().toLower())) return u.toLocalFile();
+    return {};
+  }
+  void dragEnterEvent(QDragEnterEvent* e) override { if (!dropped(e->mimeData()).isEmpty()) e->acceptProposedAction(); }
+  void dropEvent(QDropEvent* e) override {
+    const QString f = dropped(e->mimeData());
+    if (f.isEmpty()) return;
+    e->acceptProposedAction();
+    if (const QWidget* w = childAt(e->position().toPoint()); w && w->objectName().startsWith("tab.P")) showGroup(w->objectName().mid(4));  // on the name of a pad: that one
+    loadSound(pad(), f);
+  }
   void sync() {
     const json* x = slot();
     setEnabled(x != nullptr);
@@ -633,6 +691,8 @@ class PluginEditor : public QWidget {
   QLabel* title_ = nullptr;
   QComboBox *preset_ = nullptr, *side_ = nullptr;
   QToolButton* ab_ = nullptr;
+  QLabel* sound_ = nullptr;
+  QToolButton* unload_ = nullptr;
   Graph* graph_ = nullptr;
   QHBoxLayout* tabs_ = nullptr;
   std::vector<std::tuple<QString, QWidget*, QToolButton*>> pages_;

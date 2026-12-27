@@ -69,14 +69,20 @@ class Sampler : public InstBase, public SampleLoadable {
     auto* pa = new Patch; pa->name = path;
     if (ext == "sfz") { if (!parseSfz(path, *pa)) { delete pa; return false; } }
     else { auto s = std::make_unique<Sample>(); if (!loadSample(path, *s)) { delete pa; return false; } Zone z; z.sample = 0; z.root = 60; z.loopMode = 0; pa->smp.push_back(std::move(s)); pa->zones.push_back(z); }
-    pa->swDefault = pa->swDefault; { std::lock_guard<std::mutex> g(mu_); path_ = path; } swap(pa); useSf2_ = false; return true;
+    pa->swDefault = pa->swDefault; { std::lock_guard<std::mutex> g(mu_); path_ = path; } sf2Pending_.store(false); swap(pa); useSf2_ = false; return true;
+  }
+  bool loadSound(int slot, const std::string& path) override {
+    if (slot) return false;
+    if (!path.empty()) return loadFile(path);
+    { std::lock_guard<std::mutex> g(mu_); path_.clear(); }
+    sf2Pending_.store(false); swap(new Patch); useSf2_ = false; return true;
   }
   // Single-sample convenience for hosts/tests: maps across [lo,hi] with the given root.
   void setSampleMap(const float* interleaved, int frames, int ch, double sr, int root, int lo = 0, int hi = 127) {
     auto* pa = new Patch; auto s = std::make_unique<Sample>(); s->ch = std::min(2, ch); s->sr = sr; s->frames = frames; s->d.assign(interleaved, interleaved + (size_t)frames * s->ch); Zone z; z.sample = 0; z.root = root; z.lokey = lo; z.hikey = hi; z.loopMode = 2; z.loopS = 0; z.loopE = frames - 1; pa->smp.push_back(std::move(s)); pa->zones.push_back(z); swap(pa); useSf2_ = false; }
   bool loadSf2(const std::string& path) {
     tsf* f = tsf_load_filename(path.c_str()); if (!f) return false; tsf_set_output(f, TSF_STEREO_INTERLEAVED, (int)sr_, 0.f); tsf_set_max_voices(f, 96); tsf_channel_set_presetindex(f, 0, 0);
-    tsf* old; { std::lock_guard<std::mutex> g(mu_); old = tsfNew_; tsfNew_ = f; path_ = path; } sf2Pending_.store(true); (void)old; return true; }
+    tsf* old; { std::lock_guard<std::mutex> g(mu_); old = tsfNew_; tsfNew_ = f; path_ = path; } sf2Pending_.store(true); if (old) tsf_close(old); return true; }
   int sf2PresetCount() const { return tsf_ ? tsf_get_presetcount(tsf_) : 0; }
   std::string loadedPath() const { std::lock_guard<std::mutex> g(const_cast<std::mutex&>(mu_)); return path_; }
   void onPrepare() override { if (sr_ != lastSr_) { lastSr_ = sr_; } scratch_.assign((size_t)maxBlock_ * 2 + 16, 0.f); allOff(); }
@@ -142,8 +148,12 @@ class DrumMachine : public InstBase, public PadLoadable {
     for (int i = 0; i < NP; ++i) { const char* f[PP] = {"Level", "Pan", "Pitch", "Decay", "Choke", "Drive", "LP", "HP"}; for (int k = 0; k < PP; ++k) std::snprintf(nm_[i][k], 28, "P%d %s %s", i + 1, nn[i], f[k]);
       add(nm_[i][0], "dB", -48, 6, 0); add(nm_[i][1], "", -1, 1, 0); add(nm_[i][2], "st", -24, 24, 0); add(nm_[i][3], "s", 0.02f, 6, 6); add(nm_[i][4], "", 0, 8, (float)chk[i], true, 9); add(nm_[i][5], "dB", 0, 24, 0); add(nm_[i][6], "Hz", 200, 20000, 20000); add(nm_[i][7], "Hz", 20, 5000, 20); } }
   bool loadFile(const std::string& path) { return loadPadSample(0, path); }
-  bool loadPadSample(int pad, const std::string& path) override { if (pad < 0 || pad >= NP) return false; auto s = std::make_shared<Sample>(); if (!loadSample(path, *s)) return false; { std::lock_guard<std::mutex> g(mu_); pending_[pad] = s; } pendingFlag_.store(true); return true; }
-  void onPrepare() override { for (int i = 0; i < NP; ++i) smp_[i] = synth(i); for (auto& v : v_) v.on = false; }
+  bool loadPadSample(int pad, const std::string& path) override { if (pad < 0 || pad >= NP) return false; auto s = std::make_shared<Sample>(); if (!loadSample(path, *s)) return false; { std::lock_guard<std::mutex> g(mu_); pending_[pad] = own_[pad] = s; } pendingFlag_.store(true); return true; }
+  bool loadSound(int pad, const std::string& path) override {
+    if (!path.empty()) return loadPadSample(pad, path);
+    if (pad < 0 || pad >= NP) return false;
+    auto s = synth(pad); { std::lock_guard<std::mutex> g(mu_); pending_[pad] = s; own_[pad].reset(); } pendingFlag_.store(true); return true; }
+  void onPrepare() override { for (int i = 0; i < NP; ++i) smp_[i] = own_[i] ? own_[i] : synth(i); for (auto& v : v_) v.on = false; }
  protected:
   struct Voice { bool on = false; std::shared_ptr<Sample> s; double pos = 0, ratio = 1; int pad = 0, group = 0; float gl = 0, gr = 0, env = 1, dec = 1; uint32_t age = 0; SVF lp[2], hp[2]; float drive = 1; };
   void allOff() override { for (auto& v : v_) v.on = false; }
@@ -180,7 +190,7 @@ class DrumMachine : public InstBase, public PadLoadable {
         default: { ph += 1200.f / (float)sr_; ph2 += 1900.f / (float)sr_; ph3 += 700.f / (float)sr_; y = (std::sin(2 * kPi * ph) + std::sin(2 * kPi * ph2) * 0.5f) * std::exp(-t * 35.f) * 0.5f; break; } }
       s->d[i] = clampf(y, -1.f, 1.f); }
     return s; }
-  char nm_[NP][PP][28]; std::shared_ptr<Sample> smp_[NP], pending_[NP]; std::atomic<bool> pendingFlag_{false}; std::mutex mu_; Voice v_[NV]; uint32_t age_ = 0, rng_ = 3;
+  char nm_[NP][PP][28]; std::shared_ptr<Sample> smp_[NP], pending_[NP], own_[NP]; std::atomic<bool> pendingFlag_{false}; std::mutex mu_; Voice v_[NV]; uint32_t age_ = 0, rng_ = 3;
 };
 SONORA_REGISTER("sonora.drums", DrumMachine, "Instrument", "Drum Machine (16 Pads)", true);
 }}
