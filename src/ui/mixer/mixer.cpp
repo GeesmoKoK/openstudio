@@ -219,8 +219,7 @@ class Strip : public QWidget {
   Toggle *mute_ = nullptr, *solo_ = nullptr, *rec_ = nullptr, *mon_ = nullptr, *pol_ = nullptr;
   QLabel* peak_ = nullptr;
   QToolButton* overs_ = nullptr;  // Main: how many times it went over
-  int over_ = 0;
-  QElapsedTimer sinceOver_;
+  int over_ = 0;  // as shown; the console counts
   void overs(int n);
   QLineEdit* read_ = nullptr;
   QString name_;
@@ -267,6 +266,7 @@ class Console : public QWidget {
  public:
   Console(AppContext* c, QWidget* parent);
   AppContext* const ctx;
+  int overs = 0;  // of Main, also while the console is hidden or built again
   const json& p() const { return ctx->doc->p(); }
 
   // Commands act on `override_` when a widget started them, else on the selection.
@@ -314,6 +314,8 @@ class Console : public QWidget {
   void groupMenu(const std::string& id, QPoint at);
   void channelMenu(const std::string& id, QPoint at);
   void sceneMenu(QPoint at);
+  void recall(const std::string& id, int parts = mix::Everything, const mix::Ids& only = {});
+  QElapsedTimer sinceOver_;
   void addMenu(QPoint at);
   void pluginMenu(QMenu* m, std::function<void(const PluginInfo&)> pick, int instruments);  // -1 effects, 1 instruments
   void rename(const std::string& id);
@@ -445,7 +447,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   meter->menu = [this](QPoint at) { con_->meterMenu(at); };
   meter->setContextMenuPolicy(Qt::PreventContextMenu);
   fader->pressed = [this] { con_->grab(); con_->touch(id, "volume", true); };
-  fader->changed = [this](double g) { con_->value(id, "volume", g); if (overs_ && over_) overs(0); };
+  fader->changed = [this](double g) { con_->value(id, "volume", g); if (overs_ && over_) overs(con_->overs = 0); };
   fader->done = [this] { con_->touch(id, "volume", false); con_->release(); };
   fr->addWidget(fader, 1); fr->addWidget(meter);
   if (vca) meter->setVisible(false);
@@ -475,9 +477,9 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   if (id == "master") {
     overs_ = new QToolButton(this); overs_->setObjectName("overs"); overs_->setAccessibleName("Clip counter"); overs_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); overs_->setFixedHeight(16);
     overs_->setToolTip("Times that Main went over 0 dB. Click, or move the fader, to start again");
-    connect(overs_, &QToolButton::clicked, this, [this] { overs(0); });
+    connect(overs_, &QToolButton::clicked, this, [this] { overs(con_->overs = 0); });
     v->addWidget(overs_);
-    overs(0);
+    overs(con_->overs);
   }
 }
 
@@ -558,7 +560,7 @@ void Strip::feed(const json& meters) {
   if (it == meters.end()) return;
   meter->setMode(con_->meterMode);
   meter->feed(*it);
-  if (overs_) { const bool now = jv(*it, "clip", false); if (now && (!sinceOver_.isValid() || sinceOver_.elapsed() > 150)) overs(over_ + 1); if (now) sinceOver_.start(); }  // large audio buffers leave polls with nothing new in between
+  if (overs_ && over_ != con_->overs) overs(con_->overs);
   if (peak_) peak_->setText(con_->meterMode == Meter::Lufs ? dbText(jv(*it, "lufsIntegrated", -200.0)) : dbText(meter->holdDb()));
 }
 void Strip::paintEvent(QPaintEvent*) {
@@ -808,8 +810,12 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
   sync();
 }
 void Console::polled(const json& s) {
-  if (!isVisible()) return;
   const json& m = jo(s, "meters");
+  if (jv(jo(m, "master"), "clip", false)) {  // large audio buffers leave polls with nothing new in between
+    if (!sinceOver_.isValid() || sinceOver_.elapsed() > 150) ++overs;
+    sinceOver_.start();
+  }
+  if (!isVisible()) return;
   for (Strip* x : strips_) x->feed(m);
 }
 void Console::sync() {
@@ -969,9 +975,7 @@ void Console::insertMenu(const std::string& track, const std::string& fx, QPoint
   if (fx.empty()) {
     if (mix::kindOf(*t) == "INSTRUMENT")
       pluginMenu(m->addMenu("Instrument"), [this, track](const PluginInfo& i) {
-        std::string old;
-        for (const auto& x : ja(jo(*Doc::track(p(), track), "fx"), "slots")) if (const auto* d = sonora::ProcessorRegistry::find(js(x, "pluginId")); d && d->isInstrument) old = js(x, "id");
-        edit("Set instrument", [&](json& j) { if (old.empty()) mix::addInsert(j, track, i.id, s(i.name), true); else mix::replaceInsert(j, track, old, i.id, s(i.name)); });
+        edit("Set instrument", [&](json& j) { mix::setInstrument(j, track, i.id, s(i.name)); });
       }, 1);
     pluginMenu(m, [this, track](const PluginInfo& i) { edit("Add " + i.name, [&](json& j) { focusInsert(track, mix::addInsert(j, track, i.id, s(i.name), false)); }); }, -1);
     m->addSeparator();
@@ -1168,6 +1172,11 @@ void Console::channelMenu(const std::string& id, QPoint at) {
   }
   m->popup(at);
 }
+void Console::recall(const std::string& id, int parts, const mix::Ids& only) {
+  int dropped = 0;
+  edit("Recall scene", [&](json& j) { mix::recallScene(j, id, parts, only, &dropped); });
+  if (dropped) emit ctx->message(QString("%1 sends or sidechains of the scene were left out: with the routing of now they would close a loop").arg(dropped));
+}
 void Console::sceneMenu(QPoint at) {
   QMenu* m = popup();
   const json& list = ja(jo(p(), "extra"), "mixerScenes");
@@ -1175,11 +1184,15 @@ void Console::sceneMenu(QPoint at) {
   if (!list.empty()) m->addSeparator();
   for (const auto& x : list) {
     const std::string id = js(x, "id");
-    QMenu* o = m->addMenu(jq(x, "name"));
+    QMenu* o = m->addMenu(jq(x, "name").replace("&", "&&"));
     for (auto [n, part] : {std::pair{"Recall everything", int(mix::Everything)}, {"Recall levels and pan", int(mix::Levels)}, {"Recall mute and solo", int(mix::Switches)}, {"Recall sends", int(mix::Sends)}, {"Recall inserts", int(mix::Inserts)}, {"Recall visibility", int(mix::Visibility)}})
-      connect(o->addAction(n), &QAction::triggered, this, [this, id, part] { edit("Recall scene", [&](json& j) { mix::recallScene(j, id, part); }); });
-    connect(o->addAction("Recall on selected channels"), &QAction::triggered, this, [this, id] { const auto ids = targets(); if (!ids.empty()) edit("Recall scene", [&](json& j) { mix::recallScene(j, id, mix::Everything, ids); }); });
+      connect(o->addAction(n), &QAction::triggered, this, [this, id, part] { recall(id, part); });
+    connect(o->addAction("Recall on selected channels"), &QAction::triggered, this, [this, id] { const auto ids = targets(); if (!ids.empty()) recall(id, mix::Everything, ids); });
     o->addSeparator();
+    connect(o->addAction("Rename..."), &QAction::triggered, this, [this, id, was = jq(x, "name")] {
+      bool ok; const QString n = QInputDialog::getText(this, "Rename scene", "Name", QLineEdit::Normal, was, &ok).trimmed();
+      if (ok && !n.isEmpty()) edit("Rename scene", [&](json& j) { for (auto& x : arr(obj(j, "extra"), "mixerScenes")) if (js(x, "id") == id) x["name"] = s(n); });
+    });
     connect(o->addAction("Update from console"), &QAction::triggered, this, [this, id] { edit("Update scene", [&](json& j) { mix::storeScene(j, "", id); }); });
     connect(o->addAction("Delete"), &QAction::triggered, this, [this, id] { edit("Delete scene", [&](json& j) { mix::removeScene(j, id); }); });
   }
@@ -1314,7 +1327,7 @@ void Console::commands() {
   add("mixer.scene.menu", "Scenes...", "Shift+C", [this, cursor] { sceneMenu(cursor()); });
   add("mixer.scene.store", "Store scene", "Ctrl+M, S", [this] { edit("Store scene", [&](json& j) { mix::storeScene(j, "Scene " + std::to_string(ja(jo(j, "extra"), "mixerScenes").size() + 1)); }); });
   for (int i = 1; i <= 9; ++i)
-    add(qPrintable(QString("mixer.scene.recall.%1").arg(i)), QString("Recall scene %1").arg(i), qPrintable(QString("Ctrl+M, %1").arg(i)), [this, i] { const json& l = ja(jo(p(), "extra"), "mixerScenes"); if (i <= int(l.size())) { const std::string id = js(l[i - 1], "id"); edit("Recall scene", [&](json& j) { mix::recallScene(j, id); }); } });
+    add(qPrintable(QString("mixer.scene.recall.%1").arg(i)), QString("Recall scene %1").arg(i), qPrintable(QString("Ctrl+M, %1").arg(i)), [this, i] { const json& l = ja(jo(p(), "extra"), "mixerScenes"); if (i <= int(l.size())) { const std::string id = js(l[i - 1], "id"); recall(id); } });
 }
 }  // namespace
 

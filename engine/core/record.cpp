@@ -63,7 +63,7 @@ void Engine::Impl::recordDrain(bool final) {
           if (l.owns_lock() && driver) { inLat.store(driver->inputLatencyFrames()); outLat.store(driver->outputLatencyFrames()); }
         }
         // INPUT: device round trip + PDC. OUTPUT (ev.b 1): timeline aligned, 0. OUTPUT_LATENCY_COMP (2): PDC only.
-        rf->comp = ev.b == 3 ? ev.c : ev.b == 1 ? 0 : ev.b == 2 ? lat : inLat.load() + outLat.load() + lat;
+        rf->comp = ev.b >= 3 ? ev.c + (ev.b == 3 ? 0 : outLat.load() + lat + (ev.b == 4 ? inLat.load() : 0)) : ev.b == 1 ? 0 : ev.b == 2 ? lat : inLat.load() + outLat.load() + lat;
         rf->startAbs = ev.abs;
         std::string recordDir, recordFormat;
         int recordBits;

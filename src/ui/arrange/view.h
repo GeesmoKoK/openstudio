@@ -123,6 +123,7 @@ class TrackList : public QWidget {
   Q_OBJECT
  public:
   QRect input(const Row& r) const;  // input selector; empty when the row is too low or has none
+  QRect instrument(const Row& r) const;  // name of the instrument, a click opens it; the arrow at its end changes it
   explicit TrackList(ArrangeView* v);
   QRect button(const Row& r, const QString& name) const;  // "mute" "solo" "arm" "monitor" "auto" "layers" "fold"
 
@@ -184,9 +185,11 @@ class GlobalLanes : public QWidget {
   ArrangeState* s;
   bool heads_;
   double zoomY_ = 0, pressX_ = 0;
-  enum { Idle, Seek, Zoom, LoopNew, LoopA, LoopB, ItemMove, ItemA, ItemB } mode_ = Idle;
+  enum { Idle, Seek, Zoom, LoopNew, LoopA, LoopB, ItemMove, ItemA, ItemB, Section, FitBar } mode_ = Idle;
   QString key_, id_;
-  double pressQ_ = 0, a_ = 0, b_ = 0, val_ = 0;
+  double pressQ_ = 0, a_ = 0, b_ = 0, val_ = 0, drop_ = -1;  // drop_: where the section goes in, or where the bar line falls
+  bool copy_ = false;
+  double sectionDrop(double q, double start) const;
   int pressY_ = 0;
 };
 

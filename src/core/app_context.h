@@ -51,6 +51,7 @@ class AppContext : public QObject {
   void commandsChanged();
   void openEditor(const QString& clipId);              // double-click on an event
   void openPlugin(const QString& trackId, const QString& fxId);
+  void message(const QString& text);                   // shown for a moment in the status bar
   void showPanel(const QString& name, bool on);        // "mixer" "editor" "browser" "inspector" "channel"
 };
 }  // namespace tram

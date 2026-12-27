@@ -6,6 +6,8 @@
 #include <QPainterPath>
 #include <cmath>
 #include "sonora/processor_registry.h"
+#include "ui/mixer/mixer_ops.h"
+#include "ui/mixer/plugin_editor.h"
 #include "ui/theme.h"
 #include "view.h"
 
@@ -69,6 +71,11 @@ QRect TrackList::input(const Row& r) const {
   if ((k != "AUDIO" && k != "INSTRUMENT" && k != "MIDI") || jx::at(jx::at(*t, "extra"), "frozen").is_object()) return {};  // a frozen track plays a file, it takes no input
   const int left = 14 + r.depth * 12;
   return {left, r.y - s->y0 + 58, std::min(110, std::max(40, width() - left - 70)), 15};
+}
+QRect TrackList::instrument(const Row& r) const {
+  const QRect in = input(r);
+  if (in.isEmpty() || jx::s(*Doc::track(s->p(), r.track), "kind") != "INSTRUMENT") return {};
+  return {in.right() + 5, in.top(), width() - 14 - in.right() - 5, in.height()};
 }
 QRect TrackList::fader(const Row& r) const {
   if (r.kind != Row::Track || r.h < 62) return {};
@@ -207,7 +214,7 @@ void TrackList::paintEvent(QPaintEvent* e) {
     }
     if (r.h >= 76) {
       QString info;
-      if (kind == "INSTRUMENT") { for (const json& f : jx::arr(jx::at(t, "fx"), "slots")) { info = jx::q(f, "name"); if (info.isEmpty()) info = jx::q(f, "pluginId"); break; } }
+      if (kind == "INSTRUMENT") { info = tr("No instrument"); const std::string own = mix::instrumentOf(t); for (const json& f : jx::arr(jx::at(t, "fx"), "slots")) if (jx::s(f, "id") == own) { info = jx::q(f, "name"); if (info.isEmpty()) info = jx::q(f, "pluginId"); } }
       else if (kind != "AUDIO") info = QString::fromStdString(kind).toLower();
       const QString mode = jx::q(t, "automationMode", "READ").toLower();
       int x = left + 2;
@@ -221,8 +228,14 @@ void TrackList::paintEvent(QPaintEvent* e) {
         g.drawText(in.adjusted(5, 0, -14, 0), Qt::AlignVCenter, g.fontMetrics().elidedText(now, Qt::ElideRight, in.width() - 19));
         x = in.right() + 7;
       }
+      if (const QRect i = instrument(r); !i.isEmpty()) {
+        g.setPen(Qt::NoPen); g.setBrush(bg); g.drawRoundedRect(i, radius, radius);
+        g.setBrush(dim); const QPointF c(i.right() - 7, i.center().y() + .5); g.drawPolygon(QPolygonF{{c.x() - 3, c.y() - 1.5}, {c.x() + 3, c.y() - 1.5}, {c.x(), c.y() + 2.5}}); g.setBrush(Qt::NoBrush);
+        g.setPen(text); g.drawText(i.adjusted(5, 0, -14, 0), Qt::AlignVCenter, g.fontMetrics().elidedText(mode == "read" ? info : info + "   " + mode, Qt::ElideRight, i.width() - 19));
+      } else {
       g.setPen(dim);
       g.drawText(QRect(x, rr.top() + 58, width() - x - 14, 15), Qt::AlignVCenter, g.fontMetrics().elidedText(info.isEmpty() ? mode : info + "   " + mode, Qt::ElideRight, width() - x - 14));
+      }
     }
     // meter
     const json& pk = jx::arr(jx::at(meters, r.track.c_str()), "peak");
@@ -309,6 +322,22 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
     m->popup(mapToGlobal(in.bottomLeft()));
     return;
   }
+  if (const QRect i = instrument(r); i.contains(pos)) {
+    const std::string own = mix::instrumentOf(*t);
+    c->select({id}, c->clips);
+    if (!own.empty() && pos.x() < i.right() - 15) { emit c->openPlugin(id, QString::fromStdString(own)); return; }
+    auto* m = new QMenu(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    m->setObjectName("instrumentMenu");
+    std::map<QString, QMenu*> kinds;
+    for (const auto& k : ui::pluginList(c)) if (k.instrument) {
+      QMenu*& sub = kinds[k.category];
+      if (!sub) sub = m->addMenu(QString(k.category).replace("&", "&&"));
+      connect(sub->addAction(QString(k.name).replace("&", "&&")), &QAction::triggered, this, [this, track = r.track, k] { s->ctx->doc->edit(tr("Set instrument"), [&](json& p) { if (Doc::track(p, track)) mix::setInstrument(p, track, k.id, k.name.toStdString()); }); });
+    }
+    m->popup(mapToGlobal(i.bottomLeft()));
+    return;
+  }
   if (const QRect f = pan(r); f.adjusted(-3, -4, 3, 4).contains(pos)) { mode_ = Pan; mouseMoveEvent(e); return; }
   if (const QRect f = fader(r); f.adjusted(-3, -4, 3, 4).contains(pos)) { mode_ = Volume; mouseMoveEvent(e); return; }
   QSet<QString> k = c->tracks;
@@ -381,7 +410,12 @@ void TrackList::mouseMoveEvent(QMouseEvent* e) {
 void TrackList::mouseReleaseEvent(QMouseEvent*) {
   if (mode_ == Reorder && row_ >= 0 && row_ < int(v->rows.size())) {
     const std::string id = v->rows[row_].track;
-    if (dropBefore_ != id) s->ctx->doc->edit(tr("Move track"), [&](json& p) { ops::moveTrack(p, id, dropBefore_, dropParent_); });
+    if (dropBefore_ != id) {
+      json p = s->p();
+      ops::moveTrack(p, id, dropBefore_, dropParent_);
+      if (mix::inLoop(p, id) && !mix::inLoop(s->p(), id)) emit s->message(tr("The folder feeds this track: inside it, it would hear itself"));
+      else s->ctx->doc->edit(tr("Move track"), [&](json& now) { now = std::move(p); });
+    }
   }
   mode_ = Idle;
   dropY_ = -1;

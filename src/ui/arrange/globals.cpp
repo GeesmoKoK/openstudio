@@ -5,6 +5,8 @@
 #include <QPainter>
 #include <QRegularExpression>
 #include <cmath>
+#include <set>
+#include "ui/editors/midi_ops.h"
 #include "ui/theme.h"
 #include "view.h"
 
@@ -175,6 +177,13 @@ void GlobalLanes::paintEvent(QPaintEvent*) {
     }
   }
   g.setRenderHint(QPainter::Antialiasing, false);
+  if (drop_ >= 0 && (mode_ == Section || mode_ == FitBar)) {
+    const QString k = mode_ == Section ? "arranger" : "tempo";
+    const int y = laneY(k), x = int(s->x(drop_));
+    g.setPen(QPen(text, 2)); g.drawLine(x, y, x, y + laneH(k));
+    if (mode_ == Section) { const QString t = copy_ ? tr("Copy here") : tr("Move here"); const QRect at(x + 3, y + 2, g.fontMetrics().horizontalAdvance(t) + 10, laneH(k) - 4); g.fillRect(at, bg); g.drawText(at, Qt::AlignCenter, t); }
+    else { g.setPen(QPen(text, 1, Qt::DotLine)); g.drawLine(int(s->x(a_)), y, int(s->x(a_)), y + laneH(k)); g.drawText(QRect(x + 6, y, 120, laneH(k)), Qt::AlignVCenter, tr("Bar %1 falls here").arg(m.bar(a_ + 1e-6) + 1)); }
+  }
   g.setPen(QPen(dim, 1, Qt::DotLine)); g.drawLine(int(s->x(s->ctx->cursorQn)), kRuler - 14, int(s->x(s->ctx->cursorQn)), height());
   const double px = int(s->x(s->posQn)) + .5;
   g.setRenderHint(QPainter::Antialiasing);
@@ -217,17 +226,39 @@ void GlobalLanes::mousePressEvent(QMouseEvent* e) {
     return;
   }
   key_ = keyAt(pressY_);
+  drop_ = -1;
+  if (key_ == "tempo" && e->modifiers() & Qt::ControlModifier) {  // the nearest bar line goes to where that bar is played
+    const TimeMap& m = s->tm();
+    const int bar = m.bar(q);
+    a_ = q - m.barQn(bar) < m.barQn(bar + 1) - q ? m.barQn(bar) : m.barQn(bar + 1);
+    if (a_ > 0) mode_ = FitBar;
+    return;
+  }
   const auto l = items(key_);
   const Item* i = itemAt(l, key_, x);
   s->globalKind = key_;
   s->globalId = i ? i->id : QString();
   if (i) {
     id_ = i->id; a_ = i->a; b_ = i->b; val_ = i->value;
-    mode_ = key_ == "arranger" && std::abs(s->x(i->a) - x) < 6 ? ItemA : key_ == "arranger" && std::abs(s->x(i->b) - x) < 6 ? ItemB : ItemMove;
+    mode_ = key_ == "arranger" && std::abs(s->x(i->a) - x) < 6 ? ItemA : key_ == "arranger" && std::abs(s->x(i->b) - x) < 6 ? ItemB : key_ == "arranger" && (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) != (Qt::ControlModifier | Qt::AltModifier) ? Section : ItemMove;
     s->ctx->select(s->ctx->tracks, {});
     s->range = {};
   }
   emit s->flagsChanged();
+}
+
+// Where a section goes in, in the time of now: between two others when it is dropped on one, else where it starts.
+double GlobalLanes::sectionDrop(double q, double start) const {
+  const auto l = items("arranger");
+  auto edge = [&](double x, double* to) {
+    for (const Item& i : l) if ((copy_ || i.id != id_) && x > i.a + 1e-6 && x < i.b - 1e-6) { *to = x < (i.a + i.b) / 2 ? i.a : i.b; return true; }
+    return false;
+  };
+  double at = start;
+  if (edge(q, &at)) return at;
+  if (!copy_ && start > a_) at = start + b_ - a_;
+  edge(at, &at);
+  return at;
 }
 
 void GlobalLanes::move(const QString& key, const QString& id, double a, double b, double value) {
@@ -268,6 +299,8 @@ void GlobalLanes::mouseMoveEvent(QMouseEvent* e) {
     return;
   }
   const double d = q - pressQ_;
+  if (mode_ == FitBar) { drop_ = q; update(); return; }
+  if (mode_ == Section) { copy_ = e->modifiers() & Qt::AltModifier; drop_ = sectionDrop(q, snap(a_ + d)); update(); return; }
   if (mode_ == ItemMove) {
     const double a = snap(a_ + d);
     move(key_, id_, a, a + b_ - a_, key_ == "tempo" ? std::round(val_ + (pressY_ - e->position().y()) * (free ? .1 : 1)) : 0);
@@ -275,7 +308,19 @@ void GlobalLanes::mouseMoveEvent(QMouseEvent* e) {
 }
 void GlobalLanes::mouseReleaseEvent(QMouseEvent*) {
   if (mode_ == ItemMove && key_ == "markers" && s->ctx->cursorFollows && !s->playing) for (const Item& i : items(key_)) if (i.id == id_) s->setCursor(i.a);
-  mode_ = Idle; s->ctx->doc->endMerge(); }
+  if (drop_ >= 0 && mode_ == FitBar) {
+    bool ok = false;
+    const double sec = s->tm().sec(drop_);
+    json p = s->p();
+    if ((ok = ops::fitBar(p, a_, sec))) s->ctx->doc->edit(tr("Fit the tempo"), [&](json& now) { now = std::move(p); });
+    else emit s->message(tr("The tempo would have to be under 10 or over 999"));
+  }
+  if (drop_ >= 0 && mode_ == Section) {
+    const double at = !copy_ && drop_ > a_ + 1e-6 ? drop_ - (b_ - a_) : drop_;
+    if (copy_ || std::abs(at - a_) > 1e-6) s->ctx->doc->edit(copy_ ? tr("Copy section") : tr("Move section"), [&](json& p) { ops::moveSection(p, id_.toStdString(), at, copy_); });
+  }
+  drop_ = -1;
+  mode_ = Idle; s->ctx->doc->endMerge(); update(); }
 void GlobalLanes::mouseDoubleClickEvent(QMouseEvent* e) {
   mode_ = Idle;
   if (heads_) return;
@@ -360,7 +405,7 @@ void GlobalLanes::contextMenuEvent(QContextMenuEvent* e) {
     }
     if (k == "arranger") {
       m.addSeparator();
-      for (const char* id : {"section.duplicate", "section.moveToCursor", "section.delete"}) m.addAction(s->ctx->commands[id].title, this, [this, id] { s->ctx->run(id); });
+      for (const char* id : {"section.color", "section.colorReset", "section.duplicate", "section.moveToCursor", "section.delete"}) m.addAction(s->ctx->commands[id].title, this, [this, id] { s->ctx->run(id); });
       m.addAction(tr("Select its content"), this, [&] { QSet<QString> all; for (const json& t : jx::arr(s->p(), "tracks")) all.insert(jx::q(t, "id")); s->setRange(i->a, i->b, all); });
     }
   }
@@ -371,6 +416,53 @@ void GlobalLanes::contextMenuEvent(QContextMenuEvent* e) {
 
 namespace tram {
 using namespace arrange;
+static void chordText(json& e, const QString& t) {
+  e["text"] = t.toStdString();
+  static const QRegularExpression re("^([A-Ga-g][#b]?)([^/]*)(?:/([A-Ga-g][#b]?))?$");
+  const auto x = re.match(t);
+  if (!x.hasMatch()) return;
+  e["root"] = pitchClass(x.captured(1));
+  e["quality"] = x.captured(2).trimmed().toStdString();
+  if (!x.captured(3).isEmpty()) e["bass"] = pitchClass(x.captured(3)); else e.erase("bass");
+}
+void ArrangeState::extractChords() {
+  const TimeMap m = tm_;
+  struct Note { double a, b; int pitch; };
+  std::vector<Note> notes;
+  double lo = 1e18, hi = 0;
+  for (const json& t : jx::arr(p(), "tracks")) for (const json& c : jx::arr(t, "clips")) {
+    if (!ctx->clips.contains(jx::q(c, "id")) || !ops::isMidi(c)) continue;
+    const double a = ops::q0(c, m);
+    lo = std::min(lo, a); hi = std::max(hi, ops::q1(c, m));
+    for (const json& n : ops::heardNotes(c, m)) if (!jx::b(n, "muted")) notes.push_back({a + jx::d(n, "startQn"), a + jx::d(n, "startQn") + jx::d(n, "lengthQn"), jx::i(n, "pitch")});
+  }
+  if (notes.empty()) { emit message(tr("Select the instrument parts with the chords")); return; }
+  auto name = [&](double a, double b) {  // of what starts in a stretch, a little early at most, or lasts for half of it
+    std::vector<int> l; std::set<int> kinds;
+    for (const Note& n : notes) if ((n.a >= a - .12 && n.a < b - .12) || (n.a < a && std::min(n.b, b) - a >= (b - a) / 2)) { l.push_back(n.pitch); kinds.insert(n.pitch % 12); }
+    return kinds.size() > 2 ? ed::chordName(l) : QString();
+  };
+  std::vector<std::pair<double, QString>> found;
+  auto put = [&](double q, const QString& t) { if (!t.isEmpty() && (found.empty() || found.back().second != t)) found.push_back({q, t}); };
+  for (int bar = m.bar(lo + 1e-6); m.barQn(bar) < hi - 1e-6; ++bar) {
+    const double a = std::max(lo, m.barQn(bar)), b = std::min(hi, m.barQn(bar + 1)), beat = m.sig(a + 1e-3).beatLen();
+    bool any = false;
+    for (double x = a; x < b - 1e-6; x += beat) if (const QString t = name(x, std::min(b, x + beat)); !t.isEmpty()) { put(x, t); any = true; }
+    if (!any) put(a, name(a, b));  // broken chords: all the notes of the bar
+  }
+  if (found.empty()) { emit message(tr("No chords were recognised in these notes")); return; }
+  ctx->doc->edit(tr("Extract chords"), [&](json& p) {
+    json& l = jx::arr(p, "chords");
+    json keep = json::array();
+    for (json& e : l) if (const double q = toQ(e, "position", m, "BEATS"); q < lo - 1e-6 || q >= hi - 1e-6) keep.push_back(std::move(e));
+    for (const auto& [q, t] : found) { json e = {{"id", newId("chd")}, {"position", q}, {"timeBase", "BEATS"}}; chordText(e, t); keep.push_back(std::move(e)); }
+    std::stable_sort(keep.begin(), keep.end(), [&](const json& x, const json& y) { return toQ(x, "position", m, "BEATS") < toQ(y, "position", m, "BEATS"); });
+    l = std::move(keep);
+  });
+  globals["chords"] = true;
+  emit flagsChanged();
+  emit message(tr("%1 chords on the chord track").arg(found.size()));
+}
 void ArrangeState::setGlobalText(const QString& key, const QString& id, double q, const QString& t) {
   const TimeMap m = tm_;
   if (key == "signature") {
@@ -397,14 +489,7 @@ void ArrangeState::setGlobalText(const QString& key, const QString& id, double q
     json* e = id.isEmpty() ? nullptr : byId(l, id);
     if (!e) { l.push_back({{"id", newId(key == "chords" ? "chd" : "lyr")}, {"position", q}, {"timeBase", "BEATS"}}); e = &l.back(); }
     if (key == "markers" || key == "arranger") { (*e)["name"] = t.toStdString(); return; }
-    (*e)["text"] = t.toStdString();
-    if (key != "chords") return;
-    static const QRegularExpression re("^([A-Ga-g][#b]?)([^/]*)(?:/([A-Ga-g][#b]?))?$");
-    if (const auto x = re.match(t); x.hasMatch()) {
-      (*e)["root"] = pitchClass(x.captured(1));
-      (*e)["quality"] = x.captured(2).trimmed().toStdString();
-      if (!x.captured(3).isEmpty()) (*e)["bass"] = pitchClass(x.captured(3)); else e->erase("bass");
-    }
+    if (key == "chords") chordText(*e, t); else (*e)["text"] = t.toStdString();
   });
 }
 

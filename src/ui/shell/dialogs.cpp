@@ -276,19 +276,20 @@ struct Finder : QDialog {
     fill(c);
   }
   void fill(AppContext* c) {
+    const auto* editor = parentWidget() ? parentWidget()->window()->findChild<QWidget*>("editorPanel") : nullptr;
+    const bool notes = editor && editor->isVisible();
     const QStringList w = words->text().split(' ', Qt::SkipEmptyParts);
     std::vector<std::pair<int, const Command*>> l;
     for (const Command& k : std::as_const(c->commands)) {
       const QString all = k.title + ' ' + k.group + ' ' + k.id + ' ' + k.key.toString(QKeySequence::NativeText);
-      if (k.id == "tools.find" || !std::all_of(w.begin(), w.end(), [&](const QString& x) { return all.contains(x, Qt::CaseInsensitive); })) continue;
+      if (k.id == "tools.find" || (!notes && k.id.startsWith("note.")) || !std::all_of(w.begin(), w.end(), [&](const QString& x) { return all.contains(x, Qt::CaseInsensitive); })) continue;
       l.push_back({w.isEmpty() || k.title.startsWith(w[0], Qt::CaseInsensitive) ? 0 : k.title.contains(w[0], Qt::CaseInsensitive) ? 1 : 2, &k});
     }
     std::sort(l.begin(), l.end(), [](const auto& a, const auto& b) { return std::tie(a.first, a.second->title) < std::tie(b.first, b.second->title); });
     list->clear();
     for (const auto& [n, k] : l) {
-      auto* i = new QListWidgetItem(k->title + (k->key.isEmpty() ? QString() : "    " + k->key.toString(QKeySequence::NativeText)), list);
+      auto* i = new QListWidgetItem(k->group + ": " + k->title + (k->key.isEmpty() ? QString() : "    " + k->key.toString(QKeySequence::NativeText)), list);
       i->setData(Qt::UserRole, k->id);
-      i->setToolTip(k->group);
     }
     list->setCurrentRow(0);
   }

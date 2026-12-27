@@ -97,6 +97,7 @@ class ArrangeState : public QObject {
   // Moves the cursor to the next (dir 1) or previous (-1) transient on the selected tracks, or on all when none is selected.
   // With `span` it is the end of the range that moves: from the cursor when there is none.
   void toTransient(int dir, bool span = false);
+  void extractChords();  // from the selected instrument parts to the chord track
   void takeRecorded(const json& ev);  // the event of the engine: an audio take is on disk
   void quantizeClips(const ops::Ids& clips, double strength);  // looks for transients first when there is audio among them
   QList<std::pair<QString, QString>> inputChoices(const std::string& trackKind, const std::string& track = {}) const;  // {name, code of ops::setInput}; with a track, also the channels it can take in

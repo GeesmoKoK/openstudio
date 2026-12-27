@@ -152,6 +152,7 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
 
   connect(ctx_, &AppContext::openEditor, this, &MainWindow::openEditorFor);
   connect(ctx_, &AppContext::openPlugin, this, &MainWindow::openPluginFor);
+  connect(ctx_, &AppContext::message, s_, &ArrangeState::message);
   connect(ctx_, &AppContext::showPanel, this, &MainWindow::panel);
   auto say = [this](const QString& t) { status_->setText(t); lastProblems << t; };
   connect(s_, &ArrangeState::message, this, say);
@@ -537,7 +538,7 @@ void MainWindow::commands() {
     const QString name = n;
     add(("view." + name).toLatin1().constData(), "View", t, k, [this, name] { panel(name, !panelOn(name)); }, [this, name] { return panelOn(name); });
   }
-  add("view.fullscreen", "View", tr("Full screen"), "F11", [this] { isFullScreen() ? showNormal() : showFullScreen(); }, [this] { return isFullScreen(); });
+  add("view.fullscreen", "View", tr("Full screen"), "Shift+F11", [this] { isFullScreen() ? showNormal() : showFullScreen(); }, [this] { return isFullScreen(); });
   add("tools.options", "Tools", tr("Options..."), "Ctrl+,", [=, this] {
     dialog("options", [this] {
       QDialog* d = createOptions(s_, this);
@@ -598,7 +599,7 @@ void MainWindow::menus() {
   build(tr("T&rack"), {"track.addMany", "-", "track.addAudio", "track.addInstrument", "track.addFolder", "track.addBus", "track.addFx", "track.addVca", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.moveUp", "track.moveDown", "-", "track.list", "track.hide", "track.showAll", "track.showSelected", "track.showAtCursor", "track.showInLoop", "track.showSoloed", "track.hideEmpty", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-", "track.mute", "track.solo", "track.disable", "track.arm", "track.monitor", "input.instrumentFollows", "input.audioFollows", "inserts.toggle", "track.clearSolo", "track.clearMute", "-",
                        "track.showAutomation", "track.showLayers", "track.addLayer", "track.mainToLayer", "track.compRange", "edit.takesToLayers", "-", "track.freeze", "track.bounce"});
   QMenu* t = build(tr("Tra&nsport"), {"transport.toggle", "transport.play", "transport.pause", "transport.stop", "transport.returnToStart", "transport.record", "-", "transport.toStart", "transport.toEnd", "transport.barBack", "transport.barForward", "cursor.previousTransient", "cursor.nextTransient", "range.nextTransient", "range.previousTransient", "-", "transport.loop", "transport.loopSelection", "transport.loopFollows", "transport.locateMouse", "transport.toLoopStart", "transport.toLoopEnd", "transport.punch", "transport.punchSelection", "-", "transport.metronome", "transport.metronomeSetup", "transport.countIn", "transport.preRoll", "transport.preRollLength", "tempo.tap", "transport.follow", "-"});
-  more(t, {"marker.add", "marker.next", "marker.previous", "marker.recall", "marker.list", "section.fromSelection", "section.duplicate", "section.moveToCursor", "section.delete"});
+  more(t, {"marker.add", "marker.next", "marker.previous", "marker.recall", "marker.list", "section.fromSelection", "section.duplicate", "section.moveToCursor", "section.delete", "chords.extract"});
   QMenu* v = build(tr("&View"), {"view.inspector", "view.editor", "view.mixer", "view.browser", "view.macroBar", "view.detachEditor", "view.detachMixer", "-", "view.zoomIn", "view.zoomOut", "view.zoomFit", "view.zoomSelection", "view.taller", "view.shorter", "-", "view.rulerSeconds", "view.performance"});
   submenu(v, tr("Global tracks"), "view.global.");
   more(v, {"-", "view.fullscreen"});

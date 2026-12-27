@@ -286,7 +286,11 @@ class Panel : public QWidget {
     s_.edit("Scale", [&](json& m) { json& x = obj(m, "scale"); x["highlight"] = on; x["snapToScale"] = on; x["root"] = r; if (on) x["name"] = n; });
   }
   void commands() {
-    auto add = [this](const char* id, const QString& title, const char* key, std::function<void()> fn) { reg(ctx_, this, id, QString(id).startsWith("note.") ? "Note" : "Editor", title, key, std::move(fn)); };
+    auto add = [this](const char* id, const QString& title, const char* key, std::function<void()> fn) { reg(ctx_, this, id, QString(id).startsWith("note.") ? "Note" : "Editor", title, key, !QString(id).startsWith("note.") ? std::move(fn) : [this, id, fn = std::move(fn)] {
+      if (isVisible()) { fn(); return; }
+      for (const char* k : {"copy", "cut", "paste"}) if (id == QString("note.") + k) { ctx_->run(QString("edit.") + k); return; }
+      emit ctx_->message("Open the note editor first");  // the notes would change out of sight
+    }); };
     auto notes = [this, add](const char* id, const QString& title, const char* key, std::function<void(json&)> fn) { add(id, title, key, [this, title, fn] { s_.edit(title, fn); }); };
     struct V { const char *id, *t; }; int i = 0;
     for (const V& v : {V{"editor.view.notes", "Note editor"}, {"editor.view.drums", "Drum editor"}, {"editor.view.pattern", "Pattern editor"}, {"editor.view.score", "Score editor"}, {"editor.view.audio", "Audio editor"}}) { const int n = i++; add(v.id, v.t, "", [this, n] { show(n); }); }

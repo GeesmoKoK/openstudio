@@ -4,6 +4,7 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include "sonora/processor_registry.h"
 #include "controls.h"
 #include "plugin_editor.h"
 
@@ -200,14 +201,23 @@ void copyChain(json& p, const std::string& from, const Ids& to) {
   for (const auto& id : to) if (id != from) for (const auto& x : src) if (!jv(jo(x, "extra"), "instrument", false)) copyInsert(p, from, js(x, "id"), id);
 }
 
+std::string instrumentOf(const json& t) {
+  for (const auto& x : ja(jo(t, "fx"), "slots")) if (const auto* d = sonora::ProcessorRegistry::find(js(x, "pluginId")); jv(jo(x, "extra"), "instrument", false) || (d && d->isInstrument)) return js(x, "id");
+  return {};
+}
+void setInstrument(json& p, const std::string& track, const std::string& pluginId, const std::string& name) {
+  if (const std::string old = instrumentOf(need(p, track)); old.empty()) addInsert(p, track, pluginId, name, true); else replaceInsert(p, track, old, pluginId, name);
+}
+
 // ---------------------------------------------------------------- routing
-bool feeds(const json& p, const std::string& from, const std::string& to) {
+static bool reaches(const json& p, const std::string& from, const std::string& to, bool around) {
   std::set<std::string> seen;
   Ids todo{from};
   while (!todo.empty()) {
     const std::string id = todo.back();
     todo.pop_back();
-    if (id == to) return true;
+    if (id == to && !around) return true;
+    around = false;
     if (!seen.insert(id).second) continue;
     if (const json* t = Doc::track(p, id); t && id != "master") {
       const json& o = jo(*t, "output");
@@ -224,6 +234,8 @@ bool feeds(const json& p, const std::string& from, const std::string& to) {
   }
   return false;
 }
+bool feeds(const json& p, const std::string& from, const std::string& to) { return reaches(p, from, to, false); }
+bool inLoop(const json& p, const std::string& id) { return reaches(p, id, id, true); }
 std::string addSend(json& p, const std::string& track, const std::string& target, const char* point) {
   if (track == target || track == "master" || feeds(p, target, track)) return {};
   json x = {{"id", newId("snd")}, {"targetTrackId", target}, {"level", 1.0}, {"pan", 0.0}, {"point", point}};
@@ -355,7 +367,7 @@ std::string storeScene(json& p, const std::string& name, const std::string& id) 
   list.push_back(x);
   return x["id"];
 }
-bool recallScene(json& p, const std::string& id, int parts, const Ids& only) {
+bool recallScene(json& p, const std::string& id, int parts, const Ids& only, int* dropped) {
   json ch;
   for (const auto& x : ja(jo(p, "extra"), "mixerScenes")) if (js(x, "id") == id) ch = jo(x, "channels");
   if (ch.is_null()) return false;
@@ -370,6 +382,24 @@ bool recallScene(json& p, const std::string& id, int parts, const Ids& only) {
     // targets deleted after the scene was stored
     if (t->contains("sends")) eraseIf((*t)["sends"], [&](const json& x) { const std::string g = js(x, "targetTrackId"); return !g.empty() && !Doc::track(p, g); });
   }
+  // the outputs and inputs may have changed since: what would close a loop now stays out
+  int out = 0;
+  for (auto& [tid, c] : ch.items()) {
+    if (!Doc::track(p, tid) || (!only.empty() && std::find(only.begin(), only.end(), tid) == only.end()) || !inLoop(p, tid)) continue;
+    if (parts & Sends) {
+      Ids bad;
+      for (const auto& x : ja(*Doc::track(p, tid), "sends")) if (const std::string g = js(x, "targetTrackId"); !g.empty() && feeds(p, g, tid)) bad.push_back(js(x, "id"));
+      for (const auto& x : bad) removeSend(p, tid, x);
+      out += int(bad.size());
+    }
+    if (parts & Inserts && inLoop(p, tid)) {
+      std::set<std::string> bad;
+      for (const auto& x : ja(jo(*Doc::track(p, tid), "fx"), "slots")) if (const std::string g = js(x, "sidechainSource"); !g.empty() && feeds(p, tid, g)) bad.insert(js(x, "id"));
+      if (!bad.empty()) for (auto& x : arr(obj(*Doc::track(p, tid), "fx"), "slots")) if (bad.count(js(x, "id"))) x.erase("sidechainSource");
+      out += int(bad.size());
+    }
+  }
+  if (dropped) *dropped = out;
   return true;
 }
 void removeScene(json& p, const std::string& id) { eraseIf(arr(obj(p, "extra"), "mixerScenes"), [&](const json& x) { return js(x, "id") == id; }); }

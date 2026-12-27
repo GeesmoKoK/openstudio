@@ -219,6 +219,24 @@ void Engine::Impl::doSends(Graph& g, Node& nd, int point, int n) {
   }
 }
 
+// Whether something played right now is heard in a channel: 1 = from an audio input, 2 = from a keyboard, 0 = no.
+int Engine::Impl::liveSource(const Graph& g, int k) const {
+  int found = 0;
+  for (int u = 0; u < (int)g.nodes.size(); ++u) {
+    const Node& nd = g.nodes[u];
+    if (u != k && !(g.nodes[k].anc[u / 64] >> (u % 64) & 1)) continue;
+    const int mon = nd.rt ? nd.rt->monitor.load(std::memory_order_relaxed) : 2;
+    const bool armed = nd.rt && nd.rt->recArm.load(std::memory_order_acquire), on = mon == 1 || (mon == 0 && armed);
+    int x = 0;
+    if (nd.inKind == 1 && on) x = 1;
+    else if ((nd.inKind == 2 || nd.inKind == 3) && (on || armed) && nd.midi.empty()) x = 2;  // one that plays a part is taken as recorded material
+    else if (nd.inKind == 4 && nd.srcNode >= 0 && on) x = liveSource(g, nd.srcNode);
+    if (x == 1) return 1;
+    found = std::max(found, x);
+  }
+  return found;
+}
+
 // What the source channel of a track gives, in as many channels as the track has.
 void Engine::Impl::sourceBlock(Graph& g, const Node& nd, float** to, int n) {
   const Node& s = g.nodes[nd.srcNode];
@@ -714,7 +732,7 @@ void Engine::Impl::recordBlock(Graph& g, const float* const* in, int nIn, int n)
         RtEvent e; e.type = RtEvent::RecStart; e.ptr = &rt; e.frame = rt.capturePushed; e.t = posArr[i] - pre;
         e.a = midiTrack ? 1 : 0;
         e.b = nd.recMode == 1 ? 1 : nd.recMode == 2 ? 2 : 0;  // OUTPUT / OUTPUT_LATENCY_COMP: no device latency
-        if (channel) { const Node& s = g.nodes[nd.srcNode]; e.b = 3; e.c = s.outTarget == -2 && nd.srcNode != g.master ? std::max(s.outLatency, g.masterLatency) : s.outLatency; }  // late by the plug-ins before it, not by the device
+        if (channel) { const Node& s = g.nodes[nd.srcNode]; const int live = liveSource(g, nd.srcNode); e.b = 3 + live; e.c = s.outTarget == -2 && nd.srcNode != g.master ? std::max(s.outLatency, g.masterLatency) : s.outLatency; }  // late by the plug-ins before it; by the device too when someone is playing
         e.abs = rtFrames + i;
         recEvents.push(e);
         rt.recActive = true;

@@ -100,5 +100,5 @@ tempo automation lane, LFO/modulators, param links, sysex playback: not implemen
 
 ## Channels as inputs, sends that follow the pan
 `input: {kind: "TRACK", sourceTrackId}`: the track monitors and records that channel after its fader. Its takes come with
-`latencyCompensationFrames` = the latency of the source, not of the device. `sends[].followPan`: the send is panned like its channel at any tap
+`latencyCompensationFrames` = the latency of the source, plus the round trip of the device when a monitored input is heard in it. `sends[].followPan`: the send is panned like its channel at any tap
 point and its own `pan` is not used, unless `pan` of the send is automated.

@@ -24,6 +24,8 @@ void cyclePanMode(json& p, const std::string& id);
 
 // --- inserts
 std::string addInsert(json& p, const std::string& track, const std::string& pluginId, const std::string& name, bool instrument, int index = -1);
+std::string instrumentOf(const json& track);  // id of the insert that plays the notes, or ""
+void setInstrument(json& p, const std::string& track, const std::string& pluginId, const std::string& name);
 void replaceInsert(json& p, const std::string& track, const std::string& fx, const std::string& pluginId, const std::string& name);
 void removeInsert(json& p, const std::string& track, const std::string& fx);
 void moveInsert(json& p, const std::string& track, const std::string& fx, int index);
@@ -47,11 +49,12 @@ void assignVca(json& p, const Ids& ids, const std::string& vca, bool on);
 std::string addCue(json& p, const std::string& name, int hwStart);            // every source gets a pre-fader send to it
 void cueFromMain(json& p, const std::string& cue);
 
+bool inLoop(const json& p, const std::string& id);  // the channel hears itself
 // --- groups and scenes
 std::string addGroup(json& p, const Ids& ids, const std::string& name);
 void ungroup(json& p, const Ids& ids);
 enum SceneParts { Levels = 1, Switches = 2, Sends = 4, Inserts = 8, Visibility = 16, Everything = 31 };
 std::string storeScene(json& p, const std::string& name, const std::string& id = {});  // id = overwrite
-bool recallScene(json& p, const std::string& id, int parts = Everything, const Ids& only = {});
+bool recallScene(json& p, const std::string& id, int parts = Everything, const Ids& only = {}, int* dropped = nullptr);  // dropped: sends and keys left out, they would close a loop
 void removeScene(json& p, const std::string& id);
 }  // namespace tram::mix

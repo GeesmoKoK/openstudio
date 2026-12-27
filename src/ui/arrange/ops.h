@@ -63,6 +63,8 @@ void remember(json& o, double was, double now, double len = 0);  // for restoreT
 void restoreTiming(json& p, const Ids& ids, const TimeMap& m);    // undoes quantize; also takes out all bend markers
 
 json copyClips(const json& p, const Ids& ids, const TimeMap&, bool keepShared = false, bool under = false);  // under: with their takes
+void moveSection(json& p, const std::string& id, double at, bool copy);  // with all that is in it; at: where it starts afterwards. The rest closes up and makes room
+bool fitBar(json& p, double bar, double sec);  // the tempo before that bar line changes so that it falls at sec; audio stays where it is in time
 json copyRange(const json& p, const Ids& tracks, double a, double b, const TimeMap&, bool automation, bool keepShared = false, bool allLayers = false);  // takes come along when layers follow the events of the track, or with allLayers
 double spanOf(const json& clipboard);
 using Copies = QHash<QString, QString>;  // id of a copy -> id of what it was made from

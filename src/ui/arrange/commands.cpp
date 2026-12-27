@@ -2,6 +2,7 @@
 #include <QSettings>
 #include <QInputDialog>
 #include <QColorDialog>
+#include "ui/mixer/mixer_ops.h"
 #include <QApplication>
 #include <QDateTime>
 #include <cmath>
@@ -754,17 +755,10 @@ void registerArrangeCommands(ArrangeState* s) {
     emit s->message(QObject::tr("Select a section on the arranger track"));
     return false;
   };
-  auto allTracks = [=] { Ids k; for (const json& t : jx::arr(d->p(), "tracks")) k.insert(jx::q(t, "id")); return k; };
   r.add("section.duplicate", "Marker", T("Duplicate section"), "", [=] {
     double a, b;
     if (!section(&a, &b)) return;
-    const json cb = ops::copyRange(ops::thawed(d->p(), a), allTracks(), a, b, s->tm(), true, false, true);
-    d->edit(QObject::tr("Duplicate section"), [&](json& p) {
-      p = ops::thawed(std::move(p), a);
-      ops::insertTime(p, b, b - a);
-      ops::paste(p, cb, b, "", TimeMap(p));
-      for (const json& k : jx::arr(std::as_const(p), "regions")) if (jx::q(k, "id") == s->globalId) { json n = k; n["id"] = newId("reg"); n["timeBase"] = "BEATS"; n["start"] = b; n["end"] = 2 * b - a; p["regions"].push_back(std::move(n)); break; }
-    });
+    d->edit(QObject::tr("Duplicate section"), [&](json& p) { ops::moveSection(p, s->globalId.toStdString(), b, true); });
   });
   r.add("section.delete", "Marker", T("Delete section and its content"), "", [=] { double a, b; if (section(&a, &b)) d->edit(QObject::tr("Delete section"), [&](json& p) { ops::removeTime(p, a, b); }); });
   r.add("section.moveToCursor", "Marker", T("Move section to cursor"), "", [=] {
@@ -772,17 +766,21 @@ void registerArrangeCommands(ArrangeState* s) {
     if (!section(&a, &b)) return;
     const double to = c->cursorQn;
     if (to > a - 1e-6 && to < b + 1e-6) return;
-    const json cb = ops::copyRange(ops::thawed(d->p(), a), allTracks(), a, b, s->tm(), true, true, true);
-    d->edit(QObject::tr("Move section"), [&](json& p) {
-      json reg;
-      for (const json& k : jx::arr(std::as_const(p), "regions")) if (jx::q(k, "id") == s->globalId) reg = k;
-      ops::removeTime(p, a, b);
-      const double at = to > b ? to - (b - a) : to;
-      ops::insertTime(p, at, b - a);
-      ops::paste(p, cb, at, "", TimeMap(p));
-      reg["timeBase"] = "BEATS"; reg["start"] = at; reg["end"] = at + b - a;
-      p["regions"].push_back(std::move(reg));
-    });
+    d->edit(QObject::tr("Move section"), [&](json& p) { ops::moveSection(p, s->globalId.toStdString(), to > b ? to - (b - a) : to, false); });
+  });
+  r.add("section.color", "Marker", T("Section colour..."), "", [=] {
+    double a, b;
+    if (!section(&a, &b)) return;
+    QColor now;
+    for (const json& k : jx::arr(d->p(), "regions")) if (jx::q(k, "id") == s->globalId) now = QColor::fromRgb(jx::argb(k));
+    const QColor col = QColorDialog::getColor(now, win(), QObject::tr("Section colour"));
+    if (col.isValid()) d->edit(QObject::tr("Section colour"), [&](json& p) { for (json& k : jx::arr(p, "regions")) if (jx::q(k, "id") == s->globalId) k["color"] = jx::toArgb(col.rgb()); });
+  });
+  r.add("section.colorReset", "Marker", T("Default section colour"), "", [=] { double a, b; if (section(&a, &b)) d->edit(QObject::tr("Section colour"), [&](json& p) { for (json& k : jx::arr(p, "regions")) if (jx::q(k, "id") == s->globalId) k.erase("color"); }); });
+  r.add("chords.extract", "Event", T("Extract to chord track"), "", [=] { s->extractChords(); });
+  r.add("track.openInstrument", "Track", T("Open the instrument"), "F11", [=] {
+    for (const json& t : jx::arr(d->p(), "tracks")) if (c->tracks.contains(jx::q(t, "id"))) if (const std::string fx = mix::instrumentOf(t); !fx.empty()) { emit c->openPlugin(jx::q(t, "id"), QString::fromStdString(fx)); return; }
+    emit s->message(QObject::tr("Select a track with an instrument"));
   });
   r.add("time.insert", "Edit", T("Insert time"), "Ctrl+Alt+I", [=] {
     const bool g = s->range.valid();
