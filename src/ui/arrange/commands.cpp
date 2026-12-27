@@ -208,7 +208,8 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("snap.toggle", "Snap", T("Snap"), "N", [=] { c->snap = !c->snap; emit s->flagsChanged(); }, [=] { return c->snap; });
   flag("snap.relative", "Snap", T("Relative snap"), "", &ArrangeState::relativeSnap);
   flag("snap.events", "Snap", T("Snap to events"), "", &ArrangeState::snapEvents);
-  flag("snap.markers", "Snap", T("Snap to markers and cursor"), "", &ArrangeState::snapMarkers);
+  flag("snap.markers", "Snap", T("Snap to markers, loop and cursor"), "", &ArrangeState::snapMarkers);
+  flag("snap.ends", "Snap", T("Snap event end"), "", &ArrangeState::snapEnds);
   r.add("grid.adaptive", "Snap", T("Adaptive grid"), "", [=] { s->adaptiveGrid = !s->adaptiveGrid; emit s->flagsChanged(); emit s->viewChanged(); }, [=] { return s->adaptiveGrid; });
   static const struct { const char *id, *title; double qn; } grids[] = {{"grid.bar", "Bar", 4}, {"grid.half", "1/2", 2}, {"grid.quarter", "1/4", 1}, {"grid.eighth", "1/8", .5}, {"grid.sixteenth", "1/16", .25}, {"grid.thirtysecond", "1/32", .125},
     {"grid.sixtyfourth", "1/64", .0625}, {"grid.quarterT", "1/4 triplet", 2 / 3.}, {"grid.eighthT", "1/8 triplet", 1 / 3.}, {"grid.sixteenthT", "1/16 triplet", 1 / 6.}, {"grid.eighthD", "1/8 dotted", .75}, {"grid.sixteenthD", "1/16 dotted", .375}};

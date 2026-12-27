@@ -60,7 +60,7 @@ class ArrangeState : public QObject {
   void zoomTracks(double factor, double anchorPx = 0);  // height of every track
 
   // edit modes
-  bool ripple = false, autoCrossfade = true, autoFollow = true, instrumentFollows = false, audioFollows = false, loopFollows = false, relativeSnap = false, snapEvents = false, snapMarkers = false, adaptiveGrid = false;
+  bool ripple = false, autoCrossfade = true, autoFollow = true, instrumentFollows = false, audioFollows = false, loopFollows = false, relativeSnap = false, snapEvents = false, snapMarkers = false, snapEnds = false, adaptiveGrid = false;
   int followMode = 0;  // 0 turns the page, 1 keeps the playhead in the middle, 2 at the left
   bool keepCountIn = false;  // notes played during the count-in stay in the recording
   bool follow = true, tracksToLayers = true;

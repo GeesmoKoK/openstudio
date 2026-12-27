@@ -1195,16 +1195,21 @@ void setSignature(json& p, int bar, int num, int den) {
   std::sort(s.begin(), s.end(), [](const json& x, const json& y) { return jx::i(x, "bar") < jx::i(y, "bar"); });
 }
 
-bool fitBar(json& p, double bar, double sec) {
+bool fitBar(json& p, double bar, double sec, double since) {
   const TimeMap m(p);
   json l = jx::arr(jx::at(p, "tempoMap"), "tempi");
   std::stable_sort(l.begin(), l.end(), [](const json& x, const json& y) { return jx::d(x, "qn") < jx::d(y, "qn"); });
   if (l.empty()) l.push_back({{"qn", 0.0}, {"bpm", 120.0}});
   size_t i = 0;
   while (i + 1 < l.size() && jx::d(l[i + 1], "qn") < bar - 1e-6) ++i;
+  if (i + 1 >= l.size() || jx::d(l[i + 1], "qn") > bar + 1e-6) { json k = l[i]; k["qn"] = bar; k["bpm"] = m.bpm(bar); l.insert(l.begin() + i + 1, k); }
+  if (since >= 0) {
+    eraseIf(l, [&](const json& k) { return jx::d(k, "qn") > since + 1e-6 && jx::d(k, "qn") < bar - 1e-6; });
+    for (i = 0; i + 1 < l.size() && jx::d(l[i + 1], "qn") < bar - 1e-6;) ++i;
+    if (jx::d(l[i], "qn") < since - 1e-6) { json k = l[i]; k["qn"] = since; k["bpm"] = m.bpm(since); l.insert(l.begin() + ++i, k); }
+  }
   const double from = i ? jx::d(l[i], "qn") : 0, len = sec - m.sec(from), bpm = len > 0 ? (bar - from) * 60 / len : 0;
   if (bar <= from + 1e-6 || bpm < 10 || bpm > 999) return false;
-  if (i + 1 >= l.size() || jx::d(l[i + 1], "qn") > bar + 1e-6) { json k = l[i]; k["qn"] = bar; k["bpm"] = m.bpm(bar); l.insert(l.begin() + i + 1, k); }
   l[i]["bpm"] = bpm;
   l[i]["shape"] = "STEP";  // a glide has no one tempo to set
   if (i && jx::s(l[i - 1], "shape", "STEP") != "STEP") l.insert(l.begin() + i, json{{"qn", from - kGlideEnd}, {"bpm", m.bpm(from - kGlideEnd)}, {"shape", "STEP"}});  // the glide into this tempo keeps where it was going
@@ -1231,15 +1236,18 @@ bool followBeats(json& p, const std::vector<double>& sec, bool each) {
   const double first = m.qn(sec.front()), last = double(sec.size()) - 1;
   int bar = m.bar(first);
   if (first - m.barQn(bar) > m.barQn(bar + 1) - first) ++bar;
+  if (m.barQn(bar) <= 0 && sec.front() > .02) ++bar;  // the start of the song stays where it is, so what is not on it goes to the next bar line
   const double q0 = m.barQn(bar);
   std::vector<double> at;
   if (q0 > 0) at.push_back(0);  // the song begins where it begins: a first bar takes up what is before the first beat
   if (each) for (double x = 1; x <= last; ++x) at.push_back(x);
   else for (int b = bar + 1; m.barQn(b) - q0 <= last + 1e-6; ++b) at.push_back(m.barQn(b) - q0);
   if (at.empty() || at.back() < last - 1e-6) at.push_back(last);
+  double since = q0 > 0 ? -1 : 0;
   for (double x : at) {
     const size_t i = std::min(size_t(x + 1e-9), sec.size() - 2);
-    if (!fitBar(p, q0 + x, sec[i] + (x - double(i)) * (sec[i + 1] - sec[i]))) return false;
+    if (!fitBar(p, q0 + x, sec[i] + (x - double(i)) * (sec[i + 1] - sec[i]), since)) return false;
+    since = q0 + x;
   }
   return true;
 }
@@ -1701,7 +1709,8 @@ static void bakeFade(json& c, const json& fade, double a, double b, double len) 
   auto it = std::find_if(lanes.begin(), lanes.end(), [](const json& l) { return jx::s(l, "target") == "clip:gain"; });
   if (it == lanes.end()) { lanes.push_back({{"target", "clip:gain"}, {"points", json::array()}}); it = lanes.end() - 1; }
   const json was = *it;
-  const bool flat = jx::arr(was, "points").empty();
+  const bool flat = jx::arr(was, "points").empty() || jx::b(was, "bypass");  // the fade is to be heard, and what is bypassed is not
+  it->erase("bypass");
   std::set<double> at{0.0, len};
   for (const json& k : jx::arr(was, "points")) at.insert(jx::d(k, "time"));
   for (int i = 0; i <= 24; ++i) if (const double t = a + (b - a) * i / 24; t > 0 && t < len) at.insert(t);

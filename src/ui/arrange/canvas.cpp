@@ -356,7 +356,9 @@ void Canvas::drawWave(QPainter& g, const json& k, const QRectF& r, const QColor&
     if (jx::s(e, "target") != "clip:gain") continue;
     QPolygonF pl;
     for (int x = x0; x <= x1; x += 3) pl << QPointF(x, r.bottom() - std::clamp(ops::autoValue(e, m.sec(s->qAt(x)) - s0) / 2, 0.0, 1.0) * r.height());
-    g.setPen(QPen(text, 1));
+    QColor pen = text;
+    if (jx::b(e, "bypass")) pen.setAlpha(90);
+    g.setPen(QPen(pen, 1, jx::b(e, "bypass") ? Qt::DashLine : Qt::SolidLine));
     g.drawPolyline(pl);
   }
 }
@@ -776,6 +778,7 @@ void Canvas::mouseMoveEvent(QMouseEvent* e) {
       if (!grab) break;
       const double o = ops::q0(*grab, m);
       double d = free ? dq : s->snapDelta(o, dq, ids_);
+      if (!free && s->snapEnds && !s->relativeSnap) { const double e = ops::q1(*grab, m), de = s->snap(e + dq, ids_) - e; if (std::abs(de - dq) < std::abs(d - dq)) d = de; }  // whichever end is nearer to where it would go
       for (const QString& id : ids_) if (const json* k = ops::findClip(base_, id.toStdString())) d = std::max(d, -ops::q0(*k, m));
       // vertical: whole selection moves by the same number of playable tracks
       std::vector<std::string> order;

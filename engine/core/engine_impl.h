@@ -36,7 +36,7 @@ struct RtEvent {
 
 struct MidiInMsg { uint32_t port; uint32_t trackHash; uint8_t b[3]; uint8_t len; int64_t ts; };
 struct MidiOutMsg { uint8_t b[3]; uint8_t len; int64_t tsNanos; };
-struct MidiRecMsg { TrackRT* rt; double t; int64_t abs; uint8_t b[3]; bool early = false; uint32_t gen = 0; };  // early: during the count-in; gen: the run it belongs to
+struct MidiRecMsg { TrackRT* rt; double t; int64_t abs; uint8_t b[3]; bool early = false; uint32_t gen = 0; bool over = false; };  // early: during the count-in; gen: the run it belongs to; over: held since the pass before
 
 uint32_t hashId(const std::string& s);
 int64_t nowNanos();
@@ -144,7 +144,7 @@ struct Engine::Impl {
   bool loopOverride = false, punchOverride = false;
   int64_t stopAtE = -1;        // auto-stop frame when not looping (-1 = off), ReaSet "stop at end of loop"
   int latState = 0; int64_t latCount = 0;
-  bool panicPending = false;
+  bool panicPending = false, panicAll = false;  // all: also a pedal a player holds
   float clickFreq = 1000, clickAmp = 0;
   int64_t clickT = -2; bool clickIsAccent = false;
   bool countInPending = false;
@@ -155,7 +155,7 @@ struct Engine::Impl {
   std::atomic<bool> clockOut{false}, mtcOut{false};
   std::atomic<int> mtcFps{25};
   double lastClockQn = -1e9, clockPos = -1e18; int mtcQf = 0; int64_t mtcFrame = 0;  // clockPos: timeline position sent up to
-  bool wasRolling = false, clocked = false;  // clocked: a start was sent and no stop yet
+  bool wasRolling = false; std::atomic<bool> clocked{false};  // clocked: a start was sent and no stop yet
 
   // published (any thread)
   std::atomic<double> pubSr{48000};
@@ -209,7 +209,9 @@ struct Engine::Impl {
     double startT = 0;  // timeline samples (uncompensated)
     int comp = 0;       // latency compensation frames
     int take = 0;
+    uint32_t gen = 0;      // MIDI: the run it belongs to
     int64_t startAbs = 0;  // MIDI: absolute audio frame of RecStart
+    std::set<int> over;                                    // MIDI: keys down since the pass before
     std::map<int, double> early;                           // MIDI: keys down since the count-in, and when they went down
     std::vector<std::pair<MidiRecMsg, double>> countIn;    // MIDI: notes played and released during it
   };

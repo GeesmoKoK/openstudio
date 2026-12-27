@@ -14,6 +14,7 @@ std::string kindOf(const json& track);             // AUDIO INSTRUMENT BUS FX VC
 json* slot(json& track, const std::string& fxId);
 const json* slot(const json& track, const std::string& fxId);
 json* send(json& track, const std::string& sendId);
+const json* send(const json& track, const std::string& sendId);
 
 // --- level, pan and switches; active channel groups follow
 Ids linked(const json& p, const std::string& id, const char* key);
@@ -37,6 +38,12 @@ void copyChain(json& p, const std::string& from, const Ids& to);
 bool feeds(const json& p, const std::string& from, const std::string& to);  // signal path from -> to exists
 std::string addSend(json& p, const std::string& track, const std::string& target, const char* point = "POST_FADER");
 std::string copySend(json& p, const std::string& from, const std::string& sendId, const std::string& to);  // with its level, pan and point; empty where it cannot go
+std::string moveSend(json& p, const std::string& from, const std::string& sendId, const std::string& to);  // with its automation
+std::string moveInsertTo(json& p, const std::string& from, const std::string& fx, const std::string& to, int index = -1);
+void clearInserts(json& p, const std::string& track);  // all but the instrument
+void clearSends(json& p, const std::string& track, bool cue);
+Ids wide(const json& p, const Ids& ids, const char* key);  // with the channels grouped to them for that ("inserts", "sends")
+std::vector<std::pair<std::string, std::string>> twins(const json& p, const std::string& track, const std::string& id, bool sends);  // {channel, id}: the insert or send and its like in the group, itself first
 void removeSend(json& p, const std::string& track, const std::string& sendId);
 bool setOutput(json& p, const std::string& track, const std::string& kind, const std::string& target = {}, int hw = 0);
 bool setSidechain(json& p, const std::string& track, const std::string& fx, const std::string& source);

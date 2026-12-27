@@ -346,7 +346,13 @@ std::string Engine::command(const std::string& text) {
   if (op == "setChase") { d->chase.store(c.value("enabled", true)); return ok().dump(); }
   if (op == "setMidiClock") {  // drvMx, not ctlMx (openOutput takes the MIDI hub lock); port before enabling
     std::lock_guard<std::mutex> l(d->drvMx);
-    if (c.contains("port")) d->midiClockPort = str("port");
+    if (c.contains("port") && str("port") != d->midiClockPort) {
+      MidiOutMsg m;
+      const bool out = d->midiDrv && !d->midiClockPort.empty();
+      while (d->midiOut.pop(m)) if (out) d->midiDrv->send(d->midiClockPort, m.b, m.len, m.tsNanos);  // we are its only reader: the disk thread takes them under this lock
+      if (const uint8_t stop = 0xFC; d->clocked.exchange(false) && out) d->midiDrv->send(d->midiClockPort, &stop, 1, nowNanos() + (int64_t)(d->outLat.load() * 1e9 / d->pubSr.load()));  // the next block starts the new one
+      d->midiClockPort = str("port");
+    }
     if (d->midiDrv && !d->midiClockPort.empty()) d->midiDrv->openOutput(d->midiClockPort);
     d->mtcFps.store((int)num("fps", 25));
     d->mtcOut.store(c.value("mtc", false));

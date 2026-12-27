@@ -433,6 +433,8 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
   for (auto& s : ja(P, "midiPool")) midiPool[js(s, "id")] = &s;
   for (auto& nd : g->nodes) {
     const json& t = *tj[idx[nd.id == masterId ? masterId : nd.id]];
+    std::vector<MidiEv> lifts;                    // pedals still down where a part ends
+    std::set<std::pair<int, int64_t>> pressed;    // and down where one begins: channel, time
     std::unordered_map<std::string, std::vector<std::pair<double, double>>> bends;  // clip -> {timeline samples from its start, source frame}
     // lanes (comping)
     std::vector<bool> laneOk;
@@ -487,7 +489,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
         if (jv<bool>(fi, "auto", false)) ac.fadeIn = -1;   // resolved below (auto crossfade)
         if (jv<bool>(fo, "auto", false)) ac.fadeOut = -1;
         for (auto& e : ja(c, "envelopes"))
-          if (js(e, "target") == "clip:gain")
+          if (js(e, "target") == "clip:gain" && !jv<bool>(e, "bypass", false))
             for (auto& p : ja(e, "points"))
               ac.gainEnv.pts.push_back({jv<double>(p, "time", 0) * sr, jv<double>(p, "value", 1), curveShape(js(p, "shape")), jv<double>(p, "tension", 0)});
         ac.gainEnv.def = 1;
@@ -507,6 +509,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
         bool loop = jv<bool>(c, "loopSource", false);
         auto smp = [&](double qn) { return (int64_t)std::llround(g->tempo.secondsAt(qn) * sr) + nd.playbackOffset; };
         int reps = loop ? (int)std::ceil((cq1 - cq0 + off) / srcLen) + 1 : 1;
+        std::map<int, std::pair<double, bool>> foot;  // sustain pedal by channel: when it last moved, and where to
         for (int r = 0; r < reps; ++r) {
           double shift = cq0 - off + r * (loop ? srcLen : 0);
           for (auto& n : ja(*ms, "notes")) {
@@ -525,6 +528,8 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
           for (auto& e : ja(*ms, "events")) {
             if (jv<bool>(e, "muted", false)) continue;
             double a = jv<double>(e, "positionQn", 0) + shift;
+            if (a < cq1 && js(e, "kind") == "CC" && jv<int>(e, "data1", 0) == 64)
+              if (auto [it, first] = foot.try_emplace(jv<int>(e, "channel", 0) & 15, a, false); first || a >= it->second.first) it->second = {a, jv<int>(e, "value", 0) >= 64};
             if (a < cq0 - 1e-9 || a >= cq1) continue;
             int ch = jv<int>(e, "channel", 0) & 15, d1 = jv<int>(e, "data1", 0), v = jv<int>(e, "value", 0);
             std::string k = js(e, "kind");
@@ -537,9 +542,17 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
             else continue;  // ponytail: sysex/text/meta not scheduled
             nd.midi.push_back(m);
           }
+          if (r == 0) for (auto& [ch, x] : foot) {  // down where the part begins: it was pressed in what is cut off
+            bool down = false; double at = -1e18;
+            for (auto& e : ja(*ms, "events")) if (!jv<bool>(e, "muted", false) && js(e, "kind") == "CC" && jv<int>(e, "data1", 0) == 64 && (jv<int>(e, "channel", 0) & 15) == ch)
+              if (const double a = jv<double>(e, "positionQn", 0) + shift; a < cq0 - 1e-9 && a >= at) { at = a; down = jv<int>(e, "value", 0) >= 64; }
+            if (down) { nd.midi.push_back({smp(cq0), (uint8_t)(0xB0 | ch), 64, 127}); pressed.insert({ch, smp(cq0)}); }
+          }
         }
+        for (auto& [ch, x] : foot) if (x.second) lifts.push_back({smp(cq1) - 1, (uint8_t)(0xB0 | ch), 64, 0});
       }
     }
+    for (const MidiEv& x : lifts) if (!pressed.count({x.st & 15, x.t + 1})) nd.midi.push_back(x);  // a part leaves the pedal up, unless the one after it goes on with it
     // auto crossfades: overlap with neighbour
     std::sort(nd.clips.begin(), nd.clips.end(), [](auto& a, auto& b) { return a.start < b.start; });
     for (size_t k = 0; k < nd.clips.size(); ++k) {

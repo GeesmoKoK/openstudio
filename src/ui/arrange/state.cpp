@@ -178,6 +178,7 @@ double ArrangeState::snap(double q, const ops::Ids& ignore) const {
     for (const json& t : jx::arr(p(), "tracks")) for (const json& c : jx::arr(t, "clips")) if (!ignore.contains(jx::q(c, "id"))) { magnet(ops::q0(c, tm_)); magnet(ops::q1(c, tm_)); }
   if (snapMarkers) {
     for (const json& m : jx::arr(p(), "markers")) magnet(jx::s(m, "timeBase", "TIME") == "BEATS" ? jx::d(m, "position") : tm_.qn(jx::d(m, "position")));
+    if (const json& l = jx::at(p(), "loop"); l.is_object()) for (const char* k : {"start", "end"}) magnet(jx::s(l, "timeBase", "TIME") == "BEATS" ? jx::d(l, k) : tm_.qn(jx::d(l, k)));
     magnet(ctx->cursorQn);
   }
   return std::max(0.0, best);
@@ -282,7 +283,8 @@ void ArrangeState::tempoFromAudio(const QSet<QString>& clips, bool beats) {
     for (double t : *found) at.push_back(ops::secStart(*k, tm_) + ed::clipTimeOf(*ops::activeTake(*k), t));
     json now = p();
     for (json& t : jx::arr(now, "tracks")) for (const json& x : jx::arr(std::as_const(t), "clips")) if (jx::s(x, "id") == id && jx::s(jx::at(t, "extra"), "tempoMode") == "stretch") { jx::obj(t, "extra")["tempoMode"] = "follow"; break; }  // it leads now
-    if (at.size() < 2 || !ops::followBeats(now, at, beats)) { emit message(tr("No steady beat was found: the tempo track was left as it is")); return; }
+    if (at.size() < 2) { emit message(tr("No steady beat was found: the tempo track was left as it is")); return; }
+    if (!ops::followBeats(now, at, beats)) { emit message(tr("The beats cannot be put on bar lines with a tempo from 10 to 999: the tempo track was left as it is")); return; }
     ctx->doc->edit(tr("Tempo track from audio"), [&](json& p) { p = std::move(now); });
     emit message(tr("The tempo track follows %1 beats. The first attack of the event counts as the start of a bar").arg(at.size()));
   });

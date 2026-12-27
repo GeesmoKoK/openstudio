@@ -63,7 +63,7 @@ double sourceAt(const json& take, double t) { return warp(take, t, "dstPos", "sr
 double clipTimeOf(const json& take, double src) { return warp(take, src, "srcPos", "dstPos", false); }
 
 double gainAt(const json& c, double t) {
-  for (const auto& l : ja(c, "envelopes")) if (js(l, "target") == "clip:gain") return valueAt(ja(l, "points"), t);
+  for (const auto& l : ja(c, "envelopes")) if (js(l, "target") == "clip:gain") return jv(l, "bypass", false) ? 1 : valueAt(ja(l, "points"), t);
   return 1;
 }
 void setGainPoint(json& c, double t, double g, double grab) {
@@ -97,7 +97,7 @@ std::vector<std::string> sliceClip(const AppContext* ctx, json& p, const std::st
   AudioRef a;
   json* track = nullptr;
   json* c = Doc::clip(p, id, &track);
-  if (!c || !audioRef(ctx, p, id, a) || a.reverse) return {};
+  if (!c || !audioRef(ctx, p, id, a) || a.reverse || jv(*c, "locked", false)) return {};
   std::sort(at.begin(), at.end());
   std::vector<double> cut{0};
   for (double t : at) if (t > cut.back() + .005 && t < a.length - .005) cut.push_back(t);
@@ -167,7 +167,7 @@ class AudioView : public View {
     reg(c, this, "audio.slice", "Audio", "Slice at transients", "", [this] {
       detect();
       AudioRef a;
-      if (!ref(a)) return;
+      if (!ref(a) || locked()) return;
       std::vector<double> at;
       for (double h : wave_->hits) at.push_back(clipTimeOf(*activeTake(*s_->clipJson()), h));
       s_->ctx->doc->edit("Slice event", [&](json& p) { sliceClip(s_->ctx, p, s_->clip, at); });
@@ -183,6 +183,10 @@ class AudioView : public View {
     });
     reg(c, this, "audio.reverse", "Audio", "Reverse", "", [this] { clipEdit("Reverse", [](json& x) { if (json* t = activeTake(x)) (*t)["reverse"] = !jv(*t, "reverse", false); }); });
     reg(c, this, "audio.gain.clear", "Audio", "Clear gain envelope", "", [this] { clipEdit("Clear gain envelope", [](json& x) { clearGain(x); }); });
+    reg(c, this, "audio.gain.bypass", "Audio", "Bypass gain envelope", "", [this] {
+      if (!gained()) { emit s_->ctx->message("This event has no gain envelope"); return; }
+      clipEdit("Bypass gain envelope", [](json& x) { json& l = *gainLane(x, false); if (jv(l, "bypass", false)) l.erase("bypass"); else l["bypass"] = true; });
+    });
     reg(c, this, "audio.range.delete", "Audio", "Delete the range", "", [this] { cutOut("Delete range", [](json& p, const std::string& id) { json* t = nullptr; if (Doc::clip(p, id, &t)) { json& l = (*t)["clips"]; l.erase(std::remove_if(l.begin(), l.end(), [&](const json& x) { return js(x, "id") == id; }), l.end()); } }); });
     reg(c, this, "audio.range.split", "Audio", "Split at the ends of the range", "", [this] { cutOut("Split at range", [](json&, const std::string&) {}); });
     reg(c, this, "audio.range.mute", "Audio", "Mute the range", "", [this] { cutOut("Mute range", [](json& p, const std::string& id) { if (json* x = Doc::clip(p, id)) (*x)["mute"] = true; }); });
@@ -212,7 +216,9 @@ class AudioView : public View {
   double yOf(double g) const { const QRectF b = body(); return b.bottom() - std::clamp((toDb(g) + 36) / 48, 0.0, 1.0) * b.height(); }  // -36..+12 dB
   double gainOf(double y) const { const QRectF b = body(); const double db = (b.bottom() - y) / b.height() * 48 - 36; return db <= -36 ? 0 : std::pow(10, std::min(12.0, db) / 20); }
   bool ref(AudioRef& a) const { return audioRef(s_->ctx, s_->p(), s_->clip, a) && wave_ && wave_->ok && wave_->path == a.path; }
-  void clipEdit(const QString& n, const std::function<void(json&)>& fn, const QString& key = {}) { s_->ctx->doc->edit(n, [&](json& p) { if (json* c = Doc::clip(p, s_->clip)) fn(*c); }, key); }
+  const json* gained() const { if (const json* c = s_->clipJson()) for (const json& l : ja(*c, "envelopes")) if (js(l, "target") == "clip:gain" && !ja(l, "points").empty()) return &l; return nullptr; }
+  bool locked() const { const json* c = s_->clipJson(); if (!c || !jv(*c, "locked", false)) return false; emit s_->ctx->message("This event is locked"); return true; }
+  void clipEdit(const QString& n, const std::function<void(json&)>& fn, const QString& key = {}) { if (!locked()) s_->ctx->doc->edit(n, [&](json& p) { if (json* c = Doc::clip(p, s_->clip)) fn(*c); }, key); }
   bool marked(AudioRef& a, double& x, double& y) {
     if (audioRef(s_->ctx, s_->p(), s_->clip, a)) { x = std::clamp(std::min(ra_, rb_), 0.0, a.length); y = std::clamp(std::max(ra_, rb_), 0.0, a.length); if (y - x > .006) return true; }
     emit s_->ctx->message("Drag over the waveform to mark a range first");
@@ -221,6 +227,7 @@ class AudioView : public View {
   void cutOut(const QString& name, const std::function<void(json&, const std::string&)>& fn) {  // the range as an event of its own
     AudioRef a; double x, y;
     if (!marked(a, x, y)) return;
+    if (locked()) return;
     if (a.reverse) { emit s_->ctx->message("A reversed event cannot be cut"); return; }
     std::string shown = s_->clip;
     s_->ctx->doc->edit(name, [&](json& p) {
@@ -296,11 +303,12 @@ class AudioView : public View {
     for (const auto& l : ja(*c, "envelopes")) if (js(l, "target") == "clip:gain") {
       QPolygonF line;
       const json& pts = ja(l, "points");
-      line << QPointF(xOf(0), yOf(gainAt(*c, 0)));
+      const bool off = jv(l, "bypass", false);
+      line << QPointF(xOf(0), yOf(valueAt(pts, 0)));
       for (const auto& p : pts) line << QPointF(xOf(jv(p, "time", 0.0)), yOf(jv(p, "value", 1.0)));
-      line << QPointF(xOf(a.length), yOf(gainAt(*c, a.length)));
-      g.setBrush(Qt::NoBrush); g.setPen(QPen(theme::accent, 1.6)); g.drawPolyline(line);
-      g.setBrush(theme::accent);
+      line << QPointF(xOf(a.length), yOf(valueAt(pts, a.length)));
+      g.setBrush(Qt::NoBrush); g.setPen(QPen(off ? theme::dim : theme::accent, 1.6, off ? Qt::DashLine : Qt::SolidLine)); g.drawPolyline(line);
+      g.setBrush(off ? theme::dim : theme::accent);
       for (int i = 1; i + 1 < line.size(); ++i) g.drawEllipse(line[i], 3.5, 3.5);
     }
     g.setPen(theme::dim);
@@ -319,14 +327,22 @@ class AudioView : public View {
     bend_ = -1; drawing_ = false;
     if (e->position().y() < kRuler) { ruler_ = true; zoomY_ = rulerY_ = e->position().y(); zoomT_ = t; s_->playQn = s_->ctx->secToQn(start() + std::max(0.0, t)); s_->ctx->engine->command({{"op", "seek"}, {"qn", s_->playQn}}); update(); return; }
     if (t < 0 || t > a.length) return;
-    if (e->button() == Qt::RightButton && ra_ != rb_) {
+    const auto bend = [&] { const json& m = ja(*activeTake(*s_->clipJson()), "stretchMarkers"); return std::any_of(m.begin(), m.end(), [&](const json& x) { return std::fabs(xOf(jv(x, "dstPos", 0.0)) - e->position().x()) < 6; }); };
+    if (const json* l = gained(); e->button() == Qt::RightButton && (ra_ != rb_ || (l && !bend()))) {
       auto* m = new QMenu(this); m->setAttribute(Qt::WA_DeleteOnClose); m->setObjectName("rangeMenu");
+      if (l) for (const char* id : {"audio.gain.bypass", "audio.gain.clear"}) {
+        QAction* x = m->addAction(s_->ctx->commands.value(id).title, this, [this, id] { s_->ctx->run(id); });
+        if (id[11] == 'b') { x->setCheckable(true); x->setChecked(jv(*l, "bypass", false)); }
+      }
+      if (l && ra_ != rb_) m->addSeparator();
+      if (ra_ != rb_)
       for (const char* id : {"audio.range.delete", "audio.range.split", "audio.range.mute", "audio.range.louder", "audio.range.quieter"}) m->addAction(s_->ctx->commands.value(id).title, this, [this, id] { s_->ctx->run(id); });
       m->popup(e->globalPosition().toPoint());
       return;
     }
     if (s_->tool == Session::Split) {
       const double at = near(t, e);
+      if (locked()) return;
       s_->ctx->doc->edit("Split event", [&](json& p) { sliceClip(s_->ctx, p, s_->clip, {at}); });
       return;
     }

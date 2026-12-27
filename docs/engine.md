@@ -53,8 +53,10 @@ render{request} (relative outputPath -> project root, parent dirs created) freez
 `project.extra.mixer.dimSolo` with `dimSoloDb` (-12): what is not soloed is turned down instead of muted, once per path; renders ignore it.
 Solo on a VCA solos its members. Tracks with `extra.cue` and the sends to them are left out of solo.
 `setChase{enabled}`: notes that began before the position sound on play, seek and loop wrap (on by default).
-`setMidiClock` during play: enabling sends position, "continue" and clocks; disabling sends stop.
-Controllers above zero when a MIDI take opens are written at its start (`events`, position 0).
+`setMidiClock` during play: enabling sends position, "continue" and clocks; disabling sends stop; another port: stop to the old one, position and "continue" to the new.
+The sustain pedal (CC 64) is lifted by stop, pause, seek and the end of a part, unless the part after it goes on with it; one held by a player goes down again.
+An envelope with `bypass` is kept and not applied.
+Controllers above zero when a MIDI take opens are written at its start (`events`, position 0), as are bend and what is held when a loop pass begins; a pedal still down at its end is released there.
 `MidiRecorded` has `countIn` (notes played and released in the count-in, before 0) and, on a note held into the take, `early` (qn before its start).
 Param paths: `<trackId>/<target>` with targets above plus solo soloSafe recArm phaseInvert.
 

@@ -25,10 +25,11 @@ const json* slot(const json& t, const std::string& fx) {
   return nullptr;
 }
 json* slot(json& t, const std::string& fx) { return const_cast<json*>(slot(std::as_const(t), fx)); }
-json* send(json& t, const std::string& id) {
-  for (auto& x : arr(t, "sends")) if (js(x, "id") == id) return &x;
+const json* send(const json& t, const std::string& id) {
+  for (const auto& x : ja(t, "sends")) if (js(x, "id") == id) return &x;
   return nullptr;
 }
+json* send(json& t, const std::string& id) { return const_cast<json*>(send(std::as_const(t), id)); }
 namespace {
 // Every value is written on insertion: the engine keeps a parameter that disappears from `params`, so undoing the
 // first change of a parameter would otherwise not be heard.
@@ -47,7 +48,7 @@ bool contains(const json& a, const std::string& v) { return std::any_of(a.begin(
 template <class F> void eraseIf(json& a, F f) { a.erase(std::remove_if(a.begin(), a.end(), f), a.end()); }
 const char* groupParam(const std::string& k) {
   static const std::map<std::string, const char*> m = {{"volume", "VOLUME"}, {"pan", "PAN"}, {"panR", "PAN"}, {"width", "PAN"}, {"mute", "MUTE"}, {"solo", "SOLO"},
-                                                       {"recArm", "REC_ARM"}, {"monitor", "MONITOR"}, {"phaseInvert", "POLARITY"}};
+                                                       {"recArm", "REC_ARM"}, {"monitor", "MONITOR"}, {"phaseInvert", "POLARITY"}, {"inserts", "INSERTS"}, {"sends", "SENDS"}};
   auto it = m.find(k);
   return it == m.end() ? nullptr : it->second;
 }
@@ -251,9 +252,63 @@ std::string copySend(json& p, const std::string& from, const std::string& id, co
   const std::string target = js(*x, "targetTrackId");
   if (target == to || feeds(p, target, to)) return {};
   json c = *x;
+  for (json& s : arr(need(p, to), "sends")) if (js(s, "targetTrackId") == target && jv(s, "sidechain", false) == jv(c, "sidechain", false)) { c["id"] = s["id"]; s = c; return c["id"]; }  // it sends there already: once is enough
   c["id"] = newId("snd");
   arr(need(p, to), "sends").push_back(c);
   return c["id"];
+}
+// Automation and controller links of what is now called something else on another channel.
+static void moveLanes(json& p, const std::string& from, const std::string& was, const std::string& to, const std::string& now) {
+  json take = json::array();
+  if (json& t = need(p, from); t.contains("automation")) for (const json& l : t["automation"]) if (js(l, "target").rfind(was, 0) == 0) { take.push_back(l); take.back()["target"] = now + js(l, "target").substr(was.size()); }
+  for (const json& l : take) { json& a = arr(need(p, to), "automation"); eraseIf(a, [&](const json& o) { return js(o, "target") == js(l, "target"); }); a.push_back(l); }
+  if (p.contains("extra") && p["extra"].contains("midiLinks")) for (json& l : p["extra"]["midiLinks"]) if (js(l, "track") == from && js(l, "target").rfind(was, 0) == 0) { l["target"] = now + js(l, "target").substr(was.size()); l["track"] = to; }
+}
+std::string moveSend(json& p, const std::string& from, const std::string& id, const std::string& to) {
+  const std::string now = copySend(p, from, id, to);
+  if (now.empty()) return {};
+  moveLanes(p, from, "send:" + id + ":", to, "send:" + now + ":");
+  removeSend(p, from, id);
+  return now;
+}
+std::string moveInsertTo(json& p, const std::string& from, const std::string& fx, const std::string& to, int index) {
+  const std::string now = copyInsert(p, from, fx, to, index);
+  if (now.empty()) return {};
+  moveLanes(p, from, "fx:" + fx + ":", to, "fx:" + now + ":");
+  removeInsert(p, from, fx);
+  return now;
+}
+static bool ownInsert(const json& x) { return jv(jo(x, "extra"), "instrument", false) || js(x, "position") == "INPUT"; }
+void clearInserts(json& p, const std::string& track) {
+  Ids all;
+  for (const json& x : ja(jo(need(p, track), "fx"), "slots")) if (!ownInsert(x)) all.push_back(js(x, "id"));
+  for (const auto& x : all) removeInsert(p, track, x);
+}
+void clearSends(json& p, const std::string& track, bool cue) {
+  Ids all;
+  for (const json& x : ja(need(p, track), "sends")) if (const json* t = Doc::track(p, js(x, "targetTrackId")); (t && kindOf(*t) == "CUE") == cue) all.push_back(js(x, "id"));
+  for (const auto& x : all) removeSend(p, track, x);
+}
+Ids wide(const json& p, const Ids& ids, const char* key) {
+  Ids out;
+  for (const auto& id : ids) for (const auto& o : linked(p, id, key)) if (const json* t = Doc::track(p, o); t && kindOf(*t) != "VCA" && std::find(out.begin(), out.end(), o) == out.end()) out.push_back(o);
+  return out;
+}
+std::vector<std::pair<std::string, std::string>> twins(const json& p, const std::string& track, const std::string& id, bool sends) {
+  std::vector<std::pair<std::string, std::string>> out;
+  const json* t = Doc::track(p, track);
+  auto list = [&](const json& x) -> const json& { return sends ? ja(x, "sends") : ja(jo(x, "fx"), "slots"); };
+  auto like = [&](const json& a, const json& b) { return sends ? js(a, "targetTrackId") == js(b, "targetTrackId") && jv(a, "sidechain", false) == jv(b, "sidechain", false) : js(a, "pluginId") == js(b, "pluginId") && ownInsert(a) == ownInsert(b); };
+  const json* me = t ? (sends ? send(*t, id) : slot(*t, id)) : nullptr;
+  if (!me) return out;
+  out.push_back({track, id});
+  int nth = 0;  // the second compressor goes with the second one there
+  for (const json& x : list(*t)) { if (js(x, "id") == id) break; nth += like(x, *me); }
+  for (const auto& o : wide(p, {track}, sends ? "sends" : "inserts")) if (o != track) {
+    int n = nth;
+    for (const json& x : list(*Doc::track(p, o))) if (like(x, *me) && n-- == 0) { out.push_back({o, js(x, "id")}); break; }
+  }
+  return out;
 }
 void removeSend(json& p, const std::string& track, const std::string& id) {
   json& t = need(p, track);

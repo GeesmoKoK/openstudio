@@ -159,7 +159,7 @@ void setPeakHold(int seconds);
 
 class Meter : public QWidget {
  public:
-  enum Mode { Peak, Rms, Lufs };
+  enum Mode { Peak, Rms, Lufs, PeakRms };  // the last: the average as the bar, the peak as a paler one behind it
   explicit Meter(QWidget* parent = nullptr);
   void feed(const json& m);  // one entry of polled()["meters"]
   void setMode(Mode m) { mode_ = m; update(); }
@@ -168,6 +168,7 @@ class Meter : public QWidget {
   int k() const { return k_; }
   double markDb() const { return mark_; }
   double shownDb(int ch) const { return lvl_[ch]; }
+  double peakDb(int ch) const { return pk_[ch]; }  // PeakRms only
   double holdDb() const { return hold_; }
   bool clipped() const { return clip_; }
   std::function<void()> cleared;
@@ -183,7 +184,7 @@ class Meter : public QWidget {
   int k_ = 0;
   double mark_ = -200;  // the line; hold_ is the highest since the last click
   QElapsedTimer since_;
-  double lvl_[2] = {-200, -200}, hold_ = -200, integrated_ = -200;
+  double lvl_[2] = {-200, -200}, pk_[2] = {-200, -200}, hold_ = -200, integrated_ = -200;
   int nch_ = 2;
   bool clip_ = false;
 };

@@ -338,7 +338,7 @@ void Meter::setK(int k) {
 }
 Meter::Meter(QWidget* p) : QWidget(p) { setAccessibleName("Meter"); }
 void Meter::feed(const json& m) {
-  const char* key = mode_ == Rms || k_ ? "rms" : "peak";
+  const char* key = mode_ == Rms || mode_ == PeakRms || k_ ? "rms" : "peak";
   const json& v = ja(m, key);
   const bool lufs = mode_ == Lufs && !k_;
   double top = -200;
@@ -349,7 +349,11 @@ void Meter::feed(const json& m) {
     if (lvl_[c] < -120) lvl_[c] = -200;
     top = std::max(top, db);
   }
-  if (k_) { top = -200; for (const json& x : ja(m, "peak")) if (x.is_number()) top = std::max(top, toDb(x.get<double>())); }
+  if (const json& pk = ja(m, "peak"); mode_ == PeakRms && !k_) for (int c = 0; c < nch_; ++c) {
+    pk_[c] = std::max(c < int(pk.size()) && pk[c].is_number() ? toDb(pk[c].get<double>()) : -200, pk_[c] - .9);
+    if (pk_[c] < -120) pk_[c] = -200;
+  }
+  if (k_ || mode_ == PeakRms) { top = -200; for (const json& x : ja(m, "peak")) if (x.is_number()) top = std::max(top, toDb(x.get<double>())); }
   hold_ = std::max(hold_, top);
   if (const int s = peakHold(); top >= mark_ || !s || (s > 0 && since_.elapsed() > s * 1000)) { mark_ = top; since_.restart(); }
   if (nch_ == 1) lvl_[1] = lvl_[0];
@@ -367,13 +371,15 @@ void Meter::paintEvent(QPaintEvent*) {
   for (int c = 0; c < nch_; ++c) {
     const QRectF col(1 + c * w, top, w - 1, hgt);
     g.fillRect(col, theme::line);
-    const double db = std::min(lvl_[c], kTopDb);
-    if (db > kFloorDb) {
+    const bool both = mode_ == PeakRms && !k_;
+    for (int back = both; back >= 0; --back) if (const double db = std::min(back ? pk_[c] : lvl_[c], kTopDb); db > kFloorDb) {
+      g.setOpacity(back ? .45 : 1);
       const double y0 = y(db);
       g.fillRect(QRectF(col.x(), std::max(y0, y(warm)), col.width(), top + hgt - std::max(y0, y(warm))), theme::meter);
       if (db > warm) g.fillRect(QRectF(col.x(), std::max(y0, y(hot)), col.width(), y(warm) - std::max(y0, y(hot))), theme::solo);
       if (db > hot) g.fillRect(QRectF(col.x(), y0, col.width(), y(hot) - y0), theme::rec);
     }
+    g.setOpacity(1);
   }
   if (mark_ > kFloorDb && (k_ || peakHold())) g.fillRect(QRectF(1, y(std::min(mark_, kTopDb)) - 1, width() - 2, 1.5), mark_ > 0 ? theme::rec : theme::text);
   if (k_) { g.setPen(QPen(theme::text, 1, Qt::DotLine)); g.drawLine(QPointF(0, y(-k_)), QPointF(width(), y(-k_))); }

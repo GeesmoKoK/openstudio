@@ -87,7 +87,7 @@ void Engine::Impl::handleCmd(const TCmd& c) {
       break;
     }
     case TCmd::LatencyTest: latState = 1; latCount = 0; break;
-    case TCmd::Panic: panicPending = true; break;
+    case TCmd::Panic: panicPending = panicAll = true; break;
     case TCmd::StopAt: stopAtE = (int64_t)c.a; break;
   }
 }
@@ -399,12 +399,21 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
       d1 = (uint8_t)p;
     }
     chn = st & 15;
+    if (down && *as && *as != ((chn << 7 | (d1 & 127)) + 1)) {  // the same key again, going elsewhere now: only one of them can be let go later
+      const int to = *as - 1;
+      rt.activeNotes[to >> 7][(to & 127) >> 6] &= ~(1ull << (to & 63));
+      midiPush(mi, MidiEvent{frame, (uint8_t)(0x80 | to >> 7), (uint8_t)(to & 127), 64, nullptr, 0});
+    }
+    if (type == 0xB0 && d1 == 64) for (uint16_t* w : {&rt.pedal, fromLive ? &rt.livePedal : &rt.pedal}) *w = (uint16_t)(d2 >= 64 ? *w | 1 << chn : *w & ~(1 << chn));
     if (down) { rt.activeNotes[chn][d1 >> 6] |= 1ull << (d1 & 63); *as = (uint16_t)((chn << 7 | (d1 & 127)) + 1); }
     else if (key) rt.activeNotes[chn][d1 >> 6] &= ~(1ull << (d1 & 63));
     midiPush(mi, MidiEvent{frame, st, d1, d2, nullptr, 0});
-    (void)fromLive;
   };
-  bool held = false;  // by a part: one that has no notes left still has to let go of them
+  auto liftPart = [&](int frame, int channels) {  // the pedal a part holds down
+    for (int c = 0; c < 16; ++c) if (rt.clipPedal & channels & 1 << c) pushEv((uint32_t)frame, (uint8_t)(0xB0 | c), 64, 0, false);
+    rt.clipPedal = (uint16_t)(rt.clipPedal & ~channels);
+  };
+  bool held = rt.clipPedal != 0;  // by a part: one that has no notes left still has to let go of them
   for (const auto& c : rt.clipNotes) held |= (c[0] | c[1]) != 0;
   bool hasMidiPath = held || !nd.midi.empty() || nd.inKind == 2 || nd.inKind == 3 || nd.midiInN > 0;
   if (hasMidiPath || panicPending) {
@@ -415,6 +424,13 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
             int note = w * 64 + std::countr_zero(bits);
             midiPush(mi, MidiEvent{0, (uint8_t)(0x80 | c), (uint8_t)note, 0, nullptr, 0});
           }
+      if (panicAll) rt.livePedal = 0;
+      for (int c = 0; c < 16; ++c) if (rt.pedal >> c & 1) {  // an instrument goes on sounding what its pedal holds; one under a foot is down again for what comes next
+        midiPush(mi, MidiEvent{0, (uint8_t)(0xB0 | c), 64, 0, nullptr, 0});
+        if (rt.livePedal >> c & 1) midiPush(mi, MidiEvent{0, (uint8_t)(0xB0 | c), 64, 127, nullptr, 0});
+      }
+      rt.pedal = rt.livePedal;
+      rt.clipPedal = 0;
       std::memset(rt.activeNotes, 0, sizeof(rt.activeNotes));
       std::memset(rt.clipNotes, 0, sizeof(rt.clipNotes));
       std::memset(rt.sent, 0, sizeof(rt.sent));
@@ -424,6 +440,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
     if (replace && held) {  // the take goes over the part: what it was playing ends here
       for (int c = 0; c < 16; ++c) for (int p = 0; p < 128; ++p) if (rt.clipNotes[c][p >> 6] >> (p & 63) & 1) pushEv(0, (uint8_t)(0x80 | c), (uint8_t)p, 64, false);
       std::memset(rt.clipNotes, 0, sizeof(rt.clipNotes));
+      liftPart(0, 0xFFFF);
     }
     if (rolling && (held || !nd.midi.empty()) && !replace) {
       int a = 0;
@@ -439,19 +456,24 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
         const bool jump = rt.midiGen != gen || std::fabs(t0 - rt.midiT) > 1.0;
         if (dir > 0 && (jump || nd.midiNextT < -1e17)) {  // started, moved, gone round the loop, or edited meanwhile
           uint8_t vel[16][128] = {};  // ponytail: reads every earlier event, on the audio thread; keep the held notes per bar if songs get that long
-          for (size_t e = 0; e < nd.midiCursor; ++e) if (const MidiEv& x = nd.midi[e]; (x.st & 0xE0) == 0x80) vel[x.st & 15][x.d1 & 127] = (x.st & 0xF0) == 0x90 ? x.d2 : 0;
+          int foot = 0;
+          for (size_t e = 0; e < nd.midiCursor; ++e) if (const MidiEv& x = nd.midi[e]; (x.st & 0xF0) == 0xB0 && x.d1 == 64) foot = x.d2 >= 64 ? foot | 1 << (x.st & 15) : foot & ~(1 << (x.st & 15));
+            else if ((x.st & 0xE0) == 0x80) vel[x.st & 15][x.d1 & 127] = (x.st & 0xF0) == 0x90 ? x.d2 : 0;
           const bool sound = jump && chase.load(std::memory_order_relaxed);
+          liftPart(a, jump ? 0xFFFF : ~foot);
           for (int c = 0; c < 16; ++c) for (int p = 0; p < 128; ++p) {
             uint64_t& on = rt.clipNotes[c][p >> 6];
             const uint64_t bit = 1ull << (p & 63);
             if ((on & bit) && (jump || !vel[c][p])) { pushEv(a, (uint8_t)(0x80 | c), (uint8_t)p, 64, false); on &= ~bit; }
             if (vel[c][p] && sound) { pushEv(a, (uint8_t)(0x90 | c), (uint8_t)p, vel[c][p], false); on |= bit; }
           }
+          if (sound) for (int c = 0; c < 16; ++c) if (foot >> c & 1) { pushEv(a, (uint8_t)(0xB0 | c), 64, 127, false); rt.clipPedal |= (uint16_t)(1 << c); }
         }
         while (nd.midiCursor < nd.midi.size() && (double)nd.midi[nd.midiCursor].t < t1) {
           const MidiEv& e = nd.midi[nd.midiCursor++];
           int fr = a + (int)((e.t - t0) / speed);
           pushEv((uint32_t)std::clamp(fr, a, b - 1), e.st, e.d1, e.d2, false);
+          if ((e.st & 0xF0) == 0xB0 && e.d1 == 64) rt.clipPedal = (uint16_t)(e.d2 >= 64 ? rt.clipPedal | 1 << (e.st & 15) : rt.clipPedal & ~(1 << (e.st & 15)));
           if ((e.st & 0xE0) != 0x80) continue;
           uint64_t& on = rt.clipNotes[e.st & 15][(e.d1 & 127) >> 6];
           const uint64_t bit = 1ull << (e.d1 & 63);
@@ -931,7 +953,7 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
   std::memset(g.listen[1].data(), 0, sizeof(float) * n);
   listenOn[0] = 0;
   for (int k = 0; k < N; ++k) processNode(g, k, in, nInCh, n, rolling);
-  panicPending = false;
+  panicPending = panicAll = false;
 
   // ---- outputs ----
   bool listenReplace = listenOn[0] && g.monitor < 0;

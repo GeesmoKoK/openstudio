@@ -197,7 +197,7 @@ QWidget* createToolbar(ArrangeState* s, QWidget* parent) {
   auto* sm = new QMenu(snap);
   QObject::connect(sm, &QMenu::aboutToShow, sm, [s, sm] {
     sm->clear();
-    for (const char* id : {"grid.adaptive", "snap.relative", "snap.events", "snap.markers"}) { QAction* a = sm->addAction(s->ctx->commands[id].title); a->setCheckable(true); a->setChecked(s->checks[id]()); QObject::connect(a, &QAction::triggered, sm, [s, id] { s->ctx->run(id); }); }
+    for (const char* id : {"grid.adaptive", "snap.relative", "snap.events", "snap.markers", "snap.ends"}) { QAction* a = sm->addAction(s->ctx->commands[id].title); a->setCheckable(true); a->setChecked(s->checks[id]()); QObject::connect(a, &QAction::triggered, sm, [s, id] { s->ctx->run(id); }); }
   });
   snap->setMenu(sm);
   auto* grid = new QComboBox;
