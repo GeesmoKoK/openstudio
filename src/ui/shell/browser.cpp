@@ -213,6 +213,13 @@ class Browser : public QWidget {
       m.exec(place->mapToGlobal(QPoint(0, place->height())));
     });
     connect(tree_, &QTreeView::doubleClicked, this, [this](const QModelIndex& i) { if (!fs_->isDir(i)) use(fs_->filePath(i)); });
+    s_->ctx->folderAt = [me = QPointer(this)](QPoint at) -> QString {
+      if (!me || !me->tree_->isVisible()) return {};
+      const QPoint in = me->tree_->viewport()->mapFromGlobal(at);
+      if (!me->tree_->viewport()->rect().contains(in)) return {};
+      const QModelIndex i = me->tree_->indexAt(in);
+      return !i.isValid() ? me->dir_ : me->fs_->isDir(i) ? me->fs_->filePath(i) : QFileInfo(me->fs_->filePath(i)).path();
+    };
     connect(found_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* i) { use(i->toolTip(0)); });
     // pool
     auto* pw = new QWidget;

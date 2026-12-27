@@ -1,5 +1,7 @@
 // Timeline: painting and the mouse tools.
 #include <utility>
+#include <QMenu>
+#include <QInputDialog>
 #include <QApplication>
 #include <QMouseEvent>
 #include <QPainter>
@@ -174,7 +176,7 @@ void Canvas::paintEvent(QPaintEvent* e) {
     QColor k = accent; k.setAlpha(80);
     g.fillRect(QRectF(QPointF(s->x(std::min(pressQ_, value_)), r.y - s->y0), QPointF(s->x(std::max(pressQ_, value_)), r.y - s->y0 + r.h - 1)), k);
   }
-  if (mode_ == Rubber) { QColor k = text; k.setAlpha(24); g.setPen(QPen(dim, 1)); g.setBrush(k); g.drawRect(QRectF(press_, now_).normalized()); g.setBrush(Qt::NoBrush); }
+  if (mode_ == Rubber || mode_ == AutoBox) { QColor k = text; k.setAlpha(24); g.setPen(QPen(dim, 1)); g.setBrush(k); g.drawRect(QRectF(press_, now_).normalized()); g.setBrush(Qt::NoBrush); }
   if (mode_ == PaintClip && row_ >= 0) { const Row& r = v->rows[row_]; g.setPen(text); QColor k = accent; k.setAlpha(120); g.setBrush(k); g.drawRect(QRectF(s->x(pressQ_), r.y - s->y0 + 1, (value_ - pressQ_) * s->pxQn, r.h - 3)); g.setBrush(Qt::NoBrush); }
   if (splitX_ >= 0) { g.setPen(QPen(solo, 1)); g.drawLine(QPointF(splitX_, 0), QPointF(splitX_, height())); }
   if (dropX_ >= 0) {
@@ -416,8 +418,8 @@ void Canvas::drawAuto(QPainter& g, const json& t, const Row& r, const QRect& ex)
   g.setPen(Qt::NoPen); g.setBrush(f); g.drawPolygon(fill); g.setBrush(Qt::NoBrush);
   g.setPen(QPen(pts.empty() ? dim : k.lighter(115), 1.4));
   g.drawPolyline(pl);
-  g.setBrush(bg);
   for (const json& p : pts) {
+    g.setBrush(s->points.has(r.track, r.index, jx::d(p, "time")) ? text : bg);
     const double x = s->x(ops::laneQ(l, jx::d(p, "time"), m)), y = yOf(r, s->y0, sc.norm(jx::d(p, "value")));
     if (x < ex.left() - 5 || x > ex.right() + 5) continue;
     g.drawPolygon(QPolygonF{{x - 3.5, y}, {x, y - 3.5}, {x + 3.5, y}, {x, y + 3.5}});
@@ -549,6 +551,42 @@ void Canvas::apply(const QString& name, const std::function<void(json&)>& fn) {
   applying_ = false;
   moved_ = true;
 }
+void Canvas::addPoint(const Row& r, bool free) {
+  const double q = free ? pressQ_ : s->snap(pressQ_);
+  double at = 0;
+  apply(tr("Add automation point"), [&](json& p) {
+    json& l = Doc::track(p, r.track)->at("automation")[size_t(r.index)];
+    at = ops::laneT(l, q, s->tm());
+    ops::addPoint(l, at, Scale(l).value(normAt(r, s->y0, press_.y())));
+    for (size_t i = 0; i < l["points"].size(); ++i) if (std::abs(jx::d(l["points"][i], "time") - at) < 1e-9) point_ = int(i);
+  });
+  base_ = s->p();
+  s->points = {r.track, r.index, {at}};
+}
+void Canvas::pickPoints(const Row& r, const std::function<bool(double, double)>& in) {
+  s->points = {r.track, r.index, {}};
+  const json& l = Doc::track(s->p(), r.track)->at("automation")[size_t(r.index)];
+  const Scale sc(l);
+  for (const json& k : jx::arr(l, "points")) if (in(s->x(ops::laneQ(l, jx::d(k, "time"), s->tm())), yOf(r, s->y0, sc.norm(jx::d(k, "value"))))) s->points.times.insert(jx::d(k, "time"));
+  update();
+}
+void Canvas::pointValue(const QString& typed) {
+  const json* t = Doc::track(s->p(), s->points.track);
+  if (!t || s->points.lane < 0 || s->points.lane >= int(jx::arr(*t, "automation").size())) return;
+  const json& l = (*t)["automation"][size_t(s->points.lane)];
+  const Scale sc(l);
+  const std::string target = jx::s(l, "target");
+  QString x = typed.trimmed().toUpper().replace(',', '.').remove("DB").remove('%').trimmed();
+  const bool pan = target == "pan" || target == "panR", gain = target == "volume" || target == "trim" || target.find(":level") != std::string::npos;
+  double sign = 1;
+  if (pan) { if (x == "C") x = "0"; if (x.contains('L')) sign = -1; x.remove('L').remove('R'); }
+  bool ok = false;
+  double val = x.trimmed().toDouble(&ok);
+  if (gain && x.startsWith("-INF")) { val = 0; ok = true; } else if (gain) val = std::pow(10, val / 20); else if (pan) val = sign * val / 100;
+  if (!ok || !std::isfinite(val)) { emit s->message(tr("That is not a value for this parameter")); return; }
+  val = std::clamp(val, sc.lo, sc.hi);
+  s->ctx->doc->edit(tr("Automation value"), [&](json& p) { for (json& k : Doc::track(p, s->points.track)->at("automation")[size_t(s->points.lane)]["points"]) if (s->points.has(s->points.track, s->points.lane, jx::d(k, "time"))) k["value"] = val; });
+}
 void Canvas::finish(bool cancel) {
   if (cancel && moved_ && s->p() != base_) s->ctx->doc->undo();
   s->ctx->doc->endMerge();
@@ -588,20 +626,22 @@ void Canvas::mousePressEvent(QMouseEvent* e) {
     if (c->tool == AppContext::Erase) { mode_ = AutoErase; stroke_ = {{pressQ_, 0}}; autoApply(press_, mods); return; }
     if (c->tool == AppContext::Paint) { mode_ = AutoDraw; stroke_.clear(); autoApply(press_, mods); return; }
     if (point_ < 0 && (mods & Qt::AltModifier)) { mode_ = AutoTension; return; }
+    const Row row = *r;
+    const json l = Doc::track(s->p(), row.track)->at("automation")[size_t(row.index)];
+    const json& pts = jx::arr(l, "points");
+    s->clearRange(); s->globalId.clear(); c->select(c->tracks, {});
+    if (point_ >= 0 && (mods & Qt::AltModifier)) { const double from = s->x(ops::laneQ(l, jx::d(pts[size_t(point_)], "time"), m)); pickPoints(row, [&](double x, double) { return x >= from - .01; }); return; }  // all from here on
+    if (point_ < 0 && !pts.empty() && std::abs(yOf(row, s->y0, Scale(l).norm(ops::autoValue(l, ops::laneT(l, pressQ_, m)))) - press_.y()) > 7) { mode_ = AutoBox; return; }  // off the line: a box, or a click that adds a point
     mode_ = AutoPoint;
-    if (point_ < 0) {  // a click on the line adds a point and keeps hold of it
-      const double q = mods & Qt::ShiftModifier ? pressQ_ : s->snap(pressQ_);
-      const int row = row_;
-      apply(tr("Add automation point"), [&](json& p) {
-        json& l = Doc::track(p, v->rows[row].track)->at("automation")[v->rows[row].index];
-        const double t = ops::laneT(l, q, m);
-        ops::addPoint(l, t, Scale(l).value(normAt(v->rows[row], s->y0, press_.y())));
-        for (size_t i = 0; i < l["points"].size(); ++i) if (std::abs(jx::d(l["points"][i], "time") - t) < 1e-9) point_ = int(i);
-      });
-      base_ = s->p();
-    }
+    if (point_ < 0) addPoint(row, mods & Qt::ShiftModifier);  // a click on the line adds a point and keeps hold of it
+    else if (!s->points.has(row.track, row.index, jx::d(pts[size_t(point_)], "time"))) s->points = {row.track, row.index, {jx::d(pts[size_t(point_)], "time")}};
+    picked_.clear();
+    const json& now = jx::arr(Doc::track(std::as_const(base_), row.track)->at("automation")[size_t(row.index)], "points");
+    for (size_t i = 0; i < now.size(); ++i) if (s->points.has(row.track, row.index, jx::d(now[i], "time"))) picked_.insert(int(i));
+    update();
     return;
   }
+  if (!s->points.times.empty()) { s->points = {}; update(); }
 
   const AppContext::Tool tool = toolFor(h, press_, mods);
   if (!h.all.isEmpty() && (tool == AppContext::Bend || tool == AppContext::Paint)) return;  // needs one event
@@ -610,6 +650,16 @@ void Canvas::mousePressEvent(QMouseEvent* e) {
   mods &= ~borrowed_;  // the key chose the tool, it does not also change what the tool does
   switch (tool) {
     case AppContext::Arrow: {
+      if (r && r->kind == Row::Layer && mods & Qt::ShiftModifier) {  // listen to it: alone, and round the range or the layer
+        const std::string on = r->track;
+        const int lane = r->index;
+        if (!jx::b(jx::arr(*Doc::track(s->p(), on), "lanes")[size_t(lane)], "solo")) c->doc->edit(tr("Solo layer"), [&](json& p) { ops::soloLayer(*Doc::track(p, on), lane); });
+        double a = 1e18, b = 0;
+        if (s->range.valid() && s->range.tracks.contains(track)) { a = s->range.a; b = s->range.b; }
+        else for (const json& k : jx::arr(*Doc::track(s->p(), on), "clips")) if (jx::i(k, "lane", -1) == lane) { a = std::min(a, ops::q0(k, m)); b = std::max(b, ops::q1(k, m)); }
+        if (b > a) c->doc->quiet([&](json& p) { p["loop"] = {{"start", a}, {"end", b}, {"enabled", true}, {"timeBase", "BEATS"}}; });
+        return;
+      }
       if (h.clip.isEmpty()) {
         if (r && r->kind == Row::Track) c->tracks = {track};
         s->clearRange();
@@ -617,16 +667,6 @@ void Canvas::mousePressEvent(QMouseEvent* e) {
         c->select(c->tracks, ids_);
         mode_ = Rubber;
         break;
-      }
-      if (r->kind == Row::Layer && mods & Qt::ShiftModifier) {  // listen to it: alone, and round the range or the layer
-        const std::string on = r->track;
-        const int lane = r->index;
-        if (!jx::b(jx::arr(*Doc::track(s->p(), on), "lanes")[size_t(lane)], "solo")) c->doc->edit(tr("Solo layer"), [&](json& p) { ops::soloLayer(*Doc::track(p, on), lane); });
-        double a = 1e18, b = 0;
-        if (s->range.valid() && s->range.tracks.contains(track)) { a = s->range.a; b = s->range.b; }
-        else for (const json& k : jx::arr(*Doc::track(s->p(), on), "clips")) if (jx::i(k, "lane", -1) == lane) { a = std::min(a, ops::q0(k, m)); b = std::max(b, ops::q1(k, m)); }
-        c->doc->quiet([&](json& p) { p["loop"] = {{"start", a}, {"end", b}, {"enabled", true}, {"timeBase", "BEATS"}}; });
-        return;
       }
       if (r->kind == Row::Layer && !(mods & Qt::ControlModifier)) { mode_ = Comp; pressQ_ = value_ = s->snap(pressQ_); break; }  // sweep a layer to use it; Ctrl edits it
       s->clearRange();
@@ -729,6 +769,7 @@ void Canvas::mouseMoveEvent(QMouseEvent* e) {
   if ((mode_ == Move || mode_ == Slip || mode_ == Gain || mode_ == ResizeL || mode_ == ResizeR || mode_ == Stretch || mode_ == Both) && !far && !moved_) return;
   const json* grab = grabbed_.isEmpty() || !base_.is_object() ? nullptr : ops::findClip(base_, grabbed_.toStdString());
 
+  if (mode_ == Move && c->folderAt) { const bool out = !rect().contains(now_.toPoint()) && !c->folderAt(e->globalPosition().toPoint()).isEmpty(); if (out) setCursor(Qt::DragCopyCursor); else if (cursor().shape() == Qt::DragCopyCursor) unsetCursor(); }
   switch (mode_) {
     case Pan: s->x0 = std::max(0.0, x0_ - (now_.x() - press_.x()) / s->pxQn); s->scrollTo(s->x0, y0_ - int(now_.y() - press_.y())); break;
     case Move: {
@@ -956,11 +997,23 @@ void Canvas::autoApply(QPointF at, Qt::KeyboardModifiers mods) {
     if (point_ < 0 || point_ >= int(jx::arr(bl, "points").size())) return;
     apply(tr("Move automation point"), [&](json& p) {
       json& pts = lane(p)["points"];
-      double t = ops::laneT(bl, free ? q : s->snap(q), m);
-      if (point_ > 0) t = std::max(t, jx::d(pts[point_ - 1], "time") + 1e-4);
-      if (point_ + 1 < int(pts.size())) t = std::min(t, jx::d(pts[point_ + 1], "time") - 1e-4);
-      if (std::abs(at.x() - press_.x()) > 2 || moved_) pts[point_]["time"] = std::max(0.0, t);
-      pts[point_]["value"] = val;
+      double dt = std::abs(at.x() - press_.x()) > 2 || moved_ ? ops::laneT(bl, free ? q : s->snap(q), m) - jx::d(pts[size_t(point_)], "time") : 0, dn = n - sc.norm(jx::d(pts[size_t(point_)], "value"));
+      double least = -1e18, most = 1e18, up = 1, down = 1;  // they keep their shape, and stay between their neighbours
+      for (const int i : picked_) {
+        if (i >= int(pts.size())) return;
+        const double t = jx::d(pts[size_t(i)], "time"), h = sc.norm(jx::d(pts[size_t(i)], "value"));
+        if (!picked_.count(i - 1)) least = std::max(least, (i > 0 ? jx::d(pts[size_t(i - 1)], "time") + 1e-4 : 0) - t);
+        if (!picked_.count(i + 1) && i + 1 < int(pts.size())) most = std::min(most, jx::d(pts[size_t(i + 1)], "time") - 1e-4 - t);
+        up = std::min(up, 1 - h); down = std::min(down, h);
+      }
+      dt = std::max(least, std::min(dt, most)); dn = std::clamp(dn, -down, up);
+      s->points.times.clear();
+      for (const int i : picked_) {
+        json& k = pts[size_t(i)];
+        k["time"] = jx::d(k, "time") + dt;
+        if (std::abs(dn) > 1e-9) k["value"] = sc.value(sc.norm(jx::d(k, "value")) + dn);
+        s->points.times.insert(jx::d(k, "time"));
+      }
     });
   } else if (mode_ == AutoTension) {
     const json& pts = jx::arr(bl, "points");
@@ -1016,6 +1069,13 @@ void Canvas::mouseReleaseEvent(QMouseEvent* e) {
   now_ = e->position();
   AppContext* c = s->ctx;
   const TimeMap& m = s->tm();
+  if (mode_ == Move && c->folderAt && !rect().contains(now_.toPoint())) if (const QString dir = c->folderAt(e->globalPosition().toPoint()); !dir.isEmpty()) {  // dropped on a folder of the browser: files, and the events stay where they were
+    const ops::Ids what = whole_.isEmpty() ? c->clips : whole_;
+    finish(true);
+    hover(now_, e->modifiers());
+    s->exportEvents(what, dir);
+    return;
+  }
   switch (mode_) {
     case None: return;
     case Move: case ResizeL: case ResizeR: case Stretch: case Both:
@@ -1026,7 +1086,20 @@ void Canvas::mouseReleaseEvent(QMouseEvent* e) {
         applying_ = false;
       } else if (mode_ == Move && !(e->modifiers() & Qt::ShiftModifier) && c->clips.size() > 1) c->select(c->tracks, !whole_.isEmpty() ? whole_ : ops::Ids{grabbed_});  // plain click narrows the selection
       break;
-    case Rubber: if (!moved_ && (now_ - press_).manhattanLength() <= 3) { s->setCursor(s->snap(pressQ_)); } break;
+    case Rubber:
+      if (moved_ || (now_ - press_).manhattanLength() > 3) break;
+      if (const Row* r = row_ >= 0 && row_ < int(v->rows.size()) ? &v->rows[row_] : nullptr; r && r->kind == Row::Layer && !(e->modifiers() & Qt::ShiftModifier) && jx::b(jx::arr(*Doc::track(s->p(), r->track), "lanes")[size_t(r->index)], "solo")) {  // heard alone: a click plays from there
+        s->setCursor(pressQ_);
+        if (!s->playing) c->run("transport.play");
+      } else s->setCursor(s->snap(pressQ_));
+      break;
+    case AutoBox: {
+      const Row r = v->rows[row_];
+      if ((now_ - press_).manhattanLength() <= 3) { addPoint(r, e->modifiers() & Qt::ShiftModifier); break; }
+      const QRectF box = QRectF(press_, now_).normalized();
+      pickPoints(r, [&](double x, double y) { return box.contains(x, y); });
+      break;
+    }
     case RangeSel: if (!s->range.valid()) s->setCursor(pressQ_); break;
     case PaintClip: {
       const std::string t = v->rows[row_].track;
@@ -1097,6 +1170,29 @@ void Canvas::mouseDoubleClickEvent(QMouseEvent* e) {
 void Canvas::contextMenuEvent(QContextMenuEvent* e) {
   if (mode_ != None) return;
   const Hit h = hit(e->pos());
+  if (const int i = h.row >= 0 && v->rows[h.row].kind == Row::Auto ? autoPointAt(v->rows[h.row], e->pos()) : -1; i >= 0) {
+    const Row r = v->rows[h.row];
+    const json& l = Doc::track(s->p(), r.track)->at("automation")[size_t(r.index)];
+    const json& k = l["points"][size_t(i)];
+    if (!s->points.has(r.track, r.index, jx::d(k, "time"))) { s->points = {r.track, r.index, {jx::d(k, "time")}}; update(); }
+    s->clearRange(); s->globalId.clear(); s->ctx->select(s->ctx->tracks, {});
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName("pointMenu");
+    menu->addAction(tr("Value..."), this, [this, was = valueText(jx::s(l, "target"), jx::d(k, "value"))] {
+      auto* ask = new QInputDialog(this);
+      ask->setAttribute(Qt::WA_DeleteOnClose);
+      ask->setObjectName("pointValue");
+      ask->setWindowTitle(tr("Automation point"));
+      ask->setLabelText(tr("Value"));
+      ask->setTextValue(was);
+      connect(ask, &QInputDialog::textValueSelected, this, [this](const QString& x) { pointValue(x); });
+      ask->open();
+    });
+    menu->addAction(s->points.times.size() > 1 ? tr("Delete %1 points").arg(s->points.times.size()) : tr("Delete"), this, [this] { s->ctx->run("edit.delete"); });
+    menu->popup(e->globalPos());
+    return;
+  }
   if (!h.clip.isEmpty()) {
     if (!s->ctx->clips.contains(h.ids())) s->ctx->select({QString::fromStdString(v->rows[h.row].track)}, h.ids());
     v->menu({"tool.*", "-", "event.edit", "event.rename", "event.color", "event.colorReset", "-", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.duplicateInsert", "edit.duplicateShared", "edit.separateShared", "edit.repeat", "edit.delete", "-", "event.split", "event.splitGrid", "event.glue", "event.dissolve", "event.bounce", "-", "event.quantize", "event.quantizeHalf", "event.restoreTiming", "-",

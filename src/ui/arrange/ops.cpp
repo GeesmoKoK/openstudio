@@ -1653,51 +1653,57 @@ int addLayer(json& t, const std::string& name) {
 }
 void compFromLayer(json& t, int lane, double a, double b, const TimeMap& m, const Ids& keep) {
   eraseRange(t, -1, a, b, m, keep);
+  const Spans locked = lockedSpans(t, m);
   json add = json::array();
   for (const json& c : jx::arr(std::as_const(t), "clips")) {
     if (jx::i(c, "lane", -1) != lane) continue;
     const double x = std::max(a, q0(c, m)), y = std::min(b, q1(c, m));
     if (y <= x + 1e-6) continue;
-    json k = c;
-    refreshIds(k);
-    setBounds(k, x, y, m);
-    k["lane"] = -1;
-    if (!isMidi(k)) k["fadeIn"] = k["fadeOut"] = {{"length", 0.005}, {"shape", "EQUAL_POWER"}};  // declick at the comp seams
-    jx::obj(k, "extra")["fromLayer"] = lane;
-    add.push_back(std::move(k));
+    Spans free{{x, y}};
+    for (const auto& [u, v] : locked) free = without(free, u, v);
+    for (const auto& [u, v] : free) {
+      json k = c;
+      refreshIds(k);
+      setBounds(k, u, v, m);
+      k["lane"] = -1;
+      if (!isMidi(k)) for (const auto& [cut, key] : {std::pair{u > q0(c, m) + 1e-6, "fadeIn"}, {v < q1(c, m) - 1e-6, "fadeOut"}})
+        if (cut || jx::d(jx::at(c, key), "length") <= 0) k[key] = {{"length", 0.005}, {"shape", "EQUAL_POWER"}};  // declick at the comp seams
+      jx::obj(k, "extra")["fromLayer"] = lane;
+      add.push_back(std::move(k));
+    }
   }
   for (json& k : add) t["clips"].push_back(std::move(k));
 }
 namespace {
 // An event without what does not tell takes apart: ids, lane, the short fades of a comp, rounding.
-json bare(json c) {
-  for (const char* k : {"id", "lane"}) c.erase(k);
+json bare(json c, bool fades) {
+  for (const char* k : {"id", "lane", "color", "groupId"}) c.erase(k);
   if (c.contains("extra")) { c["extra"].erase("fromLayer"); if (c["extra"].empty()) c.erase("extra"); }
-  for (const char* k : {"fadeIn", "fadeOut"}) if (jx::d(jx::at(c, k), "length") <= .0051) c.erase(k);
+  for (const char* k : {"fadeIn", "fadeOut"}) if (!fades || jx::d(jx::at(c, k), "length") <= .0051) c.erase(k);
   for (json& t : jx::arr(c, "takes")) { t.erase("id"); if (json& s = jx::obj(t, "source"); s.contains("midi") && s["midi"].is_object()) s["midi"].erase("id"); }
   std::function<void(json&)> round = [&](json& x) { if (x.is_number()) x = std::round(x.get<double>() * 1e5) / 1e5; else if (x.is_structured()) for (json& y : x) round(y); };
   round(c);
   return c;
 }
 // Is there a layer with exactly this on it?
-bool inLayer(const json& t, const std::vector<json>& main, const TimeMap& m) {
+bool inLayer(const json& t, const std::vector<json>& main, const TimeMap& m, bool fades) {
   double a = 1e18, b = 0;
   std::vector<std::string> want;
-  for (const json& c : main) { a = std::min(a, q0(c, m)); b = std::max(b, q1(c, m)); want.push_back(bare(c).dump()); }
+  for (const json& c : main) { a = std::min(a, q0(c, m)); b = std::max(b, q1(c, m)); want.push_back(bare(c, fades).dump()); }
   std::sort(want.begin(), want.end());
   for (int l = 0; l < int(jx::arr(t, "lanes").size()); ++l) {
     json trial = {{"clips", json::array()}};
     for (const json& c : jx::arr(t, "clips")) if (jx::i(c, "lane", -1) == l) trial["clips"].push_back(c);
     compFromLayer(trial, l, a, b, m);
     std::vector<std::string> has;
-    for (const json& c : trial["clips"]) if (jx::i(c, "lane", -1) < 0) has.push_back(bare(c).dump());
+    for (const json& c : trial["clips"]) if (jx::i(c, "lane", -1) < 0) has.push_back(bare(c, fades).dump());
     std::sort(has.begin(), has.end());
     if (has == want) return true;
   }
   return false;
 }
-void keepInLayer(json& t, const std::vector<json>& main, const TimeMap& m) {
-  if (main.empty() || inLayer(t, main, m)) return;
+void keepInLayer(json& t, const std::vector<json>& main, const TimeMap& m, bool fades = true) {
+  if (main.empty() || inLayer(t, main, m, fades)) return;
   const int l = addLayer(t, "Comp " + std::to_string(jx::arr(t, "lanes").size() + 1));
   for (json c : main) { refreshIds(c); c["lane"] = l; if (c.contains("extra")) c["extra"].erase("fromLayer"); t["clips"].push_back(std::move(c)); }
 }
@@ -1727,7 +1733,7 @@ Ids swapTakes(json& p, const Ids& ids, int dir, const TimeMap& m) {
         if (rest.empty()) lane = l;
       }
       if (lane < 0) continue;
-      if (now < 0) keepInLayer(t, {c}, m);
+      keepInLayer(t, {c}, m, false);  // edited since it was taken, or from nowhere: no layer has it. Its fades stay in the place
       Ids others;
       for (const json& o : jx::arr(std::as_const(t), "clips")) if (jx::q(o, "id") != jx::q(c, "id")) others.insert(jx::q(o, "id"));
       compFromLayer(t, lane, a, b, m, others);
@@ -1735,6 +1741,7 @@ Ids swapTakes(json& p, const Ids& ids, int dir, const TimeMap& m) {
         const QString id = jx::q(o, "id");
         if (others.contains(id) || jx::i(o, "lane", -1) >= 0) continue;
         made.insert(id);
+        if (c.contains("groupId")) o["groupId"] = c["groupId"]; else o.erase("groupId");
         for (const auto& [edge, key] : {std::pair{std::abs(q0(o, m) - a) < 1e-6, "fadeIn"}, {std::abs(q1(o, m) - b) < 1e-6, "fadeOut"}}) if (edge) { if (c.contains(key)) o[key] = c[key]; else o.erase(key); }
       }
     }
@@ -1746,7 +1753,10 @@ void removeLayer(json& t, int lane) {
   if (lane < 0 || lane >= int(l.size())) return;
   l.erase(l.begin() + lane);
   eraseIf(jx::arr(t, "clips"), [&](const json& c) { return jx::i(c, "lane", -1) == lane; });
-  for (json& c : t["clips"]) if (jx::i(c, "lane", -1) > lane) c["lane"] = jx::i(c, "lane") - 1;
+  for (json& c : t["clips"]) {
+    if (jx::i(c, "lane", -1) > lane) c["lane"] = jx::i(c, "lane") - 1;
+    if (c.contains("extra")) if (const json& from = jx::at(c["extra"], "fromLayer"); from.is_number()) { const int n = from.get<int>(); if (n == lane) c["extra"].erase("fromLayer"); else if (n > lane) c["extra"]["fromLayer"] = n - 1; }
+  }
 }
 
 // ---- automation ----

@@ -1,6 +1,10 @@
 #include "state.h"
+#include "format/interchange.h"
 #include "sonora/dsp_api.h"
 #include "ui/editors/audio_ops.h"
+#include <QTemporaryDir>
+#include <QSaveFile>
+#include <QProcess>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -366,6 +370,17 @@ std::string addSource(json& p, const QString& path, const QString& name, double 
   return id;
 }
 QString safeName(QString s) { for (QChar& c : s) if (!c.isLetterOrNumber() && c != '-' && c != '_' && c != ' ') c = '_'; return s.trimmed().isEmpty() ? "audio" : s.trimmed().left(80); }
+// What the engine does not decode goes through ffmpeg first, when it is there. Only these types: others may point to other files.
+json importFile(sonora::Engine& e, const QString& from, const QString& to) {
+  const QString tool = QStringList{"m4a", "aac"}.contains(QFileInfo(from).suffix().toLower()) ? QStandardPaths::findExecutable("ffmpeg") : QString();
+  if (tool.isEmpty()) return json::parse(e.importAudio(from.toStdString(), to.toStdString()), nullptr, false);
+  QTemporaryDir work;
+  const QString wav = work.filePath("a.wav");
+  QProcess p;
+  p.start(tool, {"-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", "file:" + QFileInfo(from).absoluteFilePath(), "-vn", "-c:a", "pcm_f32le", wav});
+  if (!work.isValid() || !p.waitForStarted() || !p.waitForFinished(-1) || p.exitStatus() != QProcess::NormalExit || p.exitCode()) return {{"error", "ffmpeg: " + QString::fromUtf8(p.readAllStandardError()).trimmed().toStdString()}};
+  return json::parse(e.importAudio(wav.toStdString(), to.toStdString()), nullptr, false);
+}
 json renderIsolated(const json& prj, const QString& out, double t0, double t1, double tail) {
   sonora::Engine e;
   e.prepare(jx::d(prj, "sampleRate", 48000), 1024);
@@ -393,7 +408,7 @@ void ArrangeState::replaceAudio(const ops::Ids& ids, const QString& file, const 
   }
   const QString dst = freeName(mediaDir(), safeName(QFileInfo(file).completeBaseName()));
   auto r = std::make_shared<json>();
-  job(tr("Importing audio"), [=, this] { *r = json::parse(ctx->engine->engine().importAudio(file.toStdString(), dst.toStdString()), nullptr, false); }, [=, this] {
+  job(tr("Importing audio"), [=, this] { *r = importFile(ctx->engine->engine(), file, dst); }, [=, this] {
     if (!r->is_object() || r->contains("error")) { emit message(tr("Could not import: %1").arg(QFileInfo(file).fileName())); return; }
     const double secs = jx::d(*r, "seconds"), sr = jx::d(*r, "sampleRate", 48000);
     put({}, secs, [&](json& p) { addSource(p, dst, QFileInfo(file).completeBaseName(), sr, secs * sr, 0); p["pool"]["sources"].back()["originalPath"] = file.toStdString(); });
@@ -411,7 +426,7 @@ void ArrangeState::importAudio(const QStringList& files, const QString& trackId,
   }
   if (items->empty()) return;
   job(tr("Importing audio"), [this, items] {
-    for (Item& i : *items) i.r = json::parse(ctx->engine->engine().importAudio(i.src.toStdString(), i.dst.toStdString()), nullptr, false);
+    for (Item& i : *items) i.r = importFile(ctx->engine->engine(), i.src, i.dst);
   }, [this, items, trackId, q, print] {
     QStringList failed;
     for (const Item& i : *items) if (!i.r.is_object() || i.r.contains("error")) failed << QFileInfo(i.src).fileName() + ": " + (i.r.is_object() ? jx::q(i.r, "error") : tr("unreadable"));
@@ -555,6 +570,55 @@ void ArrangeState::bounce(const ops::Ids& ids, bool replace) {
       }
     });
     ctx->select(ctx->tracks, made);
+  });
+}
+
+void ArrangeState::exportEvents(const ops::Ids& ids, const QString& folder) {
+  beforeRender();
+  struct Item { json prj, r; QString out; double t0, t1; };
+  auto items = std::make_shared<std::vector<Item>>();
+  QStringList bad;
+  QSet<QString> taken;
+  int parts = 0;
+  for (const json& t : jx::arr(p(), "tracks")) for (json c : jx::arr(t, "clips")) {
+    if (!ids.contains(jx::q(c, "id"))) continue;
+    const QString own = jx::q(c, "name"), base = safeName(own.isEmpty() ? jx::q(t, "name") : own);
+    const QString ext = ops::isMidi(c) ? ".mid" : ".wav";
+    QString out = folder + '/' + base + ext;
+    for (int i = 2; QFile::exists(out) || taken.contains(out); ++i) out = folder + '/' + base + '-' + QString::number(i) + ext;
+    taken.insert(out);
+    json k = t;
+    ops::endLayerSolo(k);
+    if (k.contains("extra")) k["extra"].erase("disabled");
+    k["mute"] = false;
+    c["lane"] = -1; c["mute"] = false;
+    const double q = ops::q0(c, tm_), a = ops::secStart(c, tm_), b = a + ops::secLen(c, tm_);
+    if (!ops::isMidi(c)) {
+      k["clips"] = json::array({std::move(c)});
+      items->push_back({isolate(p(), std::move(k), false), {}, out, a, b});
+      continue;
+    }
+    json song = p();  // a part of its own, from the first beat, at the tempo it has here
+    json& sig = song["tempoMap"]["timeSigs"];
+    sig = json::array({{{"bar", 0}, {"num", tm_.sig(q).num}, {"den", tm_.sig(q).den}}});
+    song["tempoMap"]["tempi"] = json::array({{{"qn", 0.0}, {"bpm", tm_.bpm(q)}}});
+    song["markers"] = json::array();
+    ops::setStart(c, 0, TimeMap(song));
+    k["clips"] = json::array({std::move(c)});
+    song["tracks"] = json::array({std::move(k)});
+    QSaveFile f(out);
+    try {
+      const QByteArray data = writeMidi(song).data;
+      if (f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit()) ++parts; else bad << QFileInfo(out).fileName() + ": " + f.errorString();
+    } catch (const std::exception& e) { bad << QFileInfo(out).fileName() + ": " + e.what(); }
+  }
+  auto tell = [this, folder](int n, const QStringList& bad) {
+    if (bad.isEmpty()) emit message(tr("Saved %1 file(s) in %2").arg(n).arg(QDir(folder).dirName())); else emit message(tr("Could not save: %1").arg(bad.join("; ")));
+  };
+  if (items->empty()) { if (parts || !bad.isEmpty()) tell(parts, bad); return; }
+  job(tr("Saving events"), [items] { for (Item& i : *items) i.r = renderIsolated(i.prj, i.out, i.t0, i.t1, 0); }, [items, tell, parts, bad]() mutable {
+    for (const Item& i : *items) if (const QString e = jobError(i.r); !e.isEmpty()) bad << QFileInfo(i.out).fileName() + ": " + e;
+    tell(parts + int(items->size()), bad);
   });
 }
 
@@ -703,7 +767,18 @@ void ArrangeState::followSelection() {
   if (!loopFollows) { looped_ = {}; loopDue_ = false; return; }
   if (!events && !span) return;
   loopDue_ = true;
+  loopWas_ = jx::at(p(), "loop");
   QTimer::singleShot(0, this, [this] { if (loopDue_ && !playing && !ctx->doc->inGesture()) loopTo(); });  // not in the middle of a drag
+}
+bool ArrangeState::dropPoints(json& p) const {
+  json* t = Doc::track(p, points.track);
+  if (!t || points.lane < 0 || points.lane >= int(jx::arr(*t, "automation").size())) return false;
+  json& l = jx::arr((*t)["automation"][size_t(points.lane)], "points");
+  const size_t n = l.size();
+  json out = json::array();
+  for (json& k : l) if (!points.has(points.track, points.lane, jx::d(k, "time"))) out.push_back(std::move(k));
+  l = std::move(out);
+  return l.size() < n;
 }
 void ArrangeState::cursorToEvents() {
   if (!ctx->cursorFollows || playing || recording) return;
@@ -713,6 +788,7 @@ void ArrangeState::cursorToEvents() {
 }
 void ArrangeState::loopTo() {
   loopDue_ = false;
+  if (jx::at(p(), "loop") != loopWas_) return;
   double a = 1e18, b = 0;
   if (range.valid()) { a = range.a; b = range.b; looped_ = range; }
   else for (const json& t : jx::arr(p(), "tracks")) for (const json& c : jx::arr(t, "clips")) if (ctx->clips.contains(jx::q(c, "id"))) { a = std::min(a, ops::q0(c, tm_)); b = std::max(b, ops::q1(c, tm_)); }

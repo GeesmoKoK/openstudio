@@ -206,8 +206,13 @@ void registerArrangeCommands(ArrangeState* s) {
     s->cutShared = nullptr;
     if (s->range.valid()) s->clipboard = ops::copyRange(d->p(), s->range.tracks, s->range.a, s->range.b, s->tm(), true);
     else if (!c->clips.isEmpty()) s->clipboard = ops::copyClips(d->p(), R->clips(), s->tm());
+    else if (s->globalKind == "markers" && !s->globalId.isEmpty()) for (const json& k : jx::arr(d->p(), "markers")) if (jx::q(k, "id") == s->globalId) s->clipboard = {{"marker", k}};
   };
   auto removeOr = [=](bool cut) {
+    if (!cut && !s->points.times.empty() && c->clips.isEmpty() && !s->range.valid() && s->globalId.isEmpty()) {
+      json next = d->p();
+      if (s->dropPoints(next)) { d->edit(QObject::tr("Delete automation points"), [&](json& p) { p = std::move(next); }); s->points = {}; return; }
+    }
     if (!s->globalId.isEmpty() && c->clips.isEmpty() && !s->range.valid()) {
       const std::string id = s->globalId.toStdString(), kind = s->globalKind.toStdString();
       d->edit(QObject::tr("Delete %1").arg(s->globalKind), [&](json& p) {
@@ -254,7 +259,17 @@ void registerArrangeCommands(ArrangeState* s) {
   };
   auto ranged = [](const json& cb) { return jx::b(cb, "range"); };
   auto pasteAt = [=](json cb, double at, const std::string& t, const QString& name) {
-    if (!ranged(cb) && std::any_of(jx::arr(cb, "clips").begin(), jx::arr(cb, "clips").end(), [&](const json& e) { return !e.contains("home") && ops::findClip(d->p(), jx::s(e["clip"], "id")); })) {  // the cut was undone: the takes are copied from where they are
+    if (cb.contains("marker")) {
+      json k = cb["marker"];
+      const std::string id = newId("mrk");
+      k["id"] = id; k["timeBase"] = "BEATS"; k["position"] = at;
+      d->edit(name, [&](json& p) { jx::arr(p, "markers").push_back(k); });
+      c->select(c->tracks, {});
+      s->globalKind = "markers"; s->globalId = QString::fromStdString(id);
+      emit s->flagsChanged();
+      return;
+    }
+    if (!ranged(cb) && std::any_of(jx::arr(cb, "clips").begin(), jx::arr(cb, "clips").end(), [&](const json& e) { return !e.contains("home") && !jx::b(e["clip"], "locked") && ops::findClip(d->p(), jx::s(e["clip"], "id")); })) {  // the cut was undone: the takes are copied from where they are
       json own = json::array();
       for (json& e : cb["clips"]) if (!e.contains("home")) own.push_back(std::move(e));
       cb["clips"] = std::move(own);

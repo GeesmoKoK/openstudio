@@ -28,6 +28,7 @@ class AppContext : public QObject {
   Tool tool = Arrow, secondTool = Range;  bool smartArrow = false, cursorFollows = false;  // cursorFollows: the cursor goes to what is selected
   // second: while Ctrl is held with the arrow
   bool snap = true;
+  std::function<QString(QPoint)> folderAt;  // the folder of the browser under a point of the screen, or nothing
   QStringList soloed;               // what "clear the solos, or bring them back" brings back
   QHash<const QWidget*, std::function<double(QPoint)>> timeAt;  // views along the time line: the time under a point, or -1
   double gridQn = 0.25;

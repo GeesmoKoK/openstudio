@@ -71,7 +71,7 @@ class Canvas : public QWidget {
 
  private:
   enum Mode { None, Move, ResizeL, ResizeR, Stretch, Both, FadeIn, FadeOut, BendIn, BendOut, Gain, Slip, Rubber, RangeSel, RangeMove, EraseDrag, MuteDrag, PaintClip,
-              AutoPoint, AutoTension, AutoDraw, AutoErase, Comp, Listen, Bend, Pan };
+              AutoPoint, AutoTension, AutoDraw, AutoErase, AutoBox, Comp, Listen, Bend, Pan };
   enum Zone { Nothing, Body, EdgeL, EdgeR, HandleIn, HandleOut, HandleGain, CurveIn, CurveOut, Junction };
   struct Hit {
     int row = -1; QString clip; Zone zone = Nothing;
@@ -110,6 +110,10 @@ class Canvas : public QWidget {
   std::vector<std::pair<double, double>> stroke_;
   QString tip_;
   double splitX_ = -1, dropX_ = -1;
+  std::set<int> picked_;  // points that move, by their place in the lane when the drag began
+  void addPoint(const Row& r, bool free);
+  void pickPoints(const Row& r, const std::function<bool(double, double)>& in);  // by place on the screen
+  void pointValue(const QString& typed);
   int lastHead_ = -100, dropRow_ = -1;
   ArrangeState::Range rangeBase_;
 };

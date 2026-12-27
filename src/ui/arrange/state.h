@@ -1,6 +1,7 @@
 // Shared arrangement state: view position, edit modes, range selection, peak cache, background jobs and take recording.
 // One per window; the timeline, the track list, the toolbar and every arrange command work on this object.
 #pragma once
+#include <set>
 #include <optional>
 #include <map>
 #include <QHash>
@@ -73,6 +74,12 @@ class ArrangeState : public QObject {
   const QString& trackFilter() const { return trackFilter_; }
   ops::Ids filtered() const;                 // the tracks the filter lets through: by name, in a folder with that name, or the folder of one
   std::set<std::string> away() const;        // tracks that cannot be seen: hidden, or left out by the filter
+  struct Points {  // selected automation points, by their time on the lane: after an undo they simply match no more
+    std::string track; int lane = -1; std::set<double> times;
+    bool has(const std::string& t, int l, double at) const { if (t != track || l != lane) return false; const auto i = times.lower_bound(at - 1e-6); return i != times.end() && *i <= at + 1e-6; }
+  } points;
+  bool dropPoints(json& p) const;   // false when none of them is there
+  void exportEvents(const ops::Ids& ids, const QString& folder);  // one WAV or MIDI file each, before the channel
   QString globalKind, globalId;  // selected item on a global track
   double snap(double q, const ops::Ids& ignore = {}) const;
   double snapDelta(double origin, double dq, const ops::Ids& ignore = {}) const;  // honours relative snap
@@ -135,6 +142,7 @@ class ArrangeState : public QObject {
   ops::Ids followed_;
   Range looped_;
   bool loopDue_ = false;
+  json loopWas_;  // one set since then wins
   double stopAt_ = -1;  // seconds, as the engine was told
   void takeRecorded(const json& ev);
   void midiRecorded(const json& ev);

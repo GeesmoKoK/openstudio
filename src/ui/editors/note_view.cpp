@@ -1,4 +1,5 @@
 // Note grid with controller lanes. The drum view is the same surface with named rows and one-shot markers.
+#include <QToolTip>
 #include <QInputDialog>
 #include <QMenu>
 #include <QMouseEvent>
@@ -329,6 +330,7 @@ class NoteView : public View {
     if (h.id.empty()) { if (s_->tool == Session::Draw || s_->tool == Session::Line) insert(p, free); return; }
     if (s_->tool == Session::Split) { const double at = s_->snap(qnAt(p.x()), free) - s_->origin(); const Sel t = s_->sel.count(h.id) ? s_->sel : Sel{h.id}; s_->edit("Split notes", [&](json& m) { splitNotes(m, t, at); }); return; }
     if (s_->tool == Session::Mute) { s_->edit("Mute notes", [&](json& m) { toggleMute(m, {h.id}); }); return; }
+    if (ctrl && e->modifiers() & Qt::AltModifier) { if (!s_->sel.count(h.id)) s_->sel = {h.id}; grab_ = h.id; drag_ = NoteVelocity; s_->changed(); return; }
     if (ctrl) { if (!s_->sel.erase(h.id)) s_->sel.insert(h.id); } else if (!s_->sel.count(h.id)) s_->sel = {h.id};
     grab_ = h.id;
     const json n = noteBy(h.id);
@@ -385,6 +387,14 @@ class NoteView : public View {
         const json& ns = ja(base_, "notes");
         for (size_t i = 0; i < ns.size(); ++i) if (r.intersects(QRectF(xOf(s_->origin() + jv(ns[i], "startQn", 0.0)), yOf(jv(ns[i], "pitch", 60)), std::max(4.0, jv(ns[i], "lengthQn", .25) * ppq_), rowH_))) s_->sel.insert(noteId(ns[i], i));
         s_->changed();
+        break;
+      }
+      case NoteVelocity: {
+        const int by = int(std::lround(press_.y() - p.y()));
+        if (!by && !moved_) return;
+        moved_ = true;
+        s_->ctx->doc->edit("Note velocity", [&](json& j) { json* m = midiOf(j, s_->clip); *m = base_; for (auto& n : arr(*m, "notes")) if (s_->sel.count(js(n, "id"))) n["velocity"] = std::clamp(jv(n, "velocity", 100) + by, 1, 127); }, "note.velocity." + QString::fromStdString(s_->clip));
+        QToolTip::showText(e->globalPosition().toPoint(), tr("Velocity %1").arg(std::clamp(jv(noteBy(grab_), "velocity", 100) + by, 1, 127)), this);
         break;
       }
       case Copy: case Move: {
@@ -461,7 +471,12 @@ class NoteView : public View {
   void mouseDoubleClickEvent(QMouseEvent* e) override {
     const QPointF p = e->position();
     if (e->button() == Qt::LeftButton && s_->tool == Session::Select && p.x() > keys() && p.y() > kRuler && p.y() < lanesTop() && s_->source() && hit(p, s_->clip).id.empty()) { press_ = p; insert(p, e->modifiers() & Qt::ShiftModifier); }
-    else mousePressEvent(e);
+    else if (const std::string id = e->button() == Qt::LeftButton && s_->tool == Session::Select && p.x() > keys() && p.y() > kRuler && p.y() < lanesTop() && s_->source() && !(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) ? hit(p, s_->clip).id : ""; !id.empty()) {
+      drag_ = None;
+      s_->sel.erase(id);
+      s_->edit("Delete notes", [&](json& m) { removeNotes(m, {id}); });
+      s_->changed();
+    } else mousePressEvent(e);
   }
   void leaveEvent(QEvent*) override { hot_ = -1; update(); }
   void wheelEvent(QWheelEvent* e) override {
@@ -576,7 +591,7 @@ class NoteView : public View {
   void sound(int p, int v) { if (lastPitch_ >= 0) s_->preview(lastPitch_, 0, false); lastPitch_ = p; s_->preview(p, v, true); }
 
  private:
-  enum Drag { None, Band, Move, Copy, Left, Right, Erasing, Velocity, Paint, Wipe, Ramp, Ruler };
+  enum Drag { None, Band, Move, Copy, Left, Right, Erasing, Velocity, NoteVelocity, Paint, Wipe, Ramp, Ruler };
   double zoomY_ = 0, zoomQn_ = 0;
   bool drums_, busy_ = false, moved_ = false;
   double ppq_ = 60, x0_ = 0, rowH_;
