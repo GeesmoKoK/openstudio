@@ -84,6 +84,9 @@ struct tsf_stream
 
 	// Function pointer will be called to skip ahead over 'count' bytes (returns 1 on success, 0 on error)
 	int (*skip)(void* data, unsigned int count);
+
+	// OpenStudio: bytes in the whole stream; no size read from the file may be larger
+	unsigned int total;
 };
 
 // Generic SoundFont loading method using the stream structure above
@@ -351,7 +354,7 @@ static int tsf_stream_stdio_skip(FILE* f, unsigned int count) { return !fseek(f,
 TSFDEF tsf* tsf_load_filename(const char* filename)
 {
 	tsf* res;
-	struct tsf_stream stream = { TSF_NULL, (int(*)(void*,void*,unsigned int))&tsf_stream_stdio_read, (int(*)(void*,unsigned int))&tsf_stream_stdio_skip };
+	struct tsf_stream stream = { TSF_NULL, (int(*)(void*,void*,unsigned int))&tsf_stream_stdio_read, (int(*)(void*,unsigned int))&tsf_stream_stdio_skip, 0 };
 	#if __STDC_WANT_SECURE_LIB__
 	FILE* f = TSF_NULL; fopen_s(&f, filename, "rb");
 	#else
@@ -362,6 +365,7 @@ TSFDEF tsf* tsf_load_filename(const char* filename)
 		//if (e) *e = TSF_FILENOTFOUND;
 		return TSF_NULL;
 	}
+	{ long n = (fseek(f, 0, SEEK_END) ? -1 : ftell(f)); if (n < 0 || (unsigned long long)n > 0xFFFFFFFFull || fseek(f, 0, SEEK_SET)) { fclose(f); return TSF_NULL; } stream.total = (unsigned int)n; }
 	stream.data = f;
 	res = tsf_load(&stream);
 	fclose(f);
@@ -374,10 +378,11 @@ static int tsf_stream_memory_read(struct tsf_stream_memory* m, void* ptr, unsign
 static int tsf_stream_memory_skip(struct tsf_stream_memory* m, unsigned int count) { if (m->pos + count > m->total) return 0; m->pos += count; return 1; }
 TSFDEF tsf* tsf_load_memory(const void* buffer, int size)
 {
-	struct tsf_stream stream = { TSF_NULL, (int(*)(void*,void*,unsigned int))&tsf_stream_memory_read, (int(*)(void*,unsigned int))&tsf_stream_memory_skip };
+	struct tsf_stream stream = { TSF_NULL, (int(*)(void*,void*,unsigned int))&tsf_stream_memory_read, (int(*)(void*,unsigned int))&tsf_stream_memory_skip, 0 };
 	struct tsf_stream_memory f = { 0, 0, 0 };
 	f.buffer = (const char*)buffer;
 	f.total = size;
+	stream.total = f.total;
 	stream.data = &f;
 	return tsf_load(&stream);
 }
@@ -486,12 +491,13 @@ static TSF_BOOL tsf_riffchunk_read(struct tsf_riffchunk* parent, struct tsf_riff
 	if (parent && sizeof(tsf_fourcc) + sizeof(tsf_u32) > parent->size) return TSF_FALSE;
 	if (!stream->read(stream->data, &chunk->id, sizeof(tsf_fourcc)) || *chunk->id <= ' ' || *chunk->id >= 'z') return TSF_FALSE;
 	if (!stream->read(stream->data, &chunk->size, sizeof(tsf_u32))) return TSF_FALSE;
-	if (parent && sizeof(tsf_fourcc) + sizeof(tsf_u32) + chunk->size > parent->size) return TSF_FALSE;
+	if ((unsigned long long)chunk->size + 8 > (parent ? parent->size : stream->total)) return TSF_FALSE;
 	if (parent) parent->size -= sizeof(tsf_fourcc) + sizeof(tsf_u32) + chunk->size;
 	IsRiff = TSF_FourCCEquals(chunk->id, "RIFF"), IsList = TSF_FourCCEquals(chunk->id, "LIST");
 	if (IsRiff && parent) return TSF_FALSE; //not allowed
 	if (!IsRiff && !IsList) return TSF_TRUE; //custom type without sub type
 	if (!stream->read(stream->data, &chunk->id, sizeof(tsf_fourcc)) || *chunk->id <= ' ' || *chunk->id >= 'z') return TSF_FALSE;
+	if (chunk->size < sizeof(tsf_fourcc)) return TSF_FALSE;
 	chunk->size -= sizeof(tsf_fourcc);
 	return TSF_TRUE;
 }

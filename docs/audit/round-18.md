@@ -162,5 +162,5 @@ of the five defects were also seen to fail without their fix.
 
 After the round, a security review of the change found that the SF2 reader followed the indices in a damaged file without
 checking them; as a session can now name such a file, that could be used against whoever opens it. The indices are checked now:
-of 30,000 files damaged on purpose, the earlier reader left its memory with 871 and the present one with none. Names that come
+of 30,000 files damaged on purpose, the earlier reader left its memory with 871 and the present one with none. Sizes in the file are held to its length. Names that come
 from a session are no longer read as markup in the labels and tooltips of the console and the plug-in windows.
