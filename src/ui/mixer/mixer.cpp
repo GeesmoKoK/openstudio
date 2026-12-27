@@ -228,6 +228,7 @@ class Strip : public QWidget {
   void overs(int n);
   QLineEdit* read_ = nullptr;
   QString name_;
+  int number_ = 0;  // that of its track
   QColor col_;
 };
 
@@ -307,6 +308,7 @@ class Console : public QWidget {
     const bool on = !std::strcmp(key, "monitor") ? js(*t, "monitor", "AUTO") != "ON" : !jv(*t, key, false);
     edit(title, [&](json& j) { mix::setFlag(j, ids, key, on, linkGroup); });
   }
+  void only(const std::string& id, const char* key) { edit(!std::strcmp(key, "monitor") ? "Monitoring" : "Record arm", [&](json& j) { mix::onlyFlag(j, {id}, key); }); sync(); }
   static bool grouped() { return !(QApplication::keyboardModifiers() & Qt::AltModifier); }  // Alt suspends the group
   void sendLevel(const std::string& track, const std::string& snd, double g) {
     if (base_.is_null()) grab();
@@ -460,7 +462,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
     solo_->alt = [this] { con_->act(id, "mixer.solo.safe"); };
   }
   const int cr = narrow ? 1 : 0, cc = narrow ? 0 : 2;
-  if (source) { tog(rec_, "R", theme::rec, "mixer.record", "Record arm", cr, cc); tog(mon_, "", theme::play, "mixer.monitor", "Input monitoring", cr, cc + 1); mon_->setIconKind(Ico::Speaker); }
+  if (source) { tog(rec_, "R", theme::rec, "mixer.record", "Record arm", cr, cc); tog(mon_, "", theme::play, "mixer.monitor", "Input monitoring", cr, cc + 1); for (Toggle* t : {rec_, mon_}) { t->setToolTip(t->toolTip() + " (Alt+click: this channel only)"); t->only = [this, key = t == rec_ ? "recArm" : "monitor"] { con_->only(id, key); }; } mon_->setIconKind(Ico::Speaker); }
   v->addLayout(grid);
   if (narrow && !source) v->addSpacing(22);
 
@@ -521,6 +523,9 @@ void Strip::sync(const json& p, bool force) {
     const int n = int(mix::feeders(p, id).size());
     in_->setText(n == 1 ? QString("1 source") : QString("%1 sources").arg(n)); in_->setToolTip("Channels routed or sent to this one");
   }
+  int number = 0;
+  if (kind != "MAIN") for (const auto& o : ja(p, "tracks")) { ++number; if (js(o, "id") == id) break; }
+  if (number != number_) { number_ = number; update(); }
   if (!force && key == shown_) return;
   shown_ = std::move(key);
   name_ = jq(*t, "name", kind == "MAIN" ? "Main" : "");
@@ -595,8 +600,14 @@ void Strip::paintEvent(QPaintEvent*) {
   g.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 4, 4);
   // head: kind icon and a colour thread; foot: name plate
   drawIcon(g, QRectF(5, 4, 13, 13), kindIcon(shown_), col_);
+  double from = 22;
+  if (number_) {
+    QFont s = font(); s.setPixelSize(10); g.setFont(s); g.setPen(theme::dim);
+    g.drawText(QRectF(22, 3, 30, 15), Qt::AlignVCenter, QString::number(number_));
+    from += g.fontMetrics().horizontalAdvance(QString::number(number_)) + 5;
+  }
   g.setPen(QPen(col_, 2));
-  g.drawLine(QPointF(22, 10.5), QPointF(width() - 7, 10.5));
+  if (from < width() - 7) g.drawLine(QPointF(from, 10.5), QPointF(width() - 7, 10.5));
   QColor plate = col_; plate.setAlpha(dimmed_ ? 70 : 220);
   g.setPen(Qt::NoPen);
   g.setBrush(plate);

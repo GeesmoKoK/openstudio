@@ -487,6 +487,7 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("event.trimEnd", "Event", T("Trim end to cursor"), "Alt+S", [=] { const TimeMap& m = s->tm(); const double q = R->at(); R->eachClip(QObject::tr("Trim end"), [&](json& k) { if (q > ops::q0(k, m) + 1e-6 && q < ops::q1(k, m)) ops::setBounds(k, ops::q0(k, m), q, m); }); });
   r.add("event.quantize", "Event", T("Quantize"), "Q", [=] { if (const Ids ids = R->clips(); !ids.isEmpty()) s->quantizeClips(ids, s->quantStrength); });
   r.add("event.quantizeHalf", "Event", T("Quantize at 50 %"), "Alt+Q", [=] { if (const Ids ids = R->clips(); !ids.isEmpty()) s->quantizeClips(ids, .5); });
+  r.add("groove.take", "Event", T("Groove from the selected events"), "", [=] { s->takeGroove(); });
   r.add("event.restoreTiming", "Event", T("Restore timing"), "Shift+Q", [=] { if (const Ids ids = R->clips(); !ids.isEmpty()) d->edit(QObject::tr("Restore timing"), [&](json& p) { ops::restoreTiming(p, ids, TimeMap(p)); }); });
   r.add("event.crossfade", "Event", T("Crossfade"), "X", [=] {
     const Ids ids = c->clips;

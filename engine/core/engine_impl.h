@@ -151,6 +151,7 @@ struct Engine::Impl {
   double lastBeatQn = -1e9;
   DelayLine clickPdc;
   // MIDI clock
+  std::atomic<bool> tapeMonitor{false};  // an audio track is silent while its input is heard
   std::atomic<bool> chase{true};  // notes that began earlier sound when playback starts in them
   std::atomic<int> recShift{0};        // frames recorded audio is moved by, and ms for MIDI: what a device does not report
   std::atomic<double> recShiftMidi{0};

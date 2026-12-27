@@ -479,6 +479,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
         ac.gain = (float)(jv<double>(c, "gain", 1) * jv<double>(tk, "gain", 1));
         ac.pan = (float)jv<double>(tk, "pan", 0);
         ac.stretchAlgo = js(tk, "stretchAlgo", "DEFAULT");
+        if (ac.stretchAlgo == "DEFAULT") ac.stretchAlgo = js(jo(t, "extra"), "stretchAlgo", "DEFAULT");  // that of the track
         const json& fi = jo(c, "fadeIn");
         const json& fo = jo(c, "fadeOut");
         ac.fadeIn = (int64_t)(jv<double>(fi, "length", 0) * sr);

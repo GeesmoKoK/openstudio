@@ -44,6 +44,19 @@ void CommandButton::refresh() {
 }
 
 namespace {
+// A row that does without one of its widgets where the window is narrow: the others would keep it from fitting the screen.
+class Row : public QWidget {
+ public:
+  using QWidget::QWidget;
+  QWidget* spare = nullptr;
+  QSize minimumSizeHint() const override { const QSize s = QWidget::minimumSizeHint(); return {s.width() - (spare && !spare->isHidden() ? room() : 0), s.height()}; }
+
+ protected:
+  void resizeEvent(QResizeEvent* e) override { QWidget::resizeEvent(e); if (spare) spare->setVisible(width() >= minimumSizeHint().width() + room()); }
+
+ private:
+  int room() const { return spare->maximumWidth() + layout()->spacing(); }
+};
 QWidget* gap(int w = 10) { auto* g = new QWidget; g->setFixedWidth(w); return g; }
 QLabel* small(const QString& t) { auto* l = new QLabel(t); l->setObjectName("dim"); return l; }
 
@@ -219,6 +232,26 @@ QWidget* createToolbar(ArrangeState* s, QWidget* parent) {
   };
   percent(QObject::tr("Strength"), &ArrangeState::quantStrength);
   percent(QObject::tr("Swing"), &ArrangeState::swing);
+  auto* feel = new QPushButton;
+  feel->setObjectName("groove"); feel->setAccessibleName(QObject::tr("Groove")); feel->setToolTip(QObject::tr("Quantize to the grid, or to the feel of another event")); feel->setFocusPolicy(Qt::NoFocus);
+  auto* gm = new QMenu(feel);
+  QObject::connect(gm, &QMenu::aboutToShow, gm, [s, gm] {
+    gm->clear();
+    const json* now = ops::groove(s->p());
+    auto pick = [&](const QString& name, const std::string& id, bool on) { QAction* a = gm->addAction(QString(name).replace("&", "&&")); a->setCheckable(true); a->setChecked(on); QObject::connect(a, &QAction::triggered, gm, [s, id] { s->setGroove(id); }); };
+    pick(QObject::tr("Off: the grid"), "", !now);
+    for (const json& g : jx::arr(s->p(), "grooves")) pick(jx::q(g, "name"), jx::s(g, "id"), now && jx::s(*now, "id") == jx::s(g, "id"));
+    gm->addSeparator();
+    QObject::connect(gm->addAction(QObject::tr("Take from the selected events")), &QAction::triggered, gm, [s] { s->ctx->run("groove.take"); });
+    if (now) QObject::connect(gm->addAction(QObject::tr("Delete this groove")), &QAction::triggered, gm, [s, id = jx::s(*now, "id")] {
+      s->ctx->doc->edit(QObject::tr("Delete groove"), [&](json& p) { json& l = jx::arr(p, "grooves"); for (size_t i = l.size(); i-- > 0;) if (jx::s(l[i], "id") == id) l.erase(l.begin() + long(i)); jx::obj(p, "extra").erase("grooveId"); });
+    });
+  });
+  feel->setMenu(gm);
+  auto named = [s, feel] { const json* g = ops::groove(s->p()); feel->setText(g ? feel->fontMetrics().elidedText(jx::q(*g, "name"), Qt::ElideRight, 90) : QObject::tr("Groove")); };
+  QObject::connect(s->ctx->doc, &Doc::changed, feel, named);
+  named();
+  h->addWidget(feel);
   h->addWidget(gap());
   cmd("edit.ripple", "ripple");
   cmd("edit.autoCrossfade", "xfade");
@@ -302,7 +335,7 @@ class MidiLight : public QWidget {
 }  // namespace
 
 QWidget* createTransport(ArrangeState* s, QWidget* parent) {
-  auto* w = new QWidget(parent);
+  auto* w = new Row(parent);
   w->setObjectName("bar");
   auto* h = new QHBoxLayout(w);
   h->setContentsMargins(8, 4, 8, 4);
@@ -311,6 +344,7 @@ QWidget* createTransport(ArrangeState* s, QWidget* parent) {
   auto* perf = small({});
   perf->setAccessibleName(QObject::tr("Engine load"));
   perf->setFixedWidth(200);
+  w->spare = perf;
   h->addWidget(perf);
   h->addStretch();
   cmd("marker.previous", "markerBack");
@@ -352,6 +386,11 @@ QWidget* createTransport(ArrangeState* s, QWidget* parent) {
   sig->setToolTip(QObject::tr("Time signature at the position"));
   sig->setAccessibleName(sig->toolTip());
   h->addWidget(sig);
+  auto* tone = new QPushButton;
+  tone->setObjectName("key"); tone->setFocusPolicy(Qt::NoFocus);
+  tone->setToolTip(QObject::tr("Key at the position"));
+  tone->setAccessibleName(tone->toolTip());
+  h->addWidget(tone);
   auto* tap = new QPushButton(QObject::tr("Tap"));
   tap->setFocusPolicy(Qt::NoFocus);
   QObject::connect(tap, &QPushButton::clicked, w, [s] { s->ctx->run("tempo.tap"); });
@@ -371,7 +410,19 @@ QWidget* createTransport(ArrangeState* s, QWidget* parent) {
     const QString t = QInputDialog::getText(sig, QObject::tr("Time signature"), QObject::tr("Beats / unit"), QLineEdit::Normal, sig->text(), &ok);
     if (ok) s->setGlobalText("signature", {}, s->tm().barQn(s->tm().sig(at()).bar), t);
   });
+  QObject::connect(tone, &QPushButton::clicked, w, [s, tone, at] {
+    int i;
+    const QString now = s->keyText(at(), &i);
+    bool ok;
+    const QString t = QInputDialog::getText(tone, QObject::tr("Key"), QObject::tr("Key (for example: F# minor)"), QLineEdit::Normal, now.isEmpty() ? "C major" : now, &ok).trimmed();
+    if (!ok || t.isEmpty()) return;
+    const json& l = jx::arr(s->p(), "keyEvents");  // that of the section, or of the song when there is none yet
+    const double q = i < 0 ? 0 : jx::s(l[size_t(i)], "timeBase", "BEATS") == "BEATS" ? jx::d(l[size_t(i)], "position") : s->tm().qn(jx::d(l[size_t(i)], "position"));
+    s->setGlobalText("key", i < 0 ? QString() : QString::number(i), q, t);
+  });
   auto refresh = [=] {
+    const QString key = s->keyText(at());
+    tone->setText(key.isEmpty() ? QObject::tr("Key") : key.endsWith(" major") ? key.chopped(6) : key.endsWith(" minor") ? key.chopped(6) + 'm' : key);
     if (!tempo->hasFocus()) { const QSignalBlocker b(tempo); tempo->setValue(s->tm().bpm(at())); }
     const auto& g = s->tm().sig(at());
     sig->setText(QStringLiteral("%1/%2").arg(g.num).arg(g.den));

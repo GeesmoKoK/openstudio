@@ -1,4 +1,5 @@
 #include "ops.h"
+#include "ui/editors/midi_ops.h"
 #include <QRegularExpression>
 #include "sonora/processor_registry.h"
 #include <algorithm>
@@ -501,7 +502,7 @@ int crossfadeRange(json& p, const Ids& tracks, double qa, double qb, const TimeM
       for (size_t i = 1; i < v.size(); ++i) {
         json &a = *v[i - 1], &b = *v[i];
         const double sa = secStart(a, m), ea = sa + secLen(a, m), sb = secStart(b, m), eb = sb + secLen(b, m);
-        if (jx::b(a, "locked") || jx::b(b, "locked") || sb - ea > 2e-3 || sb > rb || ea < ra) continue;
+        if (jx::b(a, "locked") || jx::b(b, "locked") || sb - ea > 2e-3 || sb > rb || ea < ra || ea > eb + 2e-3) continue;  // one that goes on past the next has no seam with it
         const double from = std::max({ra, sb - spare(b, true), sa + .005}), to = std::min({rb, ea + spare(a, false), eb - .005});
         if (to - from < 1e-3) continue;
         openEdge(a, true, to - ea, m);
@@ -564,9 +565,17 @@ void restoreTiming(json& p, const Ids& ids, const TimeMap& m) {
     t->erase("stretchMarkers");
   });
 }
+const json* groove(const json& p) {
+  const std::string id = jx::s(jx::at(p, "extra"), "grooveId");
+  if (!id.empty()) for (const json& g : jx::arr(p, "grooves")) if (jx::s(g, "id") == id) return &g;
+  return nullptr;
+}
 void quantize(json& p, const Ids& ids, double grid, double strength, double swing, const TimeMap& m, const Hits& hits) {
-  if (grid <= 0) return;
+  ed::Quantize feel;
+  if (const json* g = groove(p)) feel.groove = *g;
+  if (grid <= 0 && feel.groove.is_null()) return;
   auto target = [&](double x) {
+    if (!feel.groove.is_null()) return x + (std::max(0.0, ed::quantized(x, feel, nullptr)) - x) * strength;
     double best = x, dist = 1e18;
     const qint64 n = qRound64(x / grid);
     for (qint64 k = std::max<qint64>(0, n - 1); k <= n + 1; ++k) {

@@ -31,7 +31,7 @@ fx:<id>:<param|bypass|wet>, modes OFF/READ/WRITE/TOUCH/LATCH/TRIM (touch/latch/w
 First-class model fields (read first, legacy `extra` location as fallback): `project.panLaw`, `project.root`, `project.recording{dir,format,bits}`
 (dir relative to root, default `<root>/Media`; setRecordDir overrides until the next load), `transport.{preRecordSeconds,clickSample,clickAccentSample,clickCountInOnly}`,
 `track.{midiTranspose,midiRemapChannel,mpe}`. Legacy extras: `project.extra.panLaw` (CONST_POWER_3DB|LINEAR_6DB|COMPROMISE_4_5DB|BALANCE_0DB), `project.extra.root`,
-`track.extra.{midiTranspose,midiRemapChannel,mpe}`, `transport.extra.{preRecordSeconds,clickSample,clickAccentSample}`.
+`track.extra.{midiTranspose,midiRemapChannel,mpe}`, `track.extra.stretchAlgo` (for takes without their own), `transport.extra.{preRecordSeconds,clickSample,clickAccentSample}`.
 
 `fx.slots[].samples` = `{"<n>": {"mediaId"}}`: the files of a sampler (`"0"`: WAV, SFZ or SF2) or of the pads of the drum machine (`"0"`..`"15"`: WAV), by
 their id in the pool. They are read when the project is loaded; one that cannot be read is reported once as `soundMissing` and tried again at the next load.
@@ -39,7 +39,7 @@ their id in the pool. They are read when the project is loaded; one that cannot 
 ## Commands (`command(json)` -> `{"ok":true}` | `{"ok":false,"error"}`)
 EngineCommands ops: addTrack removeTrack updateTrack (also "master") setParam addClip removeClip moveClip updateClip
 setAutomationPoint removeAutomationPoint setTempoMap setPlugin. Extra: removePlugin, patch{patch: JSON merge-patch on project},
-play pause stop record{armed} seek{seconds|qn} setLoop setPunch setMetronome{enabled,countInBars} setRecordOffset{frames,midiMs} varispeed{speed} shuttle{speed}
+play pause stop record{armed} seek{seconds|qn} setLoop setPunch setMetronome{enabled,countInBars} setRecordOffset{frames,midiMs} setTapeMonitor{enabled} varispeed{speed} shuttle{speed}
 touch{trackId,target,touching} sendMidi measureLatency setProjectRoot{dir} setRecordDir{dir,format,bits} setPanLaw{law}
 midiLearn{path} midiLearnCancel midiMap/midiUnmap{channel,cc|nrpn,param,path} setMidiClock{enabled,mtc,fps,port}
 midiPorts (-> `{ports:[{id,name,input}]}`; opens inputs plugged in since the start)
@@ -54,7 +54,7 @@ render{request} (relative outputPath -> project root, parent dirs created) freez
 Solo on a VCA solos its members. Tracks with `extra.cue` and the sends to them are left out of solo.
 `setChase{enabled}`: notes that began before the position sound on play, seek and loop wrap (on by default).
 `setMidiClock` during play: enabling sends position, "continue" and clocks; disabling sends stop; another port: stop to the old one, position and "continue" to the new.
-The sustain pedal (CC 64) is lifted by stop, pause, seek and the end of a part, unless the part after it goes on with it; one held by a player goes down again. Parts that overlap and the player each hold it on their own: it goes up when nobody does.
+The sustain pedal (CC 64) is lifted by stop, pause, seek and the end of a part, unless the part after it goes on with it; one held by a player goes down again. Parts that overlap and the player each hold it on their own: it goes up when nobody does. A track that stops listening lets go of the pedal and keys of its player.
 An envelope with `bypass` is kept and not applied.
 Controllers above zero when a MIDI take opens are written at its start (`events`, position 0), as are bend and what is held when a loop pass begins; a pedal still down at its end is released there.
 `MidiRecorded` has `countIn` (notes played and released in the count-in, before 0) and, on a note held into the take, `early` (qn before its start).

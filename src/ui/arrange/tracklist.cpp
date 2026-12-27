@@ -290,6 +290,12 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
     if (b == "solo" && e->modifiers() & Qt::ControlModifier) { c->run("track.flipSolo"); return; }
     if (ops::isDisabled(*t) && (b == "solo" || b == "arm" || b == "monitor")) { emit s->message(tr("Enable the track first")); return; }
     static const QHash<QString, std::pair<const char*, const char*>> keys{{"mute", {"mute", "MUTE"}}, {"solo", {"solo", "SOLO"}}, {"arm", {"recArm", "REC_ARM"}}};
+    if (e->modifiers() & Qt::AltModifier && (b == "arm" || b == "monitor")) {  // this one alone
+      mix::Ids own;
+      for (const QString& k : ops::sources(s->p(), id)) own.push_back(k.toStdString());
+      c->doc->edit(b == "arm" ? tr("Record arm") : tr("Monitoring"), [&](json& p) { mix::onlyFlag(p, own, b == "arm" ? "recArm" : "monitor"); });
+      return;
+    }
     if (keys.contains(b)) {
       const auto [key, group] = keys[b];
       const QStringList own = b == "arm" ? ops::sources(s->p(), id) : QStringList{id};

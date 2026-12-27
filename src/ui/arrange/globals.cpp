@@ -472,6 +472,16 @@ void ArrangeState::extractChords() {
   emit flagsChanged();
   emit message(tr("%1 chords on the chord track").arg(found.size()));
 }
+QString ArrangeState::keyText(double q, int* index) const {
+  QString t;
+  if (index) *index = -1;
+  int i = 0;
+  for (const json& e : jx::arr(p(), "keyEvents")) {
+    if (toQ(e, "position", tm_, "BEATS") <= q + 1e-9) { t = QString(arrange::kNotes[((jx::i(e, "root") % 12) + 12) % 12]) + ' ' + jx::q(e, "scale", "major"); if (index) *index = i; }
+    ++i;
+  }
+  return t;
+}
 void ArrangeState::setGlobalText(const QString& key, const QString& id, double q, const QString& t) {
   const TimeMap m = tm_;
   if (key == "signature") {

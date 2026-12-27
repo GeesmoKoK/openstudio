@@ -132,8 +132,7 @@ void Engine::Impl::recordDrain(bool final) {
           const double late = recShiftMidi.load() * sr / 1000;
           auto place = [&](double t) { return t <= rf->startT ? 0 : std::max(0.0, qn(t + late) - q0); };  // what stood when the take opened stays there
           auto put = [&](int key, const std::pair<double, int>& n, double end) {
-            const double a = place(n.first), b = qn(end + late) - q0;
-            if (b <= 0) return;
+            const double a = place(n.first), b = std::max(qn(end + late) - q0, late < 0 && a <= 0 ? qn(end) - qn(n.first) : 0.);  // moved to before the take: it opens it
             if (rf->over.erase(key) && b - a < .25) return;  // the tail of the pass before, let go just after the loop went round
             notes.push_back({{"pitch", key & 127}, {"velocity", n.second}, {"startQn", a}, {"lengthQn", std::max(1e-3, b - a)}, {"channel", key >> 8}});
             if (auto it = rf->early.find(key); it != rf->early.end()) { notes.back()["early"] = q0 - qn(it->second); rf->early.erase(it); }  // how long before the downbeat it was played

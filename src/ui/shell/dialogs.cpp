@@ -550,6 +550,8 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
 
   spin(a, QObject::tr("Move recorded audio by"), "audio/recordOffset", -20000, 20000, 0, QObject::tr(" samples"))->setToolTip(QObject::tr("For a device that reports its delay wrongly. Below zero: earlier"));
 
+  check(a, QObject::tr("Audio tracks are silent while their input is monitored (tape style)"), "audio/tapeMonitor", false);
+
   auto* mi = page(QObject::tr("MIDI"));
   QList<std::pair<QString, QVariant>> ports{{QObject::tr("None"), QString()}};
   const json found = s->ctx->engine->command({{"op", "midiPorts"}});

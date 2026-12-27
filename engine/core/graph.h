@@ -74,7 +74,10 @@ struct TrackRT {
   uint64_t activeNotes[16][2] = {};  // note-on bitmap per channel (audio thread)
   uint64_t clipNotes[16][2] = {};    // those started by a part, before transposing (audio thread)
   uint16_t pedal = 0, livePedal = 0, clipPedal = 0;  // channels whose sustain pedal is down: by a part and by a player, as sent, and by a part before remapping (audio thread)
-  uint32_t armRun = 0;  // tells one time armed from the next (audio thread)
+  uint64_t liveKeys[16][2] = {};     // keys a player holds, as played (audio thread)
+  uint32_t liveFrom = 0;             // the input it listens to, 0 for none (audio thread)
+  uint32_t armedIn = 0;              // the run it was last armed in (audio thread)
+  float tape = 1;                    // level of its events while the input is monitored tape style (audio thread)
   uint16_t sent[16][128] = {};       // key and channel a held key was sent as, plus one: its release goes there too, whatever the transposition is by then (audio thread)
   double midiT = -1e18;              // where its parts were played up to, across graphs, and in which run (audio thread)
   uint32_t midiGen = 0;

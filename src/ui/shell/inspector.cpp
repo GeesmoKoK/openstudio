@@ -39,7 +39,7 @@ class Inspector : public QScrollArea {
     setAcceptDrops(true);
     settle_.setSingleShot(true);
     settle_.setInterval(500);  // a spin box never says that turning it is over
-    connect(&settle_, &QTimer::timeout, this, [this] { s_->ctx->doc->endMerge(turning_); });
+    connect(&settle_, &QTimer::timeout, this, [this] { s_->ctx->doc->endMerge(turning_); turnBase_ = nullptr; });
     setWidgetResizable(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setMinimumWidth(210);
@@ -81,6 +81,15 @@ class Inspector : public QScrollArea {
   }
   QTimer settle_;
   QString turning_;  // merge key of the value being turned
+  json turnBase_;    // and the session when that began: grouped channels keep their distance to it
+  void turn(const QString& name, const QString& what, const std::function<void(json&, const json&)>& f) {
+    const QString k = what + QString::fromStdString(trackId_);
+    if (turning_ != k || turnBase_.is_null()) turnBase_ = p();
+    turning_ = k;
+    settle_.start();
+    const json base = turnBase_;
+    s_->ctx->doc->edit(name, [&](json& j) { f(j, base); }, k);
+  }
 
  protected:
   json dropped(const QMimeData* m) const {
@@ -212,10 +221,10 @@ class Inspector : public QScrollArea {
       refresh_.push_back([=] { c->setStyleSheet(QStringLiteral("background:%1; min-height:12px").arg(QColor::fromRgb(jx::argb(cur())).name())); });
       f->addRow(tr("Colour"), c);
     }
-    number(f, tr("Volume"), -100, ui::kTopDb, 1, .5, " dB", [=] { return toDb(jx::d(cur(), "volume", 1)); }, [this](double d) { editTrack(tr("Volume"), [&](json& k) { k["volume"] = fromDb(d); }, "ivol"); });
+    number(f, tr("Volume"), -100, ui::kTopDb, 1, .5, " dB", [=] { return toDb(jx::d(cur(), "volume", 1)); }, [this](double d) { turn(tr("Volume"), "ivol", [&](json& j, const json& base) { mix::setValue(j, base, trackId_, "volume", fromDb(d), grouped()); }); });
     check(f, tr("Show the fader"), [] { return QSettings().value("inspector/fader", false).toBool(); }, [this](bool on) { QSettings().setValue("inspector/fader", on); build(); });
     if (QSettings().value("inspector/fader", false).toBool()) buildFader(f, id, kind);
-    number(f, tr("Pan"), -100, 100, 0, 5, "", [=] { return jx::d(cur(), "pan") * 100; }, [this](double d) { editTrack(tr("Pan"), [&](json& k) { k["pan"] = d / 100; }, "ipan"); });
+    number(f, tr("Pan"), -100, 100, 0, 5, "", [=] { return jx::d(cur(), "pan") * 100; }, [this](double d) { turn(tr("Pan"), "ipan", [&](json& j, const json& base) { mix::setValue(j, base, trackId_, "pan", d / 100, grouped()); }); });
     if (kind == "AUDIO" || kind == "INSTRUMENT" || kind == "MIDI") {
       if (!jx::at(jx::at(t, "extra"), "frozen").is_object()) combo(f, tr("Input"), s_->inputChoices(kind, trackId_), [=] { return ops::inputCode(cur()); }, [this](const QString& d) { editTrack(tr("Input"), [&](json& k) { ops::setInput(k, d); }); });
       if (kind != "AUDIO" && !jx::at(jx::at(t, "extra"), "frozen").is_object()) {
@@ -232,6 +241,9 @@ class Inspector : public QScrollArea {
                 if (d == "stretch") { const TimeMap m(p); json clips = jx::arr(*k, "clips"); for (json& x : clips) ops::fitTempo(p, x, m); (*k)["clips"] = std::move(clips); }
               });
             });
+      if (kind == "AUDIO")
+        combo(f, tr("Timestretch"), {{tr("Sound"), "DEFAULT"}, {tr("Drums"), "sonora.granular"}, {tr("Solo"), "sonora.wsola"}, {tr("Tape"), "REPITCH"}}, [=] { return jx::q(jx::at(cur(), "extra"), "stretchAlgo", "DEFAULT"); },
+              [this](const QString& d) { editTrack(tr("Timestretch mode"), [&](json& k) { json& x = jx::obj(k, "extra"); if (d == "DEFAULT") x.erase("stretchAlgo"); else x["stretchAlgo"] = d.toStdString(); }); });
       number(f, tr("Delay"), -1000, 1000, 1, 1, " ms", [=] { return jx::d(cur(), "playbackOffset") * 1000; }, [this](double d) { editTrack(tr("Track delay"), [&](json& k) { k["playbackOffset"] = d / 1000; }, "idelay"); });
       check(f, tr("Layers follow events"), [=] { return jx::b(jx::at(cur(), "extra"), "layersFollow"); }, [this](bool on) { editTrack(tr("Layers follow events"), [&](json& k) { json& x = jx::obj(k, "extra"); if (on) x["layersFollow"] = true; else x.erase("layersFollow"); }); });
     }
@@ -309,7 +321,7 @@ class Inspector : public QScrollArea {
         const QString sid = jx::q(x, "id");
         const json* to = Doc::track(p(), jx::s(x, "targetTrackId"));
         auto snd = [=]() -> const json& { static const json none = json::object(); for (const json& k : jx::arr(cur(), "sends")) if (jx::q(k, "id") == sid) return k; return none; };
-        auto* b = number(sf, to ? jx::q(*to, "name") : tr("Output"), -100, 6, 1, .5, " dB", [=] { return toDb(jx::d(snd(), "level", 1)); }, [this, sid](double d) { const json was = p(); s_->ctx->doc->edit(tr("Send level"), [&](json& j) { mix::sendLevel(j, was, trackId_, sid.toStdString(), fromDb(d), grouped()); }, turning_ = "isend" + sid); settle_.start(); });
+        auto* b = number(sf, to ? jx::q(*to, "name") : tr("Output"), -100, 6, 1, .5, " dB", [=] { return toDb(jx::d(snd(), "level", 1)); }, [this, sid](double d) { turn(tr("Send level"), "isend" + sid, [&](json& j, const json& base) { mix::sendLevel(j, base, trackId_, sid.toStdString(), fromDb(d), grouped()); }); });
         b->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(b, &QWidget::customContextMenuRequested, this, [this, sid, b](const QPoint& at) {
           QMenu m(b);

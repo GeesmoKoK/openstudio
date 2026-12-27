@@ -21,6 +21,7 @@ const json* send(const json& track, const std::string& sendId);
 Ids linked(const json& p, const std::string& id, const char* key);
 void setValue(json& p, const json& base, const std::string& id, const char* key, double v, bool link = true);  // base = project at gesture start
 void setFlag(json& p, const Ids& ids, const char* key, bool on, bool link = true);
+void onlyFlag(json& p, const Ids& ids, const char* key);  // record arm or monitoring for these alone; off when they already are
 void soloOnly(json& p, const Ids& ids);
 void cyclePanMode(json& p, const std::string& id);
 

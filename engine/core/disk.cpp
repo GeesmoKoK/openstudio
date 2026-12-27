@@ -54,6 +54,7 @@ struct ClipState {
   int64_t winStart = -1, winLen = 0;
   std::unique_ptr<TimeStretcher> ts;
   int64_t nextU = INT64_MIN;
+  std::string algo;
   double srcCursor = 0;
   std::vector<std::vector<float>> tin, tout;
   std::vector<const float*> ip;
@@ -144,7 +145,8 @@ static void renderClip(const AudioClip& c, ClipState& st, int64_t t0, int dir, i
     if (u < 0) { k += (int)std::min<int64_t>(-u, n - k); continue; }
     if (u >= c.len) break;
     int m = (int)std::min<int64_t>(n - k, c.len - u);
-    if (!st.ts) {
+    if (!st.ts || st.algo != c.stretchAlgo) {
+      st.algo = c.stretchAlgo;
       st.ts = c.stretchAlgo == "REPITCH" ? nullptr : TimeStretcherRegistry::create(c.stretchAlgo == "DEFAULT" ? "" : c.stretchAlgo);
       if (!st.ts) st.ts = makeVarispeedStretcher();
       st.ts->prepare(sr, sc, 4096);

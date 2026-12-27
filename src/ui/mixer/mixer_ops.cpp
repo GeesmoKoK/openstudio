@@ -104,6 +104,15 @@ void setFlag(json& p, const Ids& ids, const char* key, bool on, bool link) {
         if (on && jv(jo(*t, "extra"), "disabled", false) && (!std::strcmp(key, "solo") || !std::strcmp(key, "recArm") || !std::strcmp(key, "monitor"))) continue;  // it would only silence the others
         if (!std::strcmp(key, "monitor")) (*t)[key] = on ? "ON" : "AUTO"; else (*t)[key] = on; }
 }
+void onlyFlag(json& p, const Ids& ids, const char* key) {
+  const bool mon = !std::strcmp(key, "monitor");
+  auto is = [&](const json& t) { return mon ? js(t, key, "AUTO") == "ON" : jv(t, key, false); };
+  auto own = [&](const json& t) { return std::find(ids.begin(), ids.end(), js(t, "id")) != ids.end(); };
+  auto able = [&](const json& t) { return !jv(jo(t, "extra"), "disabled", false); };
+  bool alone = true;
+  eachTrack(p, [&](json& t) { if (able(t) || is(t)) alone &= is(t) == own(t); });
+  eachTrack(p, [&](json& t) { const bool on = own(t) && able(t) && !alone; if (on == is(t)) return; if (mon) t[key] = on ? "ON" : "AUTO"; else t[key] = on; });
+}
 void soloOnly(json& p, const Ids& ids) {
   eachTrack(p, [&](json& t) { const bool on = std::find(ids.begin(), ids.end(), js(t, "id")) != ids.end(); if (on || jv(t, "solo", false)) t["solo"] = on; });
 }

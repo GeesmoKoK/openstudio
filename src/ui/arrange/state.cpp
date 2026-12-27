@@ -7,6 +7,7 @@
 #include "ui/arrange/view.h"
 #include "ui/mixer/plugin_editor.h"
 #include "ui/midi_links.h"
+#include "ui/editors/midi_ops.h"
 #include <QApplication>
 #include <QDirIterator>
 #include <QTemporaryDir>
@@ -310,6 +311,38 @@ void ArrangeState::withHits(QStringList files, std::function<void()> then) {
       found->insert(f, mono.empty() ? std::vector<double>() : sonora::dsp::detectTransients(mono.data(), int(mono.size()), sr).timesSec);
     }
   }, [=, this] { hits_.insert(*found); then(); });
+}
+void ArrangeState::setGroove(const std::string& id) {
+  ctx->doc->edit(tr("Groove"), [&](json& p) { json& x = jx::obj(p, "extra"); if (id.empty()) x.erase("grooveId"); else x["grooveId"] = id; });
+}
+void ArrangeState::takeGroove() {
+  const ops::Ids ids = ctx->clips;
+  QStringList files;
+  for (const QString& id : ids) if (const json* c = ops::findClip(p(), id.toStdString()); c && !ops::isMidi(*c)) files << fileOf(*c);
+  withHits(files, [=, this] {
+    const TimeMap m(p());
+    json heard{{"notes", json::array()}};
+    double lo = 1e18, hi = 0;
+    QString name;
+    auto add = [&](double q) { heard["notes"].push_back({{"startQn", q}, {"velocity", 100}}); };
+    for (const QString& id : ids) {
+      const json* c = ops::findClip(p(), id.toStdString());
+      if (!c) continue;
+      const double a = ops::q0(*c, m);
+      if (a < lo) { lo = a; name = jx::q(*c, "name"); }
+      hi = std::max(hi, ops::q1(*c, m));
+      if (ops::isMidi(*c)) { for (const json& n : ops::heardNotes(*c, m)) if (!jx::b(n, "muted")) add(a + jx::d(n, "startQn")); continue; }
+      const double s = ops::secStart(*c, m), len = ops::secLen(*c, m);
+      if (const json* t = ops::activeTake(*c)) for (const double h : hits_.value(fileOf(*c))) if (const double u = ops::heardAt(*t, h, len); u >= 0 && u < len) add(m.qn(s + u));
+    }
+    if (heard["notes"].empty()) { emit message(tr("Select an event with notes or attacks to take the groove from")); return; }
+    const double bar = m.sig(lo + 1e-6).barLen(), grid = ctx->gridQn > 0 && ctx->gridQn <= .5 ? ctx->gridQn : .25;
+    // ponytail: up to 8 bars, counted from the start of the song; one meter throughout
+    json g = ed::grooveFrom(heard, {}, name.toStdString(), std::clamp(std::round((hi - lo) / bar), 1., 8.) * bar, grid, 0);
+    for (json& k : g["steps"]) k["velocityScale"] = 1.0;  // the timing only
+    ctx->doc->edit(tr("Take the groove"), [&](json& p) { jx::arr(p, "grooves").push_back(g); jx::obj(p, "extra")["grooveId"] = g["id"]; });
+    emit message(tr("Quantize now follows the groove of %1").arg(name));
+  });
 }
 void ArrangeState::quantizeClips(const ops::Ids& ids, double strength) {
   QStringList files;

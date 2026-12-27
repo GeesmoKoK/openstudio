@@ -59,6 +59,7 @@ int crossfade(json& p, const Ids& ids, double seconds, const TimeMap&);
 // `hits` gives the transients of an audio event in source seconds. Events with hits inside keep their place and are bent
 // so the hits land on the grid; the others move as a whole. Events of one group follow the hits of the first that has any.
 using Hits = std::function<std::vector<double>(const json& clip)>;
+const json* groove(const json& p);  // the one chosen for quantizing, or none
 void quantize(json& p, const Ids& ids, double grid, double strength, double swing, const TimeMap& m, const Hits& hits = {});
 void remember(json& o, double was, double now, double len = 0);  // for restoreTiming
 void restoreTiming(json& p, const Ids& ids, const TimeMap& m);    // undoes quantize; also takes out all bend markers

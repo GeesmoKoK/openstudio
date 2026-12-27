@@ -106,6 +106,9 @@ class ArrangeState : public QObject {
   void toTransient(int dir, bool span = false);
   void extractChords();  // from the selected instrument parts to the chord track
   void takeRecorded(const json& ev);  // the event of the engine: an audio take is on disk
+  void takeGroove();                          // the feel of the selected events, for Quantize to follow
+  void setGroove(const std::string& id);      // empty: the grid again
+  QString keyText(double q, int* index = nullptr) const;  // of the key track there; empty and -1 without one
   void quantizeClips(const ops::Ids& clips, double strength);  // looks for transients first when there is audio among them
   QList<std::pair<QString, QString>> inputChoices(const std::string& trackKind, const std::string& track = {}) const;  // {name, code of ops::setInput}; with a track, also the channels it can take in
   bool canTake(const std::string& track, const QString& code) const;  // false for a channel that hears this track

@@ -351,6 +351,10 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
   int mon = rt.monitor.load(std::memory_order_relaxed);
   bool armed = rt.recArm.load(std::memory_order_acquire);
   bool monitorIn = mon == 1 || (mon == 0 && armed && (!rolling || recording));
+  if (const float to = monitorIn && tapeMonitor.load(std::memory_order_relaxed) && nd.kind == Kind::Audio && ((nd.inKind == 1 && in) || (nd.inKind == 4 && nd.srcNode >= 0)) ? 0.f : 1.f; to != 1 || rt.tape != 1) {
+    for (int c = 0; c < ch; ++c) for (int i = 0; i < n; ++i) nd.b[c][i] *= rt.tape + (to - rt.tape) * float(i + 1) / float(n);
+    rt.tape = to;
+  }
   if (nd.inKind == 1 && monitorIn && in) {
     for (int c = 0; c < ch && c < nd.hwInCount; ++c) {
       int hc = nd.hwInStart + c;
@@ -382,6 +386,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
     int chn = st & 15;
     const bool key = type == 0x90 || type == 0x80, down = type == 0x90 && d2;
     uint16_t* as = key ? &rt.sent[chn][d1 & 127] : nullptr;
+    if (key && fromLive) { uint64_t& w = rt.liveKeys[chn][(d1 & 127) >> 6]; const uint64_t bit = 1ull << (d1 & 63); w = down ? w | bit : w & ~bit; }
     if (as && !down && *as) {
       const int to = *as - 1;
       *as = 0;
@@ -419,7 +424,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
   };
   bool held = rt.clipPedal != 0;  // by a part: one that has no notes left still has to let go of them
   for (const auto& c : rt.clipNotes) held |= (c[0] | c[1]) != 0;
-  bool hasMidiPath = held || !nd.midi.empty() || nd.inKind == 2 || nd.inKind == 3 || nd.midiInN > 0;
+  bool hasMidiPath = held || !nd.midi.empty() || nd.inKind == 2 || nd.inKind == 3 || nd.midiInN > 0 || rt.liveFrom;
   if (hasMidiPath || panicPending) {
     if (panicPending) {
       for (int c = 0; c < 16; ++c)
@@ -491,20 +496,30 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
     {
       uint32_t myHash = hashId(nd.id);
       uint32_t devHash = nd.midiDev.empty() ? 0 : hashId(nd.midiDev);
-      bool live = (nd.inKind == 2 || nd.inKind == 3) && (armed || mon == 1);
+      const bool port = nd.inKind == 2 || nd.inKind == 3;
+      bool live = port && (armed || mon == 1);
+      if (armed) rt.armedIn = gen;
+      const bool follow = port && rt.armedIn == gen;  // disarmed on the way: what is let go meanwhile must not open the next take
+      const uint32_t from = live ? ((nd.inKind == 2 ? devHash : 0) * 31u + (uint32_t)nd.midiInCh) | 1u : 0;
+      if (rt.liveFrom && rt.liveFrom != from) {  // it does not hear the releases any more
+        for (int c = 0; c < 16; ++c) for (int p = 0; p < 128; ++p) if (rt.liveKeys[c][p >> 6] >> (p & 63) & 1) pushEv(0, (uint8_t)(0x80 | c), (uint8_t)p, 64, true);
+        for (int c = 0; c < 16; ++c) if ((rt.livePedal & ~rt.pedal) >> c & 1) midiPush(mi, MidiEvent{0, (uint8_t)(0xB0 | c), 64, 0, nullptr, 0});
+        rt.livePedal = 0;
+      }
+      rt.liveFrom = from;
       for (int k2 = 0; k2 < blockMidiN; ++k2) {
         const MidiInMsg& m = blockMidi[k2];
         bool mine = m.trackHash == myHash;
         if (!mine) {
-          if (!live || m.trackHash) continue;
+          if ((!live && !follow) || m.trackHash) continue;
           if (nd.inKind == 2 && devHash && m.port != devHash) continue;
           if (nd.midiInCh && m.b[0] < 0xF0 && (m.b[0] & 15) != nd.midiInCh - 1) continue;
         }
         uint32_t fr = (uint32_t)m.ts;  // frame offset computed at block start
-        pushEv(fr, m.b[0], m.len > 1 ? m.b[1] : 0, m.len > 2 ? m.b[2] : 0, true);
+        if (live || mine) pushEv(fr, m.b[0], m.len > 1 ? m.b[1] : 0, m.len > 2 ? m.b[2] : 0, true);
         const bool counting = tstate == TState::CountIn;
-        if (armed && (rolling || (counting && recording)) && midiRec.size() < midiRec.capacity() - 1)
-          midiRec.push(MidiRecMsg{&rt, counting ? std::min(countInEnd, countInPos + fr) : posArr[std::min<int>((int)fr, n - 1)], rtFrames + (int64_t)fr, {m.b[0], m.b[1], m.b[2]}, counting, rt.armRun * 1000003u + gen});  // also while not recording: a take may open with it down, or after it was let go
+        if ((armed || follow) && (rolling || (counting && recording)) && midiRec.size() < midiRec.capacity() - 1)
+          midiRec.push(MidiRecMsg{&rt, counting ? std::min(countInEnd, countInPos + fr) : posArr[std::min<int>((int)fr, n - 1)], rtFrames + (int64_t)fr, {m.b[0], m.b[1], m.b[2]}, counting, gen});  // also while not recording: a take may open with it down, or after it was let go
       }
     }
     for (int e = 0; e < nd.midiInN; ++e) midiPush(mi, nd.midiIn[e]);
@@ -750,7 +765,6 @@ void Engine::Impl::recordBlock(Graph& g, const float* const* in, int nIn, int n)
   }
   for (auto& nd : g.nodes) {
     TrackRT& rt = *nd.rt;
-    if (!rt.recArm.load(std::memory_order_acquire)) ++rt.armRun;
     if (!rt.recArm.load(std::memory_order_acquire) || rt.capture.channels() == 0) {
       if (rt.recActive) { RtEvent e; e.type = RtEvent::RecStop; e.ptr = &rt; e.frame = rt.capturePushed; e.abs = rtFrames; recEvents.push(e); rt.recActive = false; }
       continue;
@@ -797,7 +811,7 @@ void Engine::Impl::recordBlock(Graph& g, const float* const* in, int nIn, int n)
         e.b = nd.recMode == 1 ? 1 : nd.recMode == 2 ? 2 : 0;  // OUTPUT / OUTPUT_LATENCY_COMP: no device latency
         if (channel) { const Node& s = g.nodes[nd.srcNode]; const int live = liveSource(g, nd.srcNode); e.b = 3 + live; e.c = s.outTarget == -2 && nd.srcNode != g.master ? std::max(s.outLatency, g.masterLatency) : s.outLatency; }  // late by the plug-ins before it; by the device too when someone is playing
         e.abs = rtFrames + i;
-        e.v = rt.armRun * 1000003u + (uint32_t)gen;
+        e.v = gen;
         recEvents.push(e);
         rt.recActive = true;
         if (pre > 0) {  // flush pre-record buffer first
