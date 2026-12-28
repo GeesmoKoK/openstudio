@@ -312,6 +312,14 @@ std::string Engine::command(const std::string& text) {
   if (op == "record") { record(c.value("armed", c.value("on", true))); return ok().dump(); }
   if (op == "seek") { if (c.contains("qn")) seekQn(num("qn")); else seekSeconds(num("seconds")); return ok().dump(); }
   if (op == "setLoop") { setLoop(num("start"), num("end"), c.value("enabled", true)); return ok().dump(); }
+  if (op == "setJump") {  // {at, to, repeat, enabled}: on reaching `at` it goes on at `to`, without a gap
+    TCmd t{TCmd::Jump}; const double r = d->pubSr.load();
+    t.a = (double)std::llround(num("at") * r); t.b = (double)std::llround(num("to") * r); t.i = (c.value("enabled", true) ? 1 : 0) | (c.value("repeat", false) ? 2 : 0);
+    d->cmds.push(t); return ok().dump();
+  }
+  if (op == "go") {  // {seconds}: a move while playing, with short fades
+    TCmd t{TCmd::Go}; t.a = (double)std::llround(num("seconds") * d->pubSr.load()); d->cmds.push(t); return ok().dump();
+  }
   if (op == "setPunch") { setPunch(num("start"), num("end"), c.value("enabled", true)); return ok().dump(); }
   if (op == "setMetronome") { setMetronome(c.value("enabled", true), (int)num("countInBars")); return ok().dump(); }
   if (op == "varispeed") { setVarispeed(num("speed", 1)); return ok().dump(); }

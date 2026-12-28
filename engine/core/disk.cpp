@@ -193,16 +193,35 @@ static void renderClip(const AudioClip& c, ClipState& st, int64_t t0, int dir, i
 }
 
 void Engine::Impl::diskFill(Graph& g, bool sync) {
-  uint32_t lgen = li.gen.load(std::memory_order_acquire);
-  int64_t lpos = li.pos.load();
-  int ldir = li.dir.load();
-  bool lLoop = li.loopOn.load();
-  int64_t lS = li.loopS.load(), lE = li.loopE.load();
-  auto mapP = [&](int64_t i) -> int64_t {
-    int64_t p = lpos + ldir * i;
-    if (ldir > 0 && lLoop && lE > lS && lpos < lE && p >= lE) p = lS + (p - lE) % (lE - lS);
+  uint32_t lgen, lplan, seq;
+  int64_t lpos, lroll, lS, lE, jAt, jTo, from;
+  int ldir;
+  bool lLoop, jOn, jRepeat;
+  do {
+    seq = li.seq.load();
+    lgen = li.gen.load(); lplan = li.plan.load(); from = li.planFrom.load();
+    lpos = li.pos.load(); lroll = li.roll.load(); ldir = li.dir.load();
+    lLoop = li.loopOn.load(); lS = li.loopS.load(); lE = li.loopE.load();
+    jOn = li.jumpOn.load(); jRepeat = li.jumpRepeat.load(); jAt = li.jumpAt.load(); jTo = li.jumpTo.load();
+  } while ((seq & 1) || seq != li.seq.load());
+  lLoop = lLoop && ldir > 0 && lE > lS && lpos < lE;
+  jOn = jOn && ldir > 0 && !lLoop && !li.loopOn.load() && lpos < jAt;
+  // where index i is, and how many frames from there on are in one piece
+  auto mapP = [&](int64_t i, int64_t* run) -> int64_t {
+    int64_t p = lpos + ldir * (i - lroll);
+    *run = INT64_MAX;
+    if (lLoop) { if (p >= lE) p = lS + (p - lE) % (lE - lS); *run = lE - p; }
+    else if (jOn) {
+      if (p < jAt) *run = jAt - p;
+      else if (jRepeat && jTo < jAt) { p = jTo + (p - jAt) % (jAt - jTo); *run = jAt - p; }
+      else p = jTo + (p - jAt);
+    }
     return p;
   };
+  if (diskGen != lgen) diskFrom = INT64_MAX;
+  else if (diskPlan != lplan) diskFrom = std::min(diskFrom, from);
+  diskGen = lgen; diskPlan = lplan;
+  const bool replan = diskFrom != INT64_MAX;
   bool newVersion = diskSeenVersion.load() != g.version;
   static thread_local uint64_t tick = 0;
   ++tick;
@@ -210,33 +229,39 @@ void Engine::Impl::diskFill(Graph& g, bool sync) {
   const int chunk = 4096;
   std::vector<float> tmp;
   std::vector<float*> tp(kMaxCh);
+  auto stale = [&] { return !sync && li.seq.load() != seq; };  // it goes on elsewhere now
+  // A little of every track first: a move is heard as soon as all have some
+  const int64_t steps[] = {int64_t(.25 * sr), int64_t(1. * sr), INT64_MAX};
+  for (int step = 0; step < (sync ? 1 : 3); ++step) {
   for (auto& nd : g.nodes) {
     if (nd.clips.empty()) continue;
+    if (stale()) return;
     PlayRing& R = nd.rt->ring;
     int nch = R.nch;
     int64_t r = R.rGen.load(std::memory_order_acquire) == lgen ? R.r.load(std::memory_order_acquire) : 0;
-    if (R.gen.load(std::memory_order_relaxed) != lgen) {
+    if (step) ;
+    else if (R.gen.load(std::memory_order_relaxed) != lgen) {
       int64_t start = r > 0 ? r + 2048 : 0;
       R.base.store(start); R.w.store(start);
       R.gen.store(lgen, std::memory_order_release);
-    } else if (newVersion) {
+    } else if (newVersion || replan) {
       int64_t w = R.w.load();
-      int64_t nw = std::max(R.base.load(), std::min(w, r + 16384));
+      int64_t nw = std::max(R.base.load(), std::min({w, newVersion ? r + 16384 : w, replan ? std::max(diskFrom, r) : w}));
       R.w.store(nw, std::memory_order_release);
     }
-    int64_t target = sync ? r + (int64_t)(maxBlock * std::max(1.0, speed)) * 2 + 8 : r + R.cap - 16384;
+    int64_t target = sync ? r + (int64_t)(maxBlock * std::max(1.0, speed)) * 2 + 8 : r + std::min(steps[step], R.cap - 16384);
     tmp.assign((size_t)nch * chunk, 0.f);
     for (int c = 0; c < nch; ++c) tp[c] = tmp.data() + (size_t)c * chunk;
     while (R.w.load(std::memory_order_relaxed) < target) {
+      if (stale()) return;
       int64_t w = R.w.load(std::memory_order_relaxed);
       int m = (int)std::min<int64_t>(chunk, target - w);
       std::fill(tmp.begin(), tmp.end(), 0.f);
       // split at loop wraps
       int k = 0;
       while (k < m) {
-        int64_t p = mapP(w + k);
-        int len = m - k;
-        if (ldir > 0 && lLoop && lE > lS && lpos < lE) len = (int)std::min<int64_t>(len, lE - p);
+        int64_t run, p = mapP(w + k, &run);
+        int len = (int)std::min<int64_t>(m - k, run);
         if (len <= 0) len = 1;
         float* op[kMaxCh];
         for (int c = 0; c < nch; ++c) op[c] = tp[c] + k;
@@ -263,9 +288,11 @@ void Engine::Impl::diskFill(Graph& g, bool sync) {
       }
       R.w.store(w + m, std::memory_order_release);
     }
-    if (R.w.load() < r + (int64_t)(0.2 * sr) && !sync) allPrimed = false;
+    if (!step && R.w.load() < r + (int64_t)(0.2 * sr) && !sync) allPrimed = false;
   }
-  if (allPrimed) primedGen.store(lgen, std::memory_order_release);
+  if (!step) diskFrom = INT64_MAX;
+  if (!step && allPrimed) primedGen.store(lgen, std::memory_order_release);
+  }
   diskSeenVersion.store(g.version);
   if (tick % 512 == 0) {  // drop idle clip states
     for (auto it = clipStates.begin(); it != clipStates.end();) {

@@ -19,7 +19,7 @@ using json = nlohmann::json;
 enum class TState { Stopped, Seeking, CountIn, Rolling };
 
 struct TCmd {
-  enum Type { Play, Pause, Stop, Record, Locate, Loop, Punch, Metro, Speed, Shuttle, LatencyTest, Panic, StopAt } type;
+  enum Type { Play, Pause, Stop, Record, Locate, Loop, Punch, Metro, Speed, Shuttle, LatencyTest, Panic, StopAt, Jump, Go } type;
   double a = 0, b = 0;
   int i = 0;
 };
@@ -77,8 +77,13 @@ struct Preview {
   }
 };
 
-struct LocateInfo {  // audio -> disk (seqlock-ish: gen written last)
-  std::atomic<int64_t> pos{0};
+struct LocateInfo {  // audio -> disk; seq is odd while it is being written
+  std::atomic<uint32_t> seq{0};
+  std::atomic<int64_t> pos{0}, roll{0};  // at roll index `roll` the timeline is at `pos`
+  std::atomic<bool> jumpOn{false}, jumpRepeat{false};
+  std::atomic<int64_t> jumpAt{0}, jumpTo{0};
+  std::atomic<uint32_t> plan{0};          // grows when the jump changes on the way: what was read from planFrom on is read again
+  std::atomic<int64_t> planFrom{0};
   std::atomic<int> dir{1};
   std::atomic<bool> loopOn{false};
   std::atomic<int64_t> loopS{0}, loopE{0};
@@ -128,6 +133,14 @@ struct Engine::Impl {
   TState tstate = TState::Stopped;
   double rollIdx = 0;          // fractional roll index since locate
   int64_t pos0 = 0;            // locate position (timeline samples)
+  int64_t posB = 0, rollB = 0; // where the timeline was when the plan last changed: at roll index rollB
+  // A jump that is known beforehand: on reaching `at` the song goes on at `to`, to the sample and without a gap
+  struct Jump { bool on = false, repeat = false; int64_t at = 0, to = 0; };
+  Jump jump, late, waiting;    // late: too near to be read ahead, done as a move; waiting: asked for while another is about to happen
+  bool isWaiting = false;
+  uint32_t plan = 0;
+  int64_t softTo = -1;         // a move that fades out what sounds first
+  bool softIn = false;
   int dir = 1;
   double speed = 1, varispeed = 1;
   uint32_t gen = 1;
@@ -213,6 +226,8 @@ struct Engine::Impl {
   std::atomic<bool> quit{false};
   std::thread diskThread, recThread;
   std::atomic<uint64_t> diskSeenVersion{0};
+  uint32_t diskPlan = 0, diskGen = 0;     // disk thread
+  int64_t diskFrom = INT64_MAX;           // tracks not gone over yet are read again from here
   std::map<std::string, struct ClipState*> clipStates;  // disk thread only
   void diskLoop();
   void freeClipStates();
@@ -278,6 +293,8 @@ struct Engine::Impl {
   void process(const float* const* in, int nIn, float* const* out, int nOut, int n);
   void handleCmd(const TCmd& c);
   void locate(int64_t pos, int direction);
+  void setJump(const Jump& j);
+  void publishPlan();
   void processNode(Graph& g, int idx, const float* const* in, int nIn, int n, bool rolling);
   int liveSource(const Graph& g, int k) const;
   void sourceBlock(Graph& g, const Node& nd, float** to, int n);

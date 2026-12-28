@@ -1,6 +1,7 @@
 #include "engine_bridge.h"
 #include <algorithm>
 #include "ui/arrange/ops.h"
+#include "ui/arrange/jx.h"
 
 namespace tram {
 EngineBridge::EngineBridge(Doc* doc, QObject* parent) : QObject(parent), doc_(doc) {
@@ -32,6 +33,8 @@ void EngineBridge::flush() {
   push_.stop();
   const json& p = doc_->p();
   if (p == sent_) return;
+  auto heard = [](json j) { if (j.is_object() && j.contains("extra") && j["extra"].is_object()) j["extra"].erase("setlist"); return j; };
+  if (sent_.is_object() && jx::at(jx::at(p, "extra"), "setlist") != jx::at(jx::at(sent_, "extra"), "setlist") && heard(p) == heard(sent_)) { sent_ = p; return; }  // the order of the songs is none of the engine's business
   // ponytail: whole-project reload per edit; send updateTrack/updateClip ops if large sessions lag.
   std::string err;
   if (!engine_.loadProjectJson((ops::hasParts(p) ? ops::flattened(p) : p).dump(), &err)) { emit error(QString::fromStdString(err)); return; }

@@ -17,7 +17,7 @@ find_package(ZLIB REQUIRED)
 add_subdirectory(engine)
 set(CMAKE_AUTOMOC ON)
 # Every module directory is optional while it is being written.
-file(GLOB_RECURSE TRAM_SRC CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h src/format/*.cpp src/format/*.h src/ui/*.cpp src/ui/*.h src/prep/*.cpp src/prep/*.h)
+file(GLOB_RECURSE TRAM_SRC CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h src/format/*.cpp src/format/*.h src/ui/*.cpp src/ui/*.h src/prep/*.cpp src/prep/*.h src/live/*.cpp src/live/*.h)
 add_library(tram_lib STATIC ${TRAM_SRC})
 target_include_directories(tram_lib PUBLIC src engine/include engine/dsp/include third_party/json/single_include)
 target_link_libraries(tram_lib PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets ZLIB::ZLIB)
@@ -26,7 +26,7 @@ if(OPENSTUDIO_SPEECH)
   include(FetchContent)
   FetchContent_Declare(whisper URL https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz
     URL_HASH SHA256=7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445 EXCLUDE_FROM_ALL DOWNLOAD_EXTRACT_TIMESTAMP OFF)
-  set(BUILD_SHARED_LIBS OFF)
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)  # a plain variable is not enough: whisper asks for policies older than CMP0077
   foreach(o GGML_NATIVE GGML_OPENMP GGML_METAL GGML_BLAS GGML_ACCELERATE GGML_CCACHE WHISPER_BUILD_IS_DEV)  # the same program on every computer
     set(${o} OFF CACHE BOOL "" FORCE)
   endforeach()

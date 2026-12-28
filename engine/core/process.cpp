@@ -14,20 +14,54 @@ int64_t nowNanos() {
 }
 
 static inline double mapPos(const Engine::Impl& d, double r) {
-  double p = d.pos0 + d.dir * r;
-  if (d.dir > 0 && d.loopOn && d.loopE > d.loopS && d.pos0 < d.loopE && p >= d.loopE)
+  double p = d.posB + d.dir * (r - d.rollB);
+  if (d.dir > 0 && d.loopOn && d.loopE > d.loopS && d.posB < d.loopE && p >= d.loopE)
     p = d.loopS + std::fmod(p - d.loopE, (double)(d.loopE - d.loopS));
+  else if (d.dir > 0 && !d.loopOn && d.jump.on && d.posB < d.jump.at && p >= d.jump.at)
+    p = d.jump.to + (d.jump.repeat && d.jump.to < d.jump.at ? std::fmod(p - d.jump.at, (double)(d.jump.at - d.jump.to)) : p - d.jump.at);
   return p;
+}
+// whether frame i of the block follows the one before it on the timeline
+static inline bool follows(const std::vector<double>& pos, int i, double speed) { return pos[i] >= pos[i - 1] && pos[i] - pos[i - 1] < speed + 1.5; }
+
+constexpr int64_t kAhead = 8192;  // what is already read is played as it was planned: changes count from here on
+
+void Engine::Impl::publishPlan() {
+  li.seq.fetch_add(1);
+  li.pos.store(posB); li.roll.store(rollB); li.dir.store(dir); li.loopOn.store(loopOn); li.loopS.store(loopS); li.loopE.store(loopE);
+  li.jumpOn.store(jump.on); li.jumpRepeat.store(jump.repeat); li.jumpAt.store(jump.at); li.jumpTo.store(jump.to);
+  li.planFrom.store(rollB + kAhead); li.plan.store(plan); li.gen.store(gen);
+  li.seq.fetch_add(1);
+}
+
+void Engine::Impl::setJump(const Jump& j) {
+  isWaiting = false;
+  late.on = false;
+  if (tstate != TState::Rolling) {
+    jump = j;
+    if (tstate != TState::Stopped) locate((int64_t)position, dir);
+    return;
+  }
+  const double ahead = kAhead * std::max(1., speed);
+  auto near = [&](const Jump& x) { return x.on && position < (double)x.at && (double)x.at - position <= ahead; };
+  if (jump.on == j.on && (!j.on || (jump.at == j.at && jump.to == j.to && jump.repeat == j.repeat && posB < jump.at))) return;
+  if (near(jump) && posB < jump.at) { waiting = j; isWaiting = true; return; }  // the one that is about to happen has been read
+  const int64_t r = (int64_t)std::floor(rollIdx), p = (int64_t)std::llround(mapPos(*this, (double)r));
+  posB = p; rollB = r;
+  jump = j;
+  if (near(j)) { late = j; jump.on = false; }
+  ++plan;
+  publishPlan();
 }
 
 void Engine::Impl::locate(int64_t p, int direction) {
-  pos0 = p;
+  pos0 = posB = p;
+  rollB = 0;
   dir = direction;
   rollIdx = 0;
   position = (double)p;
   ++gen;
-  li.pos.store(p); li.dir.store(direction); li.loopOn.store(loopOn); li.loopS.store(loopS); li.loopE.store(loopE);
-  li.gen.store(gen, std::memory_order_release);
+  publishPlan();
   seekWait = 0;
   panicPending = true;
   if (tstate != TState::Stopped) tstate = TState::Seeking;
@@ -89,6 +123,8 @@ void Engine::Impl::handleCmd(const TCmd& c) {
     case TCmd::LatencyTest: latState = 1; latCount = 0; break;
     case TCmd::Panic: panicPending = panicAll = true; break;
     case TCmd::StopAt: stopAtE = (int64_t)c.a; break;
+    case TCmd::Jump: { Jump j; j.on = c.i & 1; j.repeat = c.i & 2; j.at = (int64_t)c.a; j.to = (int64_t)c.b; setJump(j); break; }
+    case TCmd::Go: if (tstate == TState::Rolling && !offline) softTo = (int64_t)c.a; else locate((int64_t)c.a, dir); break;
   }
 }
 
@@ -345,6 +381,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
     } else {
       diskUnderruns.fetch_add(1, std::memory_order_relaxed);
     }
+    if (softTo >= 0 || softIn) for (int c = 0; c < ch; ++c) for (int i = 0; i < n; ++i) nd.b[c][i] *= softTo >= 0 ? float(n - 1 - i) / float(n) : float(i + 1) / float(n);
   }
   if (!nd.clips.empty()) { R.r.store(rolling ? rEnd : (int64_t)std::floor(rollIdx), std::memory_order_release); R.rGen.store(gen, std::memory_order_release); }
 
@@ -457,7 +494,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
       int a = 0;
       while (a < n) {
         int b = a + 1;
-        while (b < n && posArr[b] >= posArr[b - 1]) ++b;
+        while (b < n && follows(posArr, b, speed)) ++b;
         double t0 = posArr[a], t1 = posArr[b - 1] + speed;
         if (std::fabs(t0 - nd.midiNextT) > 1.0) {  // discontinuity: binary search
           size_t lo = 0, hi = nd.midi.size();
@@ -775,11 +812,11 @@ void Engine::Impl::midiClockBlock(Graph& g, int n) {
   const bool clock = clockOut.load(std::memory_order_relaxed), code = mtcOut.load(std::memory_order_relaxed);
   if (clocked && !(clock && rolling)) { send(0, 0xFC, 0, 0, 1); clocked = false; }
   for (int a = 0, b; rolling && dir > 0 && (clock || code) && a < n; a = b) {  // one stretch without a jump
-    for (b = a + 1; b < n && posArr[b] >= posArr[b - 1]; ++b) {}
+    for (b = a + 1; b < n && follows(posArr, b, speed); ++b) {}
     const double p0 = posArr[a];
     double p1 = posArr[b - 1] + speed;
     if (loopOn && loopE > loopS && pos0 < loopE && p0 < loopE) p1 = std::min(p1, (double)loopE);
-    const bool start = clock && !clocked, jump = (!wasRolling && a == 0) || std::fabs(p0 - clockPos) > 1;
+    const bool start = clock && !clocked, moved = (!wasRolling && a == 0) || std::fabs(p0 - clockPos) > 1;
     if (clock) {
       const double q0 = g.tempo.qnAt(p0 / sr), q1 = g.tempo.qnAt(p1 / sr);
       if (start) {  // from the next sixteenth on: the position is sent in those, and the first clock falls on it
@@ -788,7 +825,7 @@ void Engine::Impl::midiClockBlock(Graph& g, int n) {
         send(0, spp ? 0xFB : 0xFA, 0, 0, 1);
         lastClockQn = spp / 4.0 - 1.0 / 24;
         clocked = true;
-      } else if (jump && loopOn && p0 < clockPos && clockPos >= loopE - 1) lastClockQn -= g.tempo.qnAt(loopE / sr) - g.tempo.qnAt(loopS / sr);  // round the loop: the count goes on
+      } else if (moved && loopOn && p0 < clockPos && clockPos >= loopE - 1) lastClockQn -= g.tempo.qnAt(loopE / sr) - g.tempo.qnAt(loopS / sr);  // round the loop: the count goes on
       if (q0 < lastClockQn - .3 || q0 - lastClockQn > 1) lastClockQn = std::ceil(q0 * 24) / 24 - 1.0 / 24;
       for (double t = lastClockQn + 1.0 / 24; t < q1 - 1e-9; t += 1.0 / 24) {
         send(std::clamp(a + (int)((g.tempo.secondsAt(t) * sr - p0) / speed), a, b - 1), 0xF8, 0, 0, 1);
@@ -799,7 +836,7 @@ void Engine::Impl::midiClockBlock(Graph& g, int n) {
       const int fps = mtcFps.load(), rate = fps == 24 ? 0 : fps == 25 ? 1 : fps == 30 ? 3 : 2;
       const double frame = sr / fps;
       auto due = [&] { return (mtcFrame + mtcQf * .25) * frame; };
-      if (jump || due() < p0 - frame || due() > p0 + 2 * frame) { mtcFrame = (int64_t)std::ceil(p0 / frame - 1e-6); mtcQf = 0; }
+      if (moved || due() < p0 - frame || due() > p0 + 2 * frame) { mtcFrame = (int64_t)std::ceil(p0 / frame - 1e-6); mtcQf = 0; }
       for (; due() < p1; mtcFrame += mtcQf == 7 ? 2 : 0, mtcQf = (mtcQf + 1) & 7) {
         const int fr = (int)(mtcFrame % fps), s = (int)(mtcFrame / fps % 60), m = (int)(mtcFrame / fps / 60 % 60), h = (int)(mtcFrame / fps / 3600 % 24);
         const int v[8] = {fr & 15, fr >> 4, s & 15, s >> 4, m & 15, m >> 4, h & 15, (h >> 4) | (rate << 1)};
@@ -940,6 +977,7 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
   }
   TCmd c;
   while (cmds.pop(c)) handleCmd(c);
+  if (isWaiting && tstate == TState::Rolling) setJump(waiting);
   Graph* gp = rtGraph;
   if (!gp || n <= 0) { if (n > 0) hwIo(in, nInCh, out, nOutCh, n); return; }
   Graph& g = *gp;
@@ -1080,12 +1118,19 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
 
   // ---- advance ----
   if (rolling) {
+    const double before = position;
     rollIdx += n * speed;
     position = mapPos(*this, rollIdx);
+    auto passed = [&](int64_t at) { return before < (double)at && position >= (double)at && position - before < n * speed + 1.5; };
     // auto-stop at the range end (block accurate); ignored when playback started < 50 ms before it (ReaSet pre-roll race)
-    if (stopAtE > 0 && !(loopOn && stopAtE > loopS && stopAtE <= loopE) && dir > 0 && pos0 < stopAtE - 0.05 * sr && position >= stopAtE) {
+    if (stopAtE > 0 && !(loopOn && stopAtE > loopS && stopAtE <= loopE) && dir > 0 && passed(stopAtE) && !(pos0 < stopAtE && pos0 >= stopAtE - 0.05 * sr)) {
       tstate = TState::Stopped; recording = false; panicPending = true; position = (double)stopAtE;
-    }
+    } else if (late.on && passed(late.at)) {
+      jump = late; jump.on = late.repeat; late.on = false;
+      locate(jump.to, dir);
+      softIn = true;
+    } else softIn = false;
+    if (softTo >= 0) { if (tstate == TState::Rolling) { locate(softTo, dir); softIn = true; } else position = (double)softTo; softTo = -1; }
   }
   pubPos.store(position, std::memory_order_relaxed);
   pubState.store((int)tstate, std::memory_order_relaxed);
