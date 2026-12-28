@@ -73,6 +73,7 @@ if(WIN32)  # Steinberg's ASIO SDK, under the GPL 3 since 2.3.4
   set(asio ${asiosdk_SOURCE_DIR}/common/asio.cpp ${asiosdk_SOURCE_DIR}/host/asiodrivers.cpp ${asiosdk_SOURCE_DIR}/host/pc/asiolist.cpp)
   target_sources(rtaudio PRIVATE ${asio})
   if(MSVC)
+    target_compile_options(rtaudio PRIVATE /FIole2.h)  # WIN32_LEAN_AND_MEAN leaves COM out
     set_source_files_properties(${asio} TARGET_DIRECTORY rtaudio PROPERTIES COMPILE_OPTIONS /w)
   endif()
   target_compile_definitions(rtaudio PRIVATE __WINDOWS_ASIO__)
