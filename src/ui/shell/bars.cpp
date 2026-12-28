@@ -44,18 +44,22 @@ void CommandButton::refresh() {
 }
 
 namespace {
-// A row that does without one of its widgets where the window is narrow: the others would keep it from fitting the screen.
+// A row that does without some of its widgets where the window is narrow: the others would keep it from fitting the screen.
 class Row : public QWidget {
  public:
   using QWidget::QWidget;
-  QWidget* spare = nullptr;
-  QSize minimumSizeHint() const override { const QSize s = QWidget::minimumSizeHint(); return {s.width() - (spare && !spare->isHidden() ? room() : 0), s.height()}; }
+  std::vector<QWidget*> spare;  // of a fixed width; the last one is the first to go
+  QSize minimumSizeHint() const override { QSize s = QWidget::minimumSizeHint(); for (auto* x : spare) if (!x->isHidden()) s.rwidth() -= room(x); return s; }
 
  protected:
-  void resizeEvent(QResizeEvent* e) override { QWidget::resizeEvent(e); if (spare) spare->setVisible(width() >= minimumSizeHint().width() + room()); }
+  void resizeEvent(QResizeEvent* e) override {
+    QWidget::resizeEvent(e);
+    int left = width() - minimumSizeHint().width();
+    for (auto* x : spare) { const bool fits = left >= room(x); x->setVisible(fits); left = fits ? left - room(x) : 0; }
+  }
 
  private:
-  int room() const { return spare->maximumWidth() + layout()->spacing(); }
+  int room(const QWidget* x) const { return x->maximumWidth() + layout()->spacing(); }
 };
 QWidget* gap(int w = 10) { auto* g = new QWidget; g->setFixedWidth(w); return g; }
 QLabel* small(const QString& t) { auto* l = new QLabel(t); l->setObjectName("dim"); return l; }
@@ -346,7 +350,6 @@ QWidget* createTransport(ArrangeState* s, QWidget* parent) {
   auto* perf = small({});
   perf->setAccessibleName(QObject::tr("Engine load"));
   perf->setFixedWidth(200);
-  w->spare = perf;
   h->addWidget(perf);
   h->addStretch();
   cmd("marker.previous", "markerBack");
@@ -368,8 +371,8 @@ QWidget* createTransport(ArrangeState* s, QWidget* parent) {
   s->checks["transport.play"] = [s] { return s->playing; };
   cmd("transport.record", "record", 30)->setObjectName("record");
   cmd("transport.loop", "loop");
-  h->addWidget(loopEdge(s, false));
-  h->addWidget(loopEdge(s, true));
+  for (bool end : {false, true}) { auto* e = loopEdge(s, end); h->addWidget(e); w->spare.push_back(e); }
+  w->spare.push_back(perf);
   cmd("transport.punch", "punch");
   h->addWidget(gap(8));
   h->addWidget(new Position(s));
