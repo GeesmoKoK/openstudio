@@ -150,7 +150,7 @@ class Tools : public QWidget {
   }
 
  private:
-  int spare() const { int n = 0; for (auto* b : shrink) n += b->fontMetrics().horizontalAdvance(b->text()) + 10; return n; }
+  int spare() const { int n = 0; for (auto* b : shrink) n += b->fontMetrics().horizontalAdvance(b->text()) + 2 * b->fontMetrics().horizontalAdvance(' ') + 4; return n; }  // as QToolButton::sizeHint adds it up
   bool small_ = false;
 };
 
