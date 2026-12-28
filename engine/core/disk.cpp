@@ -107,7 +107,7 @@ static float clipGainAt(const AudioClip& c, int64_t u, size_t& hint) {
 static void renderClip(const AudioClip& c, ClipState& st, int64_t t0, int dir, int n, float* const* out, int nch, double sr) {
   int sc = st.ch;
   if (!sc) return;
-  bool stretch = !c.reverse && dir > 0 && (std::fabs(c.pitch) > 1e-6 || (c.preservePitch && std::fabs(c.playRate - 1) > 1e-6));
+  bool stretch = dir > 0 && (std::fabs(c.pitch) > 1e-6 || (c.preservePitch && std::fabs(c.playRate - 1) > 1e-6));
   size_t hint = 0;
   float panL = c.pan > 0 ? 1 - c.pan : 1.f, panR = c.pan < 0 ? 1 + c.pan : 1.f;
   float v[kMaxCh];
@@ -157,10 +157,10 @@ static void renderClip(const AudioClip& c, ClipState& st, int64_t t0, int dir, i
     auto feed = [&](int need) {
       if ((int)st.tin.size() != sc) st.tin.assign(sc, {});
       st.ip.resize(sc);
-      const int64_t base = (int64_t)std::floor(st.srcCursor);
+      const int64_t base = (int64_t)std::floor(st.srcCursor), last = std::llround(c.srcOffset + (double)(c.len - 1) * c.rate);
       for (int s2 = 0; s2 < sc; ++s2) { st.tin[s2].resize(need); st.ip[s2] = st.tin[s2].data(); }
       for (int i = 0; i < need; ++i) {
-        int64_t f = base + i;
+        int64_t f = c.reverse ? last - base - i : base + i;
         if (c.loop && c.srcFrames > 0) { f %= c.srcFrames; if (f < 0) f += c.srcFrames; }
         for (int s2 = 0; s2 < sc; ++s2) st.tin[s2][i] = st.frame(f, s2);
       }
@@ -177,7 +177,7 @@ static void renderClip(const AudioClip& c, ClipState& st, int64_t t0, int dir, i
     if (u != st.nextU) {  // discontinuity: start again, lined up with this very sample
       st.ts->reset();
       const auto l = st.ts->lead();
-      st.srcCursor = std::floor(c.srcOffset + u * c.rate - l.before + .5);
+      st.srcCursor = std::floor((c.reverse ? 0. : (double)c.srcOffset) + u * c.rate - l.before + .5);
       if (l.ahead > 0) { feed(l.ahead); st.ts->prime(st.ip.data(), l.ahead); }
       for (int left = l.skip; left > 0;) { const int q = std::min(left, 4096); pull(q); left -= q; }
     }

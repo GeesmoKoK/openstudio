@@ -406,6 +406,7 @@ void GlobalLanes::contextMenuEvent(QContextMenuEvent* e) {
       a->setCheckable(true); a->setChecked(stops);
       m.addAction(tr("Go to this marker"), this, [&] { s->setCursor(i->a); });
       m.addAction(tr("List of markers..."), this, [this] { s->ctx->run("marker.list"); });
+      m.addAction(tr("Sections from the markers"), this, [this] { s->ctx->run("section.fromMarkers"); });
     }
     if (k == "arranger") {
       m.addSeparator();

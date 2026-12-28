@@ -566,7 +566,7 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
   spin(mi, QObject::tr("Move recorded notes by"), "midi/recordOffset", -500, 500, 0, " ms")->setToolTip(QObject::tr("Below zero: earlier"));
 
   auto* g = page(QObject::tr("General"));
-  check(g, QObject::tr("Show the start page when the program opens"), "startPage", true);
+  combo(g, QObject::tr("When the program opens"), "start", {{QObject::tr("Show the start page"), "page"}, {QObject::tr("Open the last session"), "last"}, {QObject::tr("Start with an empty session"), "none"}}, st.value("startPage", true).toBool() ? "page" : "none")->setObjectName("start");
   spin(g, QObject::tr("Autosave every"), "autosave", 0, 3600, 60, QObject::tr(" s   (0 = never)"));
   auto* n = new QLabel(QObject::tr("Autosave keeps a separate recovery copy. It never writes to your session file."));
   n->setObjectName("dim");

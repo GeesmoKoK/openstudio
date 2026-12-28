@@ -481,7 +481,7 @@ void TrackList::contextMenuEvent(QContextMenuEvent* e) {
     return;
   }
   v->menu({"track.addMany", "track.addAudio", "track.addInstrument", "track.addFolder", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.hide", "track.showAll", "track.list", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-",
-           "track.showAutomation", "midi.link.volume", "midi.link.pan", "track.showLayers", "track.addLayer", "track.mainToLayer", "-", "track.freeze", "track.bounce", "track.disable", "-", "track.clearSolo", "track.clearMute"}, e->globalPos());
+           "track.showAutomation", "track.clearAutomation", "midi.link.volume", "midi.link.pan", "track.showLayers", "track.addLayer", "track.mainToLayer", "-", "track.freeze", "track.bounce", "track.disable", "-", "track.clearSolo", "track.clearMute"}, e->globalPos());
 }
 
 void TrackList::autoMenu(const Row& r, const QPoint& at) {

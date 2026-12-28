@@ -499,8 +499,8 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
       const bool port = nd.inKind == 2 || nd.inKind == 3;
       bool live = port && (armed || mon == 1);
       if (armed) rt.armedIn = gen;
-      const bool follow = port && rt.armedIn == gen;  // disarmed on the way: what is let go meanwhile must not open the next take
-      const uint32_t from = live ? ((nd.inKind == 2 ? devHash : 0) * 31u + (uint32_t)nd.midiInCh) | 1u : 0;
+      const bool follow = port && (live || rt.armedIn == gen);  // heard, or disarmed on the way: what is let go meanwhile must not open the next take
+      const uint32_t from = live ? ((nd.inKind == 2 ? devHash : 0) * 31u + (uint32_t)nd.midiInCh) << 1 | 1u : 0;
       if (rt.liveFrom && rt.liveFrom != from) {  // it does not hear the releases any more
         for (int c = 0; c < 16; ++c) for (int p = 0; p < 128; ++p) if (rt.liveKeys[c][p >> 6] >> (p & 63) & 1) pushEv(0, (uint8_t)(0x80 | c), (uint8_t)p, 64, true);
         for (int c = 0; c < 16; ++c) if ((rt.livePedal & ~rt.pedal) >> c & 1) midiPush(mi, MidiEvent{0, (uint8_t)(0xB0 | c), 64, 0, nullptr, 0});

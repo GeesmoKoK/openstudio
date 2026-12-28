@@ -26,6 +26,7 @@ class MainWindow : public QMainWindow {
   bool openPath(const QString& file);       // session, MIDI, DAWproject or audio file; reports problems itself
   QDialog* importSession(const QString& file);  // asks which tracks to bring; nullptr when the file cannot be read
   void showStart(bool on);
+  void begin();  // what the options say a start without a file does
   AppContext* context() const { return ctx_; }
   ArrangeState* state() const { return s_; }
   arrange::ArrangeView* arrangement() const { return view_; }

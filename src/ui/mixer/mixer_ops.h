@@ -28,6 +28,8 @@ void cyclePanMode(json& p, const std::string& id);
 // --- inserts
 std::string addInsert(json& p, const std::string& track, const std::string& pluginId, const std::string& name, bool instrument, int index = -1);
 std::string instrumentOf(const json& track);  // id of the insert that plays the notes, or ""
+bool played(const json& p, const json& track);  // it has parts, takes notes from another track, or somebody plays it
+int removeUnusedInstruments(json& p);
 void setInstrument(json& p, const std::string& track, const std::string& pluginId, const std::string& name);
 void replaceInsert(json& p, const std::string& track, const std::string& fx, const std::string& pluginId, const std::string& name);
 void removeInsert(json& p, const std::string& track, const std::string& fx);

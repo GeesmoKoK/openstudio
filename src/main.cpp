@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
   tram::shell::MainWindow w({headless});
   bool ok = true;
   if (!cli.positionalArguments().isEmpty()) for (const QString& f : cli.positionalArguments()) ok = w.openPath(f) && ok;
-  else if (QSettings().value("startPage", true).toBool()) w.showStart(true);
+  else w.begin();
   if (!headless) { w.show(); return app.exec(); }
 
   const QStringList wh = cli.value(size).split('x');

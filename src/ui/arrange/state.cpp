@@ -333,7 +333,7 @@ void ArrangeState::takeGroove() {
       hi = std::max(hi, ops::q1(*c, m));
       if (ops::isMidi(*c)) { for (const json& n : ops::heardNotes(*c, m)) if (!jx::b(n, "muted")) add(a + jx::d(n, "startQn")); continue; }
       const double s = ops::secStart(*c, m), len = ops::secLen(*c, m);
-      if (const json* t = ops::activeTake(*c)) for (const double h : hits_.value(fileOf(*c))) if (const double u = ops::heardAt(*t, h, len); u >= 0 && u < len) add(m.qn(s + u));
+      if (ops::activeTake(*c)) for (const double h : hits_.value(fileOf(*c))) for (const double u : ops::heardTimes(p(), *c, h, len)) add(m.qn(s + u));
     }
     if (heard["notes"].empty()) { emit message(tr("Select an event with notes or attacks to take the groove from")); return; }
     const double bar = m.sig(lo + 1e-6).barLen(), grid = ctx->gridQn > 0 && ctx->gridQn <= .5 ? ctx->gridQn : .25;
@@ -414,22 +414,15 @@ void ArrangeState::toTransient(int dir, bool span) {
   const double now = tm_.sec(span && range.valid() ? range.b : playing ? posQn : ctx->cursorQn);
   bool any = false;
   for (const json& c : events) {
-    const json* k = ops::activeTake(c);
     const QString file = fileOf(c);
     if (file.isEmpty()) continue;
     any = true;
     const double a = ops::secStart(c, tm_), len = ops::secLen(c, tm_);
     if (dir > 0 ? a + len <= now : a >= now) continue;
     if (!hits_.contains(file)) { files << file; continue; }
-    const double rate = std::max(1e-3, jx::d(*k, "playRate", 1)), turn = jx::b(c, "loopSource") ? ops::sourceSeconds(p(), c) / rate : 0;  // a looped event goes round the whole file
-    for (const double h : hits_[file]) {
-      double u = turn > 1e-3 ? (h - jx::d(*k, "startOffset")) / rate : ops::heardAt(*k, h, len);
-      if (turn > 1e-3) { if (jx::b(*k, "reverse")) u = len - u; u -= std::floor(u / turn) * turn; }
-      for (; u >= 0 && u < len; u += turn) {
-        const double x = a + u;
-        if (dir > 0 ? x > now + .001 && x < best : x < now - .001 && x > best) best = x;
-        if (turn <= 1e-3) break;
-      }
+    for (const double h : hits_[file]) for (const double u : ops::heardTimes(p(), c, h, len)) {
+      const double x = a + u;
+      if (dir > 0 ? x > now + .001 && x < best : x < now - .001 && x > best) best = x;
     }
   }
   if (!files.isEmpty()) { withHits(files, [=, this] { toTransient(dir, span); }); return; }

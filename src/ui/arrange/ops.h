@@ -134,6 +134,7 @@ Ids named(const json& p, const QString& filter);             // tracks with one 
 QStringList linked(const json& p, const QString& trackId, const char* param);  // the track plus its active group peers
 double srcAt(const json& take, double t, double len);  // source second heard t seconds into a clip of len seconds
 double heardAt(const json& take, double src, double len);  // the other way round
+std::vector<double> heardTimes(const json& project, const json& clip, double src, double len);  // every one of a looped event, which goes round the whole file
 std::set<std::string> hiddenTracks(const json& p);     // also those inside a hidden folder
 QString inputCode(const json& track);                  // "NONE", "MIDI_ALL", "midi:<port>", "hw:<first>:<count>" or "ch:<track>"
 QString midiPortName(const QString& id);

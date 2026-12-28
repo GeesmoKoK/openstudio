@@ -3423,6 +3423,145 @@ void testRound24(const QString& dir) {
   { QWidget host; auto* box = new QHBoxLayout(&host); box->setContentsMargins(0, 0, 0, 0); QWidget* bar = shell::createTransport(f.s, &host); box->addWidget(bar); const int full = bar->sizeHint().width(), least = bar->minimumSizeHint().width(); auto items = [&] { int n = 0; for (QLabel* x : bar->findChildren<QLabel*>()) n += x->isVisible() && x->text().startsWith("CPU"); return n; }; host.resize(full + 40, 60); host.show(); pump(40); CHECK(items() == 1); host.resize(least + 20, 60); pump(40); std::fprintf(stderr, "transport %d, at least %d\n", full, least); CHECK(least < full - 150 && bar->width() < full - 100 && items() == 0); host.resize(full + 40, 60); pump(40); CHECK(items() == 1); }
   if (const QString shots = qEnvironmentVariable("TRAM_SHOTS"); !shots.isEmpty()) { f.w.grab().save(shots + "/r24_mixer.png"); std::unique_ptr<QWidget> a(shell::createTransport(f.s, nullptr)); a->resize(1480, 60); a->grab().save(shots + "/r24_transport.png"); }
 }
+
+void testRound25(const QString& dir) {
+  where = "round 25";
+  Fix f; f.w.resize(1480, 900); f.w.show(); pump();
+  auto* canvas = f.w.findChild<arrange::Canvas*>(); CHECK(canvas);
+  auto q = [](const std::string& s) { return QString::fromStdString(s); };
+  auto track = [&](const std::string& t) -> const json& { const json* x = Doc::track(std::as_const(f.d->p()), t); CHECK(x); return *x; };
+  auto add = [&](const char* cmd, const char* name) {
+    QSet<QString> had; for (const json& t : f.d->p()["tracks"]) had.insert(jx::q(t, "id"));
+    f.run(cmd);
+    for (const json& t : f.d->p()["tracks"]) if (!had.contains(jx::q(t, "id"))) { const std::string id = t["id"]; f.d->edit("name", [&](json& p) { (*Doc::track(p, id))["name"] = name; }); return id; }
+    CHECK(false); return std::string(); };
+  auto put = [&](const std::string& t, std::vector<json> clips) { f.d->edit("put", [&](json& p) { Doc::track(p, t)->at("clips") = clips; }); };
+  auto note = [](double a, double len, const char* name, int lane = -1) { json c = ops::newMidiClip(a, len, name); if (lane >= 0) c["lane"] = lane; return c; };
+  auto points = [&](const std::string& t) { std::vector<double> out; const json& k = track(t); if (k.contains("automation")) for (const json& l : k["automation"]) if (jx::s(l, "target") == "volume") for (const json& p : l["points"]) out.push_back(ops::laneQ(l, jx::d(p, "time"), f.s->tm())); return out; };
+  auto ride = [&](const std::string& t, std::vector<double> pts) { f.d->edit("ride", [&](json& p) { json& l = *ops::autoLane(*Doc::track(p, t), "volume"); l["points"] = json::array(); for (double at : pts) ops::addPoint(l, ops::laneT(l, at, TimeMap(p)), .1 + at / 100); }); };
+  auto places = [&](const std::string& t, int lane) { std::vector<double> out; for (const json& c : track(t)["clips"]) if (jx::i(c, "lane", -1) == lane) { out.push_back(ops::q0(c, f.s->tm())); out.push_back(ops::q1(c, f.s->tm())); } std::sort(out.begin(), out.end()); return out; };
+  auto same = [&](const char* what, const std::vector<double>& a, const std::vector<double>& b) { bool ok = a.size() == b.size(); for (size_t i = 0; ok && i < a.size(); ++i) ok = std::abs(a[i] - b[i]) < 1e-3; if (!ok) { std::fprintf(stderr, "%s:", what); for (double x : a) std::fprintf(stderr, " %g", x); std::fputc('\n', stderr); } CHECK(ok); };
+  auto dialog = [&](const char* child) { QDialog* d = nullptr; for (QDialog* x : f.w.findChildren<QDialog*>()) if (x->isVisible() && x->findChild<QWidget*>(child)) d = x; CHECK(d); return d; };
+
+
+  using Two = std::pair<double, std::string>;
+  auto named = [&](const std::string& t, int lane) { std::vector<Two> out; for (const json& c : track(t)["clips"]) if (jx::i(c, "lane", -1) == lane) out.push_back({std::round(ops::q0(c, f.s->tm()) * 1000) / 1000, jx::s(c, "name")}); std::sort(out.begin(), out.end()); return out; };
+  auto is = [&](const char* what, const std::vector<Two>& a, const std::vector<Two>& b) { if (a == b) return; std::fprintf(stderr, "%s:", what); for (const auto& [x, n] : a) std::fprintf(stderr, " %s@%g", n.c_str(), x); std::fputc('\n', stderr); CHECK(false); };
+  const std::string keys = add("track.addInstrument", "Keys"), wave = add("track.addAudio", "Wave"); f.c->gridQn = 1; f.c->snap = true;
+  auto layered = [&](const std::string& t, std::vector<json> clips) { f.d->edit("lane", [&](json& p) { json& k = *Doc::track(p, t); k["lanes"] = json::array(); ops::addLayer(k, "Take 1"); jx::obj(k, "extra")["layersFollow"] = true; }); put(t, clips); };
+  auto three = [&] { layered(keys, {note(0, 4, "a"), note(4, 4, "b"), note(8, 4, "c"), note(0, 4, "ta", 0), note(4, 4, "tb", 0), note(8, 4, "tc", 0)}); };
+  auto id = [&](const std::string& t, const char* name) { for (const json& c : track(t)["clips"]) if (jx::s(c, "name") == name) return jx::q(c, "id"); CHECK(false); return QString(); };
+
+  auto& eng = f.c->engine->engine(); std::vector<float> l(512), r(512); float* out[2] = {l.data(), r.data()};
+  std::vector<float> right;
+  auto roll = [&](int n) { std::vector<float> got; right.clear(); for (int i = 0; i < n; ++i) { std::fill(l.begin(), l.end(), 0.f); std::fill(r.begin(), r.end(), 0.f); eng.processBlock(nullptr, 0, out, 2, 512); got.insert(got.end(), l.begin(), l.end()); right.insert(right.end(), r.begin(), r.end()); if (i % 40 == 39) pump(40); } return got; };
+  auto peak = [](const std::vector<float>& v) { float m = 0; for (float x : v) m = std::max(m, std::abs(x)); return double(m); };
+  auto play = [&](int n) { f.c->engine->flush(); f.s->setCursor(0); f.run("transport.play"); roll(20); auto v = roll(n), other = right; f.run("transport.stop"); roll(8); pump(60); right = other; return v; };
+  eng.setOfflineMode(true);
+
+  arrange::TrackList* list = f.w.findChild<arrange::TrackList*>(); CHECK(list && canvas);
+  auto wait = [&] { QElapsedTimer t; t.start(); do pump(30); while (f.s->busy() && t.elapsed() < 20000); pump(60); };
+  auto loop = [&] { const json& l = f.d->p()["loop"]; return std::vector<double>{jx::d(l, "start"), jx::d(l, "end")}; };
+  auto flat = [&](const char* id, double level) { writeAudio(dir + "/" + id + ".wav", 4, 48000, [=](double) { return level; }); f.d->edit("src", [&](json& p) { p["pool"]["sources"].push_back({{"id", id}, {"name", id}, {"path", (dir + "/" + id + ".wav").toStdString()}, {"sampleRate", 48000}, {"lengthFrames", 192000}, {"channels", 1}, {"durationSeconds", 4}}); }); };
+  flat("one", .4); flat("two", .2); flat("three", .1);
+  auto part = [&](const char* src, double a, double len, int lane = -1) { json c = ops::newAudioClip(src, a, len, src); if (lane >= 0) c["lane"] = lane; return c; };
+  auto stack = [&] { layered(wave, {part("one", 0, 2, 0), part("one", 2, 2, 0), part("two", 0, 4, 1), part("three", 0, 4, 2)}); f.d->edit("lanes", [&](json& p) { json& k = *Doc::track(p, wave); ops::addLayer(k, "Take 2"); ops::addLayer(k, "Take 3"); jx::obj(k, "extra")["layersOpen"] = true; }); };
+  auto layerY = [&](int n) { for (const auto& x : f.v->rows) if (x.kind == arrange::Row::Layer && x.track == wave && x.index == n) return double(x.y - f.s->y0 + x.h / 2); CHECK(false); return 0.; };
+  auto trackY = [&](const std::string& t) { for (const auto& x : f.v->rows) if (x.kind == arrange::Row::Track && x.track == t) return double(x.y - f.s->y0); CHECK(false); return 0.; };
+
+
+  auto onTrack = [&](const std::string& t) { std::vector<json> out; for (const json& c : track(t)["clips"]) if (jx::i(c, "lane", -1) < 0) out.push_back(c); return out; };
+
+
+  auto view = [&] { f.c->select({}, {}); f.s->clearRange(); f.s->globalId.clear(); f.s->pxQn = 40; f.s->scrollTo(0, 0); pump(); };
+  auto escape = [&](QWidget* w) { QKeyEvent k(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier); QApplication::sendEvent(w, &k); };
+
+
+  auto undos = [&] { return f.d->undoNames().size(); };
+  auto notes = [&]() -> json { return ops::midiOf(f.d->p(), *ops::activeTake(onTrack(keys)[0]))->at("notes"); };
+  auto send = [&](const std::string& t) -> const json& { return track(t)["sends"].at(0); };
+  auto levels = [&](const std::string& t) { json m; for (int i = 0; i < 4; ++i) { roll(20); m = json::parse(eng.pollEvents())["meters"][t]["peak"]; } return std::pair{m[0].get<double>(), m[1].get<double>()}; };
+
+
+  QStringList said; QObject::connect(f.s, &ArrangeState::message, [&](const QString& m) { said << m; });
+  auto lanes = [&]() -> arrange::GlobalLanes* { for (auto* g : f.w.findChildren<arrange::GlobalLanes*>()) if (g->accessibleName().startsWith("Ruler")) return g; CHECK(false); return nullptr; };
+  auto spot = [&](const char* key, double at) { return QPointF(f.s->x(at), lanes()->laneY(key) + 11); };
+  auto regions = [&] { std::vector<Two> out; for (const json& r : f.d->p()["regions"]) out.push_back({jx::d(r, "start"), jx::s(r, "name")}); std::sort(out.begin(), out.end()); return out; };
+  auto places2 = [&](const char* list) { std::vector<double> out; for (const json& e : f.d->p()[list]) out.push_back(jx::s(e, "timeBase", !std::strcmp(list, "markers") ? "TIME" : "BEATS") == "BEATS" ? jx::d(e, "position") : f.s->tm().qn(jx::d(e, "position"))); std::sort(out.begin(), out.end()); return out; };
+  auto answer = [&](const QString& text) { QTimer::singleShot(80, [text] { if (auto* d = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) { d->setTextValue(text); d->accept(); } }); };
+
+
+  auto section = [](const char* id, double a, double b) { return json{{"id", id}, {"name", id}, {"start", a}, {"end", b}, {"timeBase", "BEATS"}, {"kind", "SECTION"}}; };
+  auto speed = [&](json tempi) { f.d->edit("tempo", [&](json& p) { ops::editTempo(p, [&](json& t) { t["tempi"] = tempi; }); }); };
+  auto tempoAt = [&](double q) { return f.s->tm().bpm(q); };
+
+
+  auto press = [](QWidget* w, QPointF p) { QMouseEvent e(QEvent::MouseButtonPress, p, w->mapToGlobal(p), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(w, &e); };
+  auto move = [](QWidget* w, QPointF p) { QMouseEvent e(QEvent::MouseMove, p, w->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(w, &e); };
+  auto release = [](QWidget* w, QPointF p) { QMouseEvent e(QEvent::MouseButtonRelease, p, w->mapToGlobal(p), Qt::LeftButton, Qt::NoButton, Qt::NoModifier); QApplication::sendEvent(w, &e); };
+  auto fxOf = [&](const std::string& t) { return jx::s(track(t)["fx"]["slots"][0], "id"); };
+  auto window = [&]() -> QWidget* { QWidget* o = nullptr; for (QWidget* w : f.w.findChildren<QWidget*>("pluginEditor")) if (w->isVisible()) o = w; CHECK(o); return o; };
+  auto closeAll = [&] { for (QWidget* w : f.w.findChildren<QWidget*>("pluginEditor")) if (w->window() != &f.w) w->window()->close(); pump(60); };
+  auto drop = [&](QPointF at, const QString& file) { QMimeData m; m.setUrls({QUrl::fromLocalFile(file)}); QDragEnterEvent in(at.toPoint(), Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(window(), &in); CHECK(in.isAccepted()); QDropEvent e(at, Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(window(), &e); wait(); };
+  auto hit = [&](const std::string& t, int pitch) { f.d->edit("n", [&](json& p) { json c = ops::newMidiClip(0, 4, "hit"); Doc::track(p, t)->at("clips") = json::array({c}); ops::midiOf(p, *ops::activeTake(Doc::track(p, t)->at("clips")[0]))->at("notes") = json::array({json{{"id", "h"}, {"pitch", pitch}, {"velocity", 127}, {"startQn", .5}, {"lengthQn", 1.0}, {"channel", 0}}}); }); };
+
+  auto tune = [](double s, double len, int pitch) { return json{{"id", newId("nt")}, {"startQn", s}, {"lengthQn", len}, {"pitch", pitch}, {"velocity", 90}}; };
+  auto keyTrack = [&](const char* mode, bool arm) { f.d->edit("arm", [&](json& p) { json& t = *Doc::track(p, keys); t["recArm"] = arm; t["recMode"] = mode; t["input"] = {{"kind", "MIDI_ALL"}}; }); };
+  auto key = [&](int st, int n, int v = 90) { eng.command(json{{"op", "midiInput"}, {"status", st}, {"d1", n}, {"d2", v}}.dump()); roll(4); };
+  auto quiet = [&] { roll(200); return peak(roll(20)) < .01; };
+  auto halt = [&] { f.run("transport.stop"); roll(200); pump(60); };
+  auto lone = [&](double len) { json c = note(0, 32, "long"); c["takes"][0]["source"]["midi"]["notes"].push_back(tune(0, len, 60)); return c; };
+  auto from = [&](double at) { f.c->engine->flush(); f.s->setCursor(at); f.run("transport.play"); return peak(roll(60)); };
+  f.d->edit("synth", [&](json& p) { mix::setInstrument(p, keys, "sonora.synth", "Synth"); });
+  auto cc = [](double at, int v, int n = 64) { return json{{"id", "e" + std::to_string(at) + std::to_string(v)}, {"kind", "CC"}, {"positionQn", at}, {"channel", 0}, {"data1", n}, {"value", v}}; };
+  auto pedal = [&](double len, double up) { json c = lone(1); c["length"] = len; json& e = c["takes"][0]["source"]["midi"]["events"]; e = json::array(); e.push_back(cc(.5, 127)); e.push_back(cc(up, 0)); return c; };
+  auto silent = [&] { roll(300); return peak(roll(20)) < .005; };
+  auto recorded = [&] { roll(20); QElapsedTimer w; w.start(); while (w.elapsed() < 900) pump(30); std::vector<json> got; for (const json& c : track(keys)["clips"]) for (const json& x : c["takes"]) if (const json* m = ops::midiOf(f.d->p(), x)) got.push_back(*m); return got; };
+  auto feet = [](const json& m) { int n = 0; for (const json& e : m["events"]) n += jx::i(e, "data1") == 64 && jx::i(e, "value") >= 64; return n; };
+  where = "round 25, D1";  // another channel while a key and the pedal are down
+  { auto channel = [&](int c) { f.d->edit("ch", [&](json& p) { (*Doc::track(p, keys))["input"]["midiChannel"] = c; }); f.c->engine->flush(); };
+    for (const auto& [a, b, on] : {std::tuple{2, 3, 1}, {0, 1, 4}, {4, 5, 3}}) { keyTrack("MIDI_NEW", true); channel(a); key(0xB0 | on, 64, 127); key(0x90 | on, 60); CHECK(peak(roll(20)) > .01); channel(b); key(0x80 | on, 60, 0); key(0xB0 | on, 64, 0); const bool ok = silent(); if (!ok) std::fprintf(stderr, "channel %d to %d hangs\n", a, b); CHECK(ok); halt(); }
+    keyTrack("MIDI_NEW", false); f.c->engine->flush(); }
+  where = "round 25, D6";  // monitored, armed on the way for the first time
+  { auto mon = [&](const char* m) { f.d->edit("mon", [&](json& p) { (*Doc::track(p, keys))["monitor"] = m; }); f.c->engine->flush(); }; const std::string other = add("track.addAudio", "Other"); (void)other; mon("ON"); put(keys, {}); f.d->edit("arm", [&](json& p) { (*Doc::track(p, wave))["recArm"] = true; }); f.c->engine->flush(); f.s->setCursor(0); f.run("transport.record"); if (!f.s->playing) f.run("transport.play"); roll(40); key(0xB0, 64, 127); key(0x90, 60); roll(40); keyTrack("MIDI_NEW", true); f.c->engine->flush(); roll(40); key(0x90, 72); roll(20); key(0x80, 72, 0); key(0x80, 60, 0); key(0xB0, 64, 0); roll(20); f.run("transport.stop");
+    const auto got = recorded(); CHECK(got.size() == 1); std::set<int> heard; for (const json& n : got[0]["notes"]) heard.insert(jx::i(n, "pitch")); CHECK((heard == std::set<int>{60, 72})); CHECK(feet(got[0]) == 1); mon("AUTO"); keyTrack("MIDI_NEW", false); f.d->edit("arm", [&](json& p) { (*Doc::track(p, wave))["recArm"] = false; }); put(keys, {}); put(wave, {}); halt(); }
+  where = "round 25, D4";  // a short event inside a long one
+  { json p = f.d->p(); const TimeMap m(p); auto three3 = [&] { Doc::track(p, wave)->at("clips") = json::array({part("one", 0, 3), part("two", 1, .5), part("three", 2.5, 1.5)}); (*Doc::track(p, wave))["clips"][0]["fadeOut"] = {{"length", 1.0}, {"shape", "LINEAR"}}; }; auto clip = [&](int n) -> const json& { return Doc::track(p, wave)->at("clips")[size_t(n)]; };
+    three3(); const json inner = clip(1); CHECK(ops::crossfadeRange(p, {q(wave)}, m.qn(2.6), m.qn(2.9), m) == 1); CHECK(std::abs(jx::d(clip(0)["fadeOut"], "length") - .3) < 1e-3 && std::abs(jx::d(clip(2)["fadeIn"], "length") - .3) < 1e-3 && clip(1) == inner);
+    three3(); const json long1 = clip(0), within = clip(1); CHECK(ops::crossfade(p, {jx::q(clip(0), "id"), jx::q(clip(1), "id")}, .01, m) == 0 && clip(0) == long1); CHECK(ops::crossfade(p, {jx::q(clip(0), "id"), jx::q(clip(1), "id"), jx::q(clip(2), "id")}, .01, m) == 1 && std::abs(jx::d(clip(2)["fadeIn"], "length") - .01) < 1e-6 && clip(1) == within); }
+  where = "round 25, D5";  // pitched and backwards
+  { writeAudio(dir + "/sweep.wav", 4, 48000, [](double s) { return s < 1 ? .5 * std::sin(6.283185307 * 440 * s) : 0.; }); f.d->edit("src", [&](json& p) { p["pool"]["sources"].push_back({{"id", "sweep"}, {"name", "sweep"}, {"path", (dir + "/sweep.wav").toStdString()}, {"sampleRate", 48000}, {"lengthFrames", 192000}, {"channels", 1}, {"durationSeconds", 4}}); });
+    auto sound = [&](double semis, double rate, const char* algo) { json c = part("sweep", 0, 2 / rate); c["takes"][0]["reverse"] = true; c["takes"][0]["pitchSemis"] = semis; c["takes"][0]["playRate"] = rate; f.d->edit("algo", [&](json& p) { jx::obj(*Doc::track(p, wave), "extra")["stretchAlgo"] = algo; }); put(wave, {c}); f.c->engine->flush(); f.s->setCursor(0); f.run("transport.play"); auto v = roll(int(2 / rate * 48000 / 512) - 4); f.run("transport.stop"); roll(8); pump(40); return v; };
+    auto tone = [](const std::vector<float>& v, double a, double b) { int n = 0; for (size_t k = size_t(a * 48000); k < size_t(b * 48000); ++k) n += v[k - 1] < 0 && v[k] >= 0; return n / (b - a); };
+    auto up = sound(12, 1, "DEFAULT"), as = sound(0, 1, "DEFAULT"), slow = sound(0, .5, "DEFAULT"), tape = sound(0, .5, "REPITCH"), solo = sound(12, 1, "sonora.wsola"); std::fprintf(stderr, "backwards: %g Hz, +12 %g, solo %g, half speed %g, tape %g\n", tone(as, 1.2, 1.8), tone(up, 1.2, 1.8), tone(solo, 1.2, 1.8), tone(slow, 2.4, 3.6), tone(tape, 2.4, 3.6));
+    CHECK(std::abs(tone(as, 1.2, 1.8) - 440) < 6 && std::abs(tone(up, 1.2, 1.8) - 880) < 20 && std::abs(tone(solo, 1.2, 1.8) - 880) < 30 && std::abs(tone(slow, 2.4, 3.6) - 440) < 12 && std::abs(tone(tape, 2.4, 3.6) - 220) < 6); auto start = [](const std::vector<float>& v) { for (size_t k = 0; k < v.size(); ++k) if (std::abs(v[k]) > .1) return double(k) / 48000; return -1.; }; std::fprintf(stderr, "starts at %g, +12 %g, half %g\n", start(as), start(up), start(slow)); CHECK(std::abs(start(as) - 1) < .02 && std::abs(start(up) - 1) < .04 && std::abs(start(slow) - 2) < .06);
+    f.c->select({q(wave)}, {jx::q(track(wave)["clips"][0], "id")}); pump(100); auto pitch = [&] { QDoubleSpinBox* b = nullptr; for (auto* x : f.w.findChildren<QDoubleSpinBox*>()) if (x->accessibleName() == "Pitch" && x->isVisible()) b = x; return b; }; if (!pitch()) { f.run("view.inspector"); pump(100); } CHECK(pitch() && pitch()->isEnabled()); f.d->edit("algo", [&](json& p) { jx::obj(*Doc::track(p, wave), "extra")["stretchAlgo"] = "REPITCH"; }); pump(60); CHECK(!pitch()->isEnabled() && !pitch()->toolTip().isEmpty()); f.d->edit("algo", [&](json& p) { jx::obj(*Doc::track(p, wave), "extra").erase("stretchAlgo"); }); pump(60); CHECK(pitch()->isEnabled()); }
+  where = "round 25, D3";  // the groove of a loop
+  { writeAudio(dir + "/beat.wav", 1, 48000, [](double s) { double x = 0; for (int k = 0; k < 4; ++k) { const double u = s - k * .25 - (k % 2 ? .04 : .005); if (u >= 0 && u < .1) x += .8 * std::exp(-u * 60) * std::sin(6.283185307 * 900 * u); } return x; }); f.d->edit("src", [&](json& p) { p["pool"]["sources"].push_back({{"id", "beat"}, {"name", "beat"}, {"path", (dir + "/beat.wav").toStdString()}, {"sampleRate", 48000}, {"lengthFrames", 48000}, {"channels", 1}, {"durationSeconds", 1}}); });
+    json c = part("beat", 0, 4); c["loopSource"] = true; put(wave, {c}); f.c->gridQn = .5; f.c->select({}, {jx::q(track(wave)["clips"][0], "id")}); f.run("groove.take"); wait(); const json* g = ops::groove(f.d->p()); CHECK(g); int late = 0; for (const json& x : (*g)["steps"]) late += jx::d(x, "offsetQn") > .05; std::fprintf(stderr, "steps %zu, late %d\n", (*g)["steps"].size(), late); CHECK((*g)["steps"].size() == 16 && late == 8); f.s->setGroove(""); }
+  where = "round 25, D2";  // a small screen
+  { f.w.resize(1280, 760); pump(60); std::fprintf(stderr, "window %d, at least %d\n", f.w.width(), f.w.minimumSizeHint().width()); CHECK(f.w.width() == 1280 && f.w.minimumSizeHint().width() < 1250); f.w.resize(1480, 900); pump(60); }
+  where = "round 25, F73";
+  { ride(wave, {1, 2, 3}); f.d->edit("pan", [&](json& p) { json& l = *ops::autoLane(*Doc::track(p, wave), "pan"); ops::addPoint(l, 0, .2); }); ride(keys, {1, 2}); f.c->select({q(wave)}, {}); const auto steps = undos(); f.run("track.clearAutomation"); CHECK(undos() == steps + 1 && points(wave).empty() && points(keys).size() == 2); for (const json& l : track(wave)["automation"]) CHECK(l["points"].empty()); said.clear(); f.run("track.clearAutomation"); CHECK(undos() == steps + 1 && said.size() == 1); f.run("edit.undo"); CHECK(points(wave).size() == 3); }
+  where = "round 25, F75";
+  { f.d->edit("marks", [&](json& p) { p["regions"] = json::array(); p["markers"] = json::array(); for (const auto& [at, n] : {std::pair{4., "Verse"}, {0., "Intro"}, {6., "Chorus"}}) p["markers"].push_back({{"id", newId("mk")}, {"name", n}, {"position", at}, {"timeBase", "BEATS"}}); }); const double end = arrange::projectEnd(f.d->p(), f.s->tm()); const auto steps = undos(); f.run("section.fromMarkers"); CHECK(undos() == steps + 1); is("sections", regions(), {{0, "Intro"}, {4, "Verse"}, {6, "Chorus"}}); for (const json& r : f.d->p()["regions"]) if (jx::s(r, "name") == "Chorus") CHECK(std::abs(jx::d(r, "end") - end) < 1e-6); else if (jx::s(r, "name") == "Verse") CHECK(jx::d(r, "end") == 6); said.clear(); f.run("section.fromMarkers"); CHECK(undos() == steps + 1 && said.size() == 1);
+    f.d->edit("one", [&](json& p) { p["regions"].erase(1); }); f.run("section.fromMarkers"); CHECK(regions().size() == 3); }
+  where = "round 25, U73";  // the click on Main
+  { f.run("view.mixer"); pump(150); if (!f.w.findChild<QToolButton*>("click") || !f.w.findChild<QToolButton*>("click")->isVisible()) { f.run("view.mixer"); pump(150); } auto* b = f.w.findChild<QToolButton*>("click"); auto* s = f.w.findChild<QSlider*>("clickLevel"); CHECK(b && s && b->isVisible()); auto t = [&]() -> json { return jx::at(std::as_const(f.d->p()), "transport"); }; const bool was = jx::b(t(), "metronome"); b->click(); pump(40); CHECK(jx::b(t(), "metronome") == !was && b->isChecked() == !was); f.run("transport.metronome"); pump(60); CHECK(b->isChecked() == was);
+    CHECK(s->value() == 0); s->setValue(-20); CHECK(std::abs(jx::d(t(), "clickAccentGain") - .1) < 1e-3 && std::abs(jx::d(t(), "clickGain") - .05) < 1e-3); s->setValue(-40); s->setValue(0); CHECK(std::abs(jx::d(t(), "clickAccentGain") - 1) < 1e-3 && std::abs(jx::d(t(), "clickGain") - .5) < 1e-3); f.d->edit("g", [&](json& p) { p["transport"]["clickAccentGain"] = .5; }); pump(80); CHECK(s->value() == -6); }
+  where = "round 25, tools";  // Main stays in sight
+  { auto* bar = f.w.findChild<QWidget*>("tools"); auto* main = f.w.findChild<QWidget*>("strip.master"); CHECK(bar && main); auto seen = [&] { return main->visibleRegion().boundingRect().width() == main->width(); }; const int least = bar->minimumSizeHint().width(); for (int w : {1700, 1480, 1280, 1700}) { f.w.resize(w, 900); pump(80); int text = 0; for (auto* b : bar->findChildren<QToolButton*>()) text += b->toolButtonStyle() == Qt::ToolButtonTextBesideIcon && !b->icon().isNull() && !b->text().isEmpty(); std::fprintf(stderr, "at %d: tools %d (at least %d), %d with text, main %s\n", w, bar->width(), bar->minimumSizeHint().width(), text, seen() ? "seen" : "cut"); CHECK(seen() && std::abs(bar->minimumSizeHint().width() - least) < 40); if (w == 1700) CHECK(text >= 4); } f.w.resize(1480, 900); pump(60); }
+  where = "round 25, U74";  // the large panner
+  { auto strip = [&](const std::string& t) { QWidget* w = nullptr; for (QWidget* x : f.w.findChildren<QWidget*>(q("strip." + t))) if (x->isVisible()) w = x; CHECK(w); return w; }; auto* pan = strip(wave)->findChild<QWidget*>("pan"); CHECK(pan); auto twice = [&] { QMouseEvent e(QEvent::MouseButtonDblClick, QPointF(20, 8), pan->mapToGlobal(QPointF(20, 8)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(pan, &e); pump(60); }; twice(); QPointer<QWidget> big = f.w.findChild<QWidget*>("finePan"); CHECK(big && big->isVisible()); auto* n = big->findChild<QDoubleSpinBox*>("pan"); CHECK(n); n->setValue(-33.3); CHECK(std::abs(jx::d(track(wave), "pan") + .333) < 1e-6); f.d->edit("p", [&](json& p) { (*Doc::track(p, wave))["pan"] = .25; }); pump(40); CHECK(big && std::abs(n->value() - 25) < 1e-6); if (const QString shots = qEnvironmentVariable("TRAM_SHOTS"); !shots.isEmpty()) big->grab().save(shots + "/r25_pan.png"); big->close(); pump(60); CHECK(!big);
+    QMouseEvent c(QEvent::MouseButtonPress, QPointF(20, 8), pan->mapToGlobal(QPointF(20, 8)), Qt::LeftButton, Qt::LeftButton, Qt::ControlModifier); QApplication::sendEvent(pan, &c); CHECK(jx::d(track(wave), "pan") == 0); f.d->edit("p", [&](json& p) { (*Doc::track(p, wave))["panMode"] = "DUAL"; }); pump(60); pan = strip(wave)->findChild<QWidget*>("pan"); twice(); big = f.w.findChild<QWidget*>("finePan"); CHECK(big && big->findChild<QDoubleSpinBox*>("panR")); big->findChild<QDoubleSpinBox*>("panR")->setValue(40); CHECK(std::abs(jx::d(track(wave), "panR") - .4) < 1e-6); big->close(); pump(60); }
+  where = "round 25, U75";  // the instruments of the session
+  { const std::string idle = add("track.addInstrument", "Idle"); f.d->edit("i", [&](json& p) { mix::setInstrument(p, idle, "sonora.piano", "Piano"); (*Doc::track(p, idle))["recArm"] = false; }); put(keys, {note(0, 4, "a")}); auto open = [&] { f.run("mixer.instruments"); pump(40); QMenu* m = nullptr; for (auto* x : f.w.findChildren<QMenu*>("instrumentMenu")) if (x->isVisible()) m = x; CHECK(m); return m; }; QMenu* m = open(); QStringList l; for (QAction* a : m->actions()) if (a->menu()) l << a->text(); std::fprintf(stderr, "%s\n", qPrintable(l.join(" | "))); CHECK(l.size() == 2 && l[0].contains("Keys") && !l[0].contains("unused") && l[1].contains("Idle") && l[1].contains("unused")); auto act = [&](QMenu* in, const char* t) { for (QAction* a : in->actions()) if (a->text().startsWith(t)) return a; CHECK(false); return (QAction*)nullptr; };
+    act(m->actions()[0]->menu(), "Bypass")->trigger(); CHECK(jx::b(track(keys)["fx"]["slots"][0], "bypass")); act(m, "Remove unused")->trigger(); CHECK(mix::instrumentOf(track(idle)).empty() && !mix::instrumentOf(track(keys)).empty()); m->close(); pump(40); m = open(); CHECK(!act(m, "Remove unused")->isEnabled()); m->close(); pump(40); }
+  if (const QString shots = qEnvironmentVariable("TRAM_SHOTS"); !shots.isEmpty()) { f.w.grab().save(shots + "/r25_mixer.png"); f.w.resize(1280, 760); pump(80); f.w.grab().save(shots + "/r25_small.png"); }
+  where = "round 25, F74";  // what a start opens
+  { QSettings st; const auto start = st.value("start"), page = st.value("startPage"), recent = st.value("recent"); const QString file = dir + "/yesterday.tram"; QString e; CHECK(f.w.session()->save(file, &e)); auto shown = [&](const char* how, const QStringList& files) { st.setValue("start", how); st.setValue("recent", files); shell::MainWindow w({true}); w.begin(); const auto* s = w.findChild<QStackedWidget*>(); CHECK(s); return std::pair{s->currentIndex(), w.session()->path}; };
+    CHECK((shown("last", {file}) == std::pair{1, file})); CHECK(shown("last", {dir + "/gone.tram"}).first == 0); CHECK(shown("last", {}).first == 0); CHECK((shown("none", {file}) == std::pair{1, QString()})); CHECK((shown("page", {file}) == std::pair{0, QString()})); for (const auto& [k, v] : {std::pair{"start", start}, {"startPage", page}, {"recent", recent}}) if (v.isValid()) st.setValue(k, v); else st.remove(k); }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -3435,7 +3574,7 @@ int main(int argc, char** argv) {
     {"timemap", [](auto&) { testTimeMap(); }}, {"ops", [](auto&) { testOps(); }}, {"window", testWindow}, {"formats", testFormats}, {"panels", [](auto&) { testPanels(); }},
     {"listen", testListen}, {"round2", testRound2}, {"round3", testRound3}, {"tools", testSmallTools}, {"round4", testRound4}, {"control", testControl}, {"encoders", testEncoders},
     {"templates", [](auto&) { testTemplates(); }}, {"recovery", [&](auto&) { testRecovery(argv[0]); }}, {"round5", testRound5}, {"round6", testRound6}, {"round7", testRound7},
-    {"round8", testRound8}, {"round9", testRound9}, {"round10", testRound10}, {"round11", testRound11}, {"round12", testRound12}, {"round13", testRound13}, {"round14", testRound14}, {"round15", testRound15}, {"round16", testRound16}, {"round17", testRound17}, {"round18", testRound18}, {"round19", testRound19}, {"round20", testRound20}, {"round21", testRound21}, {"round22", testRound22}, {"round23", testRound23}, {"round24", testRound24}};
+    {"round8", testRound8}, {"round9", testRound9}, {"round10", testRound10}, {"round11", testRound11}, {"round12", testRound12}, {"round13", testRound13}, {"round14", testRound14}, {"round15", testRound15}, {"round16", testRound16}, {"round17", testRound17}, {"round18", testRound18}, {"round19", testRound19}, {"round20", testRound20}, {"round21", testRound21}, {"round22", testRound22}, {"round23", testRound23}, {"round24", testRound24}, {"round25", testRound25}};
   const std::string part = argc > 1 ? argv[1] : "";
   QApplication::setApplicationName("arrange_test_" + QString::fromStdString(part == "--crash" ? "recovery" : part));
   QApplication::setStyle("Fusion");

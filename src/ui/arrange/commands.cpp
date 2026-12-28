@@ -2,6 +2,7 @@
 #include <QSettings>
 #include <QInputDialog>
 #include <QColorDialog>
+#include "view.h"
 #include "ui/mixer/mixer_ops.h"
 #include "ui/mixer/plugin_editor.h"
 #include <QApplication>
@@ -717,6 +718,12 @@ void registerArrangeCommands(ArrangeState* s) {
     for (const json& l : jx::arr(*f, "automation")) any |= jx::b(l, "visible");
     R->eachTrack(QObject::tr("Show automation"), [&](json& t) { if (jx::arr(t, "automation").empty()) ops::autoLane(t, "volume"); for (json& l : t["automation"]) l["visible"] = !any; });
   });
+  r.add("track.clearAutomation", "Track", T("Remove all automation"), "", [=] {
+    bool any = false;
+    for (const QString& id : c->tracks) if (const json* t = Doc::track(d->p(), id.toStdString())) for (const json& l : jx::arr(*t, "automation")) any |= !jx::arr(l, "points").empty();
+    if (!any) { emit s->message(QObject::tr("The selected tracks have no automation")); return; }
+    R->eachTrack(QObject::tr("Remove all automation"), [](json& t) { for (json& l : jx::arr(t, "automation")) l["points"] = json::array(); });
+  });
   r.add("track.showLayers", "Track", T("Show layers"), "L", [=] {
     const json* f = Doc::track(d->p(), R->track());
     if (!f) return;
@@ -782,6 +789,24 @@ void registerArrangeCommands(ArrangeState* s) {
     double a = s->range.a, b = s->range.b;
     if (!s->range.valid()) { a = s->tm().barQn(s->tm().bar(R->at())); b = s->tm().barQn(s->tm().bar(a) + 8); }
     d->edit(QObject::tr("Add section"), [&](json& p) { json& k = jx::arr(p, "regions"); k.push_back({{"id", newId("reg")}, {"name", "Section " + std::to_string(k.size() + 1)}, {"start", a}, {"end", b}, {"timeBase", "BEATS"}, {"kind", "SECTION"}}); });
+    s->globals["arranger"] = true;
+    emit s->flagsChanged();
+  });
+  r.add("section.fromMarkers", "Marker", T("Sections from the markers"), "", [=] {
+    const TimeMap& m = s->tm();
+    std::vector<std::pair<double, std::string>> at;
+    for (const json& k : jx::arr(d->p(), "markers")) at.emplace_back(markerQ(k, m), jx::s(k, "name"));
+    std::sort(at.begin(), at.end());
+    std::vector<std::pair<double, double>> there;  // these stay as they are
+    for (const json& k : jx::arr(d->p(), "regions")) if (jx::s(k, "kind") == "SECTION") { const bool q = jx::s(k, "timeBase", "TIME") == "BEATS"; there.emplace_back(q ? jx::d(k, "start") : m.qn(jx::d(k, "start")), q ? jx::d(k, "end") : m.qn(jx::d(k, "end"))); }
+    json made = json::array();
+    for (size_t i = 0; i < at.size(); ++i) {
+      const double a = at[i].first, b = i + 1 < at.size() ? at[i + 1].first : arrange::projectEnd(d->p(), m);
+      if (b - a < 1e-3 || std::any_of(there.begin(), there.end(), [&](const auto& x) { return x.first < b - 1e-6 && x.second > a + 1e-6; })) continue;
+      made.push_back({{"id", newId("reg")}, {"name", at[i].second}, {"start", a}, {"end", b}, {"timeBase", "BEATS"}, {"kind", "SECTION"}});
+    }
+    if (made.empty()) { emit s->message(at.empty() ? QObject::tr("There are no markers") : QObject::tr("There is no room between the markers for a new section")); return; }
+    d->edit(QObject::tr("Sections from the markers"), [&](json& p) { for (json& k : made) jx::arr(p, "regions").push_back(k); });
     s->globals["arranger"] = true;
     emit s->flagsChanged();
   });

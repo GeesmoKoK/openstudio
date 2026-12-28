@@ -63,7 +63,7 @@ QLabel* small(const QString& t) { auto* l = new QLabel(t); l->setObjectName("dim
 class Meter : public QWidget {  // peaks are held as the console is told to
  public:
   explicit Meter(ArrangeState* s) : s_(s) {
-    setFixedSize(168, 22);
+    setFixedHeight(22); setMinimumWidth(90); setMaximumWidth(168);
     setAccessibleName(QObject::tr("Main output level"));
     setToolTip(QObject::tr("Main output. Click to clear the clip light and the peaks"));
     connect(s, &ArrangeState::ticked, this, [this] {
@@ -78,6 +78,8 @@ class Meter : public QWidget {  // peaks are held as the console is told to
       update();
     });
   }
+  QSize sizeHint() const override { return {168, 22}; }
+
  protected:
   void mousePressEvent(QMouseEvent*) override { clip_ = false; hold_[0] = hold_[1] = 0; update(); }
   void paintEvent(QPaintEvent*) override {

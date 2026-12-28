@@ -217,6 +217,17 @@ std::string instrumentOf(const json& t) {
   for (const auto& x : ja(jo(t, "fx"), "slots")) if (const auto* d = sonora::ProcessorRegistry::find(js(x, "pluginId")); jv(jo(x, "extra"), "instrument", false) || (d && d->isInstrument)) return js(x, "id");
   return {};
 }
+bool played(const json& p, const json& t) {
+  if (!ja(t, "clips").empty() || jv(t, "recArm", false) || js(t, "monitor", "AUTO") == "ON" || js(jo(t, "input"), "kind") == "TRACK") return true;
+  for (const auto& o : ja(p, "tracks")) if (js(jo(o, "output"), "targetTrackId") == js(t, "id")) return true;
+  return false;
+}
+int removeUnusedInstruments(json& p) {
+  std::vector<std::pair<std::string, std::string>> out;
+  for (const auto& t : ja(p, "tracks")) if (const std::string fx = instrumentOf(t); !fx.empty() && !played(p, t)) out.emplace_back(js(t, "id"), fx);
+  for (const auto& [t, fx] : out) removeInsert(p, t, fx);
+  return int(out.size());
+}
 void setInstrument(json& p, const std::string& track, const std::string& pluginId, const std::string& name) {
   if (const std::string old = instrumentOf(need(p, track)); old.empty()) addInsert(p, track, pluginId, name, true); else replaceInsert(p, track, old, pluginId, name);
 }

@@ -483,6 +483,20 @@ static void openEdge(json& c, bool right, double sec, const TimeMap& m) {
     if (right ? x < edge && y >= edge - 2e-3 && y < to : x <= edge + 2e-3 && y > edge && x > to) setBounds(k, flat.qn(right ? x : to), flat.qn(right ? to : y), flat);
   }
 }
+// Each event with the earlier one that reaches furthest into it; one that lies wholly within another has no seam.
+static std::vector<std::pair<json*, json*>> seams(std::vector<json*> v, const TimeMap& m) {
+  std::sort(v.begin(), v.end(), [&](json* a, json* b) { return q0(*a, m) < q0(*b, m); });
+  std::vector<std::pair<json*, json*>> s;
+  json* far = nullptr;
+  double end = 0;
+  for (json* c : v) {
+    const double e = secStart(*c, m) + secLen(*c, m);
+    if (far && end > e + 2e-3) continue;
+    if (far) s.emplace_back(far, c);
+    far = c; end = e;
+  }
+  return s;
+}
 int crossfadeRange(json& p, const Ids& tracks, double qa, double qb, const TimeMap& m) {
   const double ra = m.sec(qa), rb = m.sec(qb);
   auto spare = [&](const json& c, bool before) {  // seconds of recording beyond an edge
@@ -498,11 +512,10 @@ int crossfadeRange(json& p, const Ids& tracks, double qa, double qb, const TimeM
     std::map<int, std::vector<json*>> lanes;
     for (json& c : jx::arr(t, "clips")) if (!isMidi(c)) lanes[jx::i(c, "lane", -1)].push_back(&c);
     for (auto& [lane, v] : lanes) {
-      std::sort(v.begin(), v.end(), [&](json* a, json* b) { return q0(*a, m) < q0(*b, m); });
-      for (size_t i = 1; i < v.size(); ++i) {
-        json &a = *v[i - 1], &b = *v[i];
+      for (const auto& [x, y] : seams(v, m)) {
+        json &a = *x, &b = *y;
         const double sa = secStart(a, m), ea = sa + secLen(a, m), sb = secStart(b, m), eb = sb + secLen(b, m);
-        if (jx::b(a, "locked") || jx::b(b, "locked") || sb - ea > 2e-3 || sb > rb || ea < ra || ea > eb + 2e-3) continue;  // one that goes on past the next has no seam with it
+        if (jx::b(a, "locked") || jx::b(b, "locked") || sb - ea > 2e-3 || sb > rb || ea < ra) continue;
         const double from = std::max({ra, sb - spare(b, true), sa + .005}), to = std::min({rb, ea + spare(a, false), eb - .005});
         if (to - from < 1e-3) continue;
         openEdge(a, true, to - ea, m);
@@ -520,12 +533,10 @@ int crossfadeRange(json& p, const Ids& tracks, double qa, double qb, const TimeM
 int crossfade(json& p, const Ids& ids, double seconds, const TimeMap& m) {
   int n = 0;
   for (json& t : jx::arr(p, "tracks")) {
-    std::vector<json*> v;
-    for (json& c : jx::arr(t, "clips")) if (ids.contains(jx::q(c, "id")) && !isMidi(c)) v.push_back(&c);
-    std::sort(v.begin(), v.end(), [&](json* a, json* b) { return q0(*a, m) < q0(*b, m); });
-    for (size_t i = 1; i < v.size(); ++i) {
-      json &a = *v[i - 1], &b = *v[i];
-      if (jx::i(a, "lane", -1) != jx::i(b, "lane", -1)) continue;
+    std::map<int, std::vector<json*>> lanes;
+    for (json& c : jx::arr(t, "clips")) if (ids.contains(jx::q(c, "id")) && !isMidi(c)) lanes[jx::i(c, "lane", -1)].push_back(&c);
+    for (const auto& [lane, v] : lanes) for (const auto& [x, y] : seams(v, m)) {
+      json &a = *x, &b = *y;
       const double ea = secStart(a, m) + secLen(a, m), sb = secStart(b, m);
       if (sb - ea > 2e-3) continue;
       if (ea - sb < 2e-3) {  // touching: open an overlap centred on the seam, as far as the material allows
@@ -1722,6 +1733,16 @@ double srcAt(const json& take, double t, double len) {
     s0 = s1; d0 = d1;
   }
   return s0 + (t - d0) * rate;
+}
+std::vector<double> heardTimes(const json& p, const json& c, double src, double len) {
+  const json& k = *activeTake(c);
+  const double rate = std::max(1e-3, jx::d(k, "playRate", 1)), turn = jx::b(c, "loopSource") ? sourceSeconds(p, c) / rate : 0;
+  std::vector<double> at;
+  if (turn <= 1e-3) { if (const double u = heardAt(k, src, len); u >= 0 && u < len) at.push_back(u); return at; }
+  double u = (src - jx::d(k, "startOffset")) / rate;
+  if (jx::b(k, "reverse")) u = len - u;
+  for (u -= std::floor(u / turn) * turn; u < len; u += turn) at.push_back(u);
+  return at;
 }
 double heardAt(const json& take, double src, double len) {
   const double rate = std::max(1e-3, jx::d(take, "playRate", 1)), off = jx::d(take, "startOffset");

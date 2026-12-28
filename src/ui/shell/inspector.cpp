@@ -386,6 +386,14 @@ class Inspector : public QScrollArea {
         combo(f, tr("Shape"), shapes, [=] { return jx::q(jx::at(cur(), key), "shape", "LINEAR"); }, [=, this](const QString& d) { editClips(tr("Fade shape"), [&](json& k) { jx::obj(k, key)["shape"] = d.toStdString(); }); });
       }
       number(f, tr("Pitch"), -24, 24, 2, 1, " st", [=] { return jx::d(take(), "pitchSemis"); }, [this](double d) { editClips(tr("Pitch"), [&](json& k) { if (json* t = ops::activeTake(k)) (*t)["pitchSemis"] = d; }); });
+      auto tape = [=, this] {  // there the pitch is that of the speed
+        const QString own = jx::q(take(), "stretchAlgo", "DEFAULT");
+        if (own != "DEFAULT") return own == "REPITCH";
+        for (const json& t : jx::arr(p(), "tracks")) for (const json& k : jx::arr(t, "clips")) if (jx::s(k, "id") == jx::s(cur(), "id")) return jx::s(jx::at(t, "extra"), "stretchAlgo") == "REPITCH";
+        return false;
+      };
+      if (auto* b = qobject_cast<QDoubleSpinBox*>(f->itemAt(f->rowCount() - 1, QFormLayout::FieldRole)->widget()))
+        refresh_.push_back([=] { const bool on = !tape(); b->setEnabled(on); b->setToolTip(on ? QString() : tr("On a track that stretches like tape the pitch follows the speed")); });
       number(f, tr("Speed"), 10, 1000, 1, 1, " %", [=] { return jx::d(take(), "playRate", 1) * 100; }, [this](double d) { editClips(tr("Speed"), [&](json& k) { json* t = ops::activeTake(k); if (!t) return; const double was = jx::d(*t, "playRate", 1), l = ops::secLen(k, s_->tm()) * was / (d / 100); ops::stretch(k, s_->tm().qn(ops::secStart(k, s_->tm()) + l), s_->tm()); }); });
       if (!part) number(f, tr("File tempo"), 0, 400, 2, 1, " bpm", [=, this] { const json* x = s_->source(jx::s(jx::at(take(), "source"), "mediaId")); return x ? jx::d(*x, "bpm") : 0.0; }, [=, this](double d) {
         const std::string media = jx::s(jx::at(take(), "source"), "mediaId");

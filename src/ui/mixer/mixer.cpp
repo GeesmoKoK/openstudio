@@ -2,6 +2,10 @@
 #include "ui/arrange/ops.h"
 #include "mixer.h"
 
+#include <QFrame>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QSlider>
 #include <QListWidget>
 #include <QElapsedTimer>
 #include <QTimer>
@@ -129,12 +133,33 @@ class Rack : public QWidget {
 };
 
 // Pan field. Upper half: pan (left handle in Dual). Lower half: width, or the right handle in Dual.
+// The tools of the console. Where they do not fit, those with an icon do without their text: else Main would be pushed out of sight.
+class Tools : public QWidget {
+ public:
+  using QWidget::QWidget;
+  std::vector<QToolButton*> shrink;
+  QSize minimumSizeHint() const override { const QSize s = QWidget::minimumSizeHint(); return {s.width() - (small_ ? 0 : spare()), s.height()}; }
+
+ protected:
+  void resizeEvent(QResizeEvent* e) override {
+    QWidget::resizeEvent(e);
+    const bool small = width() < QWidget::minimumSizeHint().width() + (small_ ? spare() : 0);
+    if (small == small_) return;
+    small_ = small;
+    for (auto* b : shrink) b->setToolButtonStyle(small ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+  }
+
+ private:
+  int spare() const { int n = 0; for (auto* b : shrink) n += b->fontMetrics().horizontalAdvance(b->text()) + 10; return n; }
+  bool small_ = false;
+};
+
 class PanBox : public QWidget {
  public:
   explicit PanBox(QWidget* p) : QWidget(p) { setFixedHeight(26); setAccessibleName("Pan"); setFocusPolicy(Qt::TabFocus); }
   void set(const json& t) { mode_ = js(t, "panMode", "BALANCE"); pan_ = jv(t, "pan", 0.0); panR_ = jv(t, "panR", 0.0); width_ = jv(t, "width", 1.0); update(); }
   std::function<void(const char*, double)> changed;
-  std::function<void()> pressed, done, mode;
+  std::function<void()> pressed, done, mode, fine;
 
  protected:
   bool lower() const { return mode_ == "DUAL" || mode_ == "STEREO" || mode_ == "BINAURAL"; }
@@ -163,6 +188,7 @@ class PanBox : public QWidget {
   }
   void mousePressEvent(QMouseEvent* e) override {
     if (e->button() == Qt::RightButton) { if (mode) mode(); return; }
+    if (e->modifiers() & Qt::ControlModifier) { low_ = lower() && e->position().y() > height() / 2.0; centre(); return; }
     low_ = lower() && e->position().y() > height() / 2.0;
     drag_ = mode_ != "MONO";
     last_ = e->position().x();
@@ -176,8 +202,10 @@ class PanBox : public QWidget {
     emitValue(std::fabs(v_) < .02 ? 0 : v_);
   }
   void mouseReleaseEvent(QMouseEvent*) override { if (drag_) { drag_ = false; if (done) done(); } }
-  void mouseDoubleClickEvent(QMouseEvent*) override { if (pressed) pressed(); v_ = 0; emitValue(mode_ == "DUAL" ? (low_ ? 1 : -1) : 0); if (done) done(); }
+  void mouseDoubleClickEvent(QMouseEvent*) override { if (fine) fine(); else centre(); }
+  void centre() { if (mode_ == "MONO") return; if (pressed) pressed(); v_ = 0; emitValue(mode_ == "DUAL" ? (low_ ? 1 : -1) : 0); if (done) done(); }
   void keyPressEvent(QKeyEvent* e) override {
+    if (fine && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)) { fine(); return; }
     const double d = e->key() == Qt::Key_Right ? .05 : e->key() == Qt::Key_Left ? -.05 : 0;
     if (!d) { QWidget::keyPressEvent(e); return; }
     if (pressed) pressed();
@@ -223,9 +251,12 @@ class Strip : public QWidget {
   PanBox* pan_ = nullptr;
   Toggle *mute_ = nullptr, *solo_ = nullptr, *rec_ = nullptr, *mon_ = nullptr, *pol_ = nullptr;
   QLabel* peak_ = nullptr;
+  QToolButton* click_ = nullptr;  // Main: the metronome
+  QSlider* loud_ = nullptr;
   QToolButton* overs_ = nullptr;  // Main: how many times it went over
   int over_ = 0;  // as shown; the console counts
   void overs(int n);
+  void finePan();
   QLineEdit* read_ = nullptr;
   QString name_;
   int number_ = 0;  // that of its track
@@ -326,6 +357,7 @@ class Console : public QWidget {
   void groupMenu(const std::string& id, QPoint at);
   void channelMenu(const std::string& id, QPoint at);
   void sceneMenu(QPoint at);
+  void instrumentMenu(QPoint at);
   void recall(const std::string& id, int parts = mix::Everything, const mix::Ids& only = {});
   QElapsedTimer sinceOver_;
   void addMenu(QPoint at);
@@ -447,6 +479,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   pan_->changed = [this](const char* key, double x) { con_->value(id, key, x); };
   pan_->done = [this] { con_->touch(id, "pan", false); con_->release(); };
   pan_->mode = [this] { con_->act(id, "mixer.pan.mode"); };
+  pan_->fine = [this] { finePan(); };
   pan_->setEnabled(!vca);
 
   auto* grid = new QGridLayout; grid->setSpacing(2);
@@ -505,6 +538,26 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
     connect(overs_, &QToolButton::clicked, this, [this] { overs(con_->overs = 0); });
     v->addWidget(overs_);
     overs(con_->overs);
+    auto* row = new QHBoxLayout; row->setSpacing(3);
+    click_ = new QToolButton(this); click_->setObjectName("click"); click_->setText("Click"); click_->setCheckable(true); click_->setFixedHeight(16); click_->setStyleSheet("padding:0;font-size:10px");
+    click_->setAccessibleName("Metronome"); click_->setToolTip("Metronome (right-click for its settings)"); click_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(click_, &QToolButton::clicked, this, [this] { con_->ctx->run("transport.metronome"); });
+    connect(click_, &QWidget::customContextMenuRequested, this, [this] { con_->ctx->run("transport.metronomeSetup"); });
+    row->addWidget(click_, narrow ? 1 : 0);
+    if (!narrow) {
+      loud_ = new QSlider(Qt::Horizontal, this); loud_->setObjectName("clickLevel"); loud_->setRange(-40, 6); loud_->setFixedHeight(16); loud_->setMinimumWidth(30); loud_->setAccessibleName("Metronome level");
+      connect(loud_, &QSlider::valueChanged, this, [this](int db) {  // beat and accent together, as far apart as they are
+        con_->edit("Metronome level", [&](json& j) {
+          json& t = obj(j, "transport");
+          const double beat = jv(t, "clickGain", .5), accent = jv(t, "clickAccentGain", 1.0), top = std::max(beat, accent), to = db <= -40 ? 1e-3 : toGain(db);
+          t["clickGain"] = top > 1e-6 ? beat * to / top : to / 2; t["clickAccentGain"] = top > 1e-6 ? accent * to / top : to;
+        }, "mix.click");
+        if (!loud_->isSliderDown()) con_->ctx->doc->endMerge("mix.click");
+      });
+      connect(loud_, &QSlider::sliderReleased, this, [this] { con_->ctx->doc->endMerge("mix.click"); });
+      row->addWidget(loud_, 1);
+    }
+    v->addLayout(row);
   }
 }
 
@@ -522,6 +575,15 @@ void Strip::sync(const json& p, bool force) {
   if (in_ && (kind == "BUS" || kind == "FX" || kind == "CUE")) {
     const int n = int(mix::feeders(p, id).size());
     in_->setText(n == 1 ? QString("1 source") : QString("%1 sources").arg(n)); in_->setToolTip("Channels routed or sent to this one");
+  }
+  if (click_) {
+    const json& t = jo(p, "transport");
+    click_->setChecked(jv(t, "metronome", false));
+    if (loud_ && !loud_->isSliderDown()) {
+      const QSignalBlocker b(loud_);
+      const double db = toDb(std::max(jv(t, "clickGain", .5), jv(t, "clickAccentGain", 1.0)));
+      loud_->setValue(qRound(std::max(-40., db))); loud_->setToolTip(QString("Metronome level: %1 dB").arg(loud_->value()));
+    }
   }
   int number = 0;
   if (kind != "MAIN") for (const auto& o : ja(p, "tracks")) { ++number; if (js(o, "id") == id) break; }
@@ -561,7 +623,7 @@ void Strip::sync(const json& p, bool force) {
   if (cues) cues->setRows(std::move(cr));
   out_->setText(kind == "VCA" ? "Control" : mix::outputName(p, *t));
   pan_->set(*t);
-  pan_->setToolTip("Pan mode: " + jq(*t, "panMode", "BALANCE").toLower() + " (right-click to change)");
+  pan_->setToolTip("Pan mode: " + jq(*t, "panMode", "BALANCE").toLower() + " (right-click to change)\nDouble-click: larger, with numbers. Ctrl+click: centre");
   mute_->setState(jv(*t, "mute", false));
   if (solo_) { solo_->setState(jv(*t, "solo", false)); solo_->setText(jv(*t, "soloSafe", false) ? "S*" : "S"); solo_->update(); }
   if (rec_) { rec_->setState(jv(*t, "recArm", false)); mon_->setState(js(*t, "monitor", "AUTO") == "ON"); }
@@ -577,6 +639,33 @@ void Strip::sync(const json& p, bool force) {
     group_->setToolTip(g.isEmpty() ? "Groups and VCAs" : plain("Follows: " + g.join(", ")));
   }
   update();
+}
+void Strip::finePan() {
+  const json* t = Doc::track(con_->p(), id);
+  const std::string how = t ? js(*t, "panMode", "BALANCE") : "MONO";
+  if (how == "MONO") return;
+  auto* d = new QFrame(this, Qt::Popup); d->setObjectName("finePan"); d->setAttribute(Qt::WA_DeleteOnClose); d->setFrameShape(QFrame::StyledPanel); d->setAttribute(Qt::WA_StyledBackground);
+  d->setStyleSheet(QString("#finePan{background:%1;border:1px solid %2} QLabel{color:%3}").arg(theme::panel.name(), theme::line.name(), theme::text.name()));
+  auto* f = new QFormLayout(d); f->setContentsMargins(8, 8, 8, 8);
+  auto* big = new PanBox(d); big->setFixedSize(300, 40); f->addRow(big);
+  big->pressed = pan_->pressed; big->changed = pan_->changed; big->done = pan_->done;
+  std::vector<std::function<void(const json&)>> show{[big](const json& t) { big->set(t); }};
+  auto number = [&](const char* name, const char* key, double lo, double hi, double def) {
+    auto* b = new QDoubleSpinBox(d); b->setObjectName(key); b->setAccessibleName(name); b->setRange(lo, hi); b->setDecimals(1); b->setKeyboardTracking(false);
+    show.push_back([=](const json& t) { const QSignalBlocker q(b); b->setValue(jv(t, key, def) * 100); });
+    connect(b, &QDoubleSpinBox::valueChanged, this, [=, this](double v) { pan_->pressed(); con_->value(id, key, v / 100); pan_->done(); });
+    f->addRow(name, b);
+    return b;
+  };
+  auto* first = number(how == "DUAL" ? "Left" : "Pan", "pan", -100, 100, 0);
+  if (how == "DUAL") number("Right", "panR", -100, 100, 0); else if (how != "BALANCE") number("Width %", "width", 0, 200, 1);
+  auto all = [this, show] { if (const json* t = Doc::track(con_->p(), id)) for (const auto& s : show) s(*t); };
+  connect(con_->ctx->doc, &Doc::changed, d, all);
+  all();
+  d->adjustSize();
+  d->move(pan_->mapToGlobal(QPoint(0, pan_->height() + 2)));
+  d->show();
+  first->setFocus(); first->selectAll();
 }
 void Strip::overs(int n) {
   over_ = n;
@@ -808,8 +897,9 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
   commands();
 
   auto* v = new QVBoxLayout(this); v->setContentsMargins(0, 0, 0, 0); v->setSpacing(0);
-  auto* bar = new QHBoxLayout; bar->setContentsMargins(4, 3, 4, 3); bar->setSpacing(3);
-  auto btn = [&](const char* id, int ico, const QString& txt, bool chk = false) { auto* b = static_cast<QToolButton*>(cmdButton(ctx, id, ico, txt, this, chk)); bar->addWidget(b); if (chk) flags_[id] = b; return b; };
+  auto* tools = new Tools(this); tools->setObjectName("tools");
+  auto* bar = new QHBoxLayout(tools); bar->setContentsMargins(4, 3, 4, 3); bar->setSpacing(3);
+  auto btn = [&](const char* id, int ico, const QString& txt, bool chk = false) { auto* b = static_cast<QToolButton*>(cmdButton(ctx, id, ico, txt, this, chk)); bar->addWidget(b); if (chk) flags_[id] = b; if (ico >= 0 && !txt.isEmpty()) tools->shrink.push_back(b); return b; };
   btn("mixer.show.list", int(Ico::Eye), "", true);
   btn("mixer.width.all", int(Ico::Narrow), "", true);
   btn("mixer.overview", int(Ico::Link), "Channel", true);
@@ -829,8 +919,8 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
   if (const int k = QSettings().value("mixer/kScale", 0).toInt(); k == 20 || k == 14 || k == 12) kScale = k;
   setMeter(meterMode, QSettings().value("mixer/preFader", false).toBool());
   bar->addStretch();
-  btn("mixer.group.create", int(Ico::Link), "Group"); btn("mixer.scene.menu", int(Ico::Scene), "Scenes"); btn("mixer.add.menu", int(Ico::Plus), "Channel");
-  v->addLayout(bar);
+  btn("mixer.group.create", int(Ico::Link), "Group"); btn("mixer.instruments", int(Ico::Keys), "Instruments"); btn("mixer.scene.menu", int(Ico::Scene), "Scenes"); btn("mixer.add.menu", int(Ico::Plus), "Channel");
+  v->addWidget(tools);
 
   auto* h = new QHBoxLayout; h->setSpacing(2);
   list_ = new ChannelList(this, this); list_->setObjectName("channelList");
@@ -1330,6 +1420,36 @@ void Console::sceneMenu(QPoint at) {
   }
   m->popup(at);
 }
+void Console::instrumentMenu(QPoint at) {
+  QMenu* m = popup(); m->setObjectName("instrumentMenu");
+  int idle = 0;
+  for (const auto& t : ja(p(), "tracks")) {
+    const std::string fx = mix::instrumentOf(t), id = js(t, "id");
+    if (fx.empty()) continue;
+    for (const auto& x : ja(jo(t, "fx"), "slots")) if (js(x, "id") == fx) {
+      const QString name = jq(x, "name").isEmpty() ? jq(x, "pluginId") : jq(x, "name");
+      const bool used = mix::played(p(), t);
+      idle += !used;
+      QMenu* o = m->addMenu(QString("%1  -  %2%3").arg(name, jq(t, "name"), used ? "" : "  (unused)").replace("&", "&&"));
+      connect(o->addAction("Open"), &QAction::triggered, this, [=, this] { openInsert(id, fx); });
+      auto* on = o->addAction("Bypass"); on->setCheckable(true); on->setChecked(jv(x, "bypass", false));
+      connect(on, &QAction::triggered, this, [=, this] { focusInsert(id, fx); ctx->run("mixer.insert.bypass"); });
+      connect(o->addAction("Select its channel"), &QAction::triggered, this, [=, this] { ctx->select({q(id)}, {}); });
+      connect(o->addAction("Rename..."), &QAction::triggered, this, [=, this] {
+        bool ok; const QString n = QInputDialog::getText(this, "Rename instrument", "Name", QLineEdit::Normal, name, &ok).trimmed();
+        if (ok && !n.isEmpty()) edit("Rename instrument", [&](json& j) { if (json* k = Doc::track(j, id)) for (auto& y : arr(obj(*k, "fx"), "slots")) if (js(y, "id") == fx) y["name"] = s(n); });
+      });
+      connect(o->addAction("Remove"), &QAction::triggered, this, [=, this] { edit("Remove instrument", [&](json& j) { mix::removeInsert(j, id, fx); }); });
+    }
+  }
+  if (m->isEmpty()) m->addAction("No instruments in this session")->setEnabled(false);
+  m->addSeparator();
+  auto* rid = m->addAction(QString("Remove unused (%1)").arg(idle)); rid->setEnabled(idle > 0);
+  rid->setToolTip("Those whose track has no parts, takes no notes from another one and is neither armed nor monitored");
+  connect(rid, &QAction::triggered, this, [this] { edit("Remove unused instruments", [](json& j) { mix::removeUnusedInstruments(j); }); });
+  m->setToolTipsVisible(true);
+  m->popup(at);
+}
 void Console::addMenu(QPoint at) {
   QMenu* m = popup();
   for (const char* c : {"mixer.add.audio", "mixer.add.instrument", "mixer.add.bus", "mixer.add.fx", "mixer.vca.create", "mixer.add.cue"}) { const Command k = ctx->commands.value(c); auto* a = m->addAction(k.title); a->setShortcut(k.key); connect(a, &QAction::triggered, this, [this, c] { ctx->run(c); }); }
@@ -1469,6 +1589,7 @@ void Console::commands() {
   add("mixer.group.create", "Group selected channels", "Ctrl+G", [this] { const auto t = targets(false); if (t.size() < 2) return; edit("Group channels", [&](json& j) { mix::addGroup(j, t, "Group " + std::to_string(ja(j, "groups").size() + 1)); }); });
   add("mixer.group.dissolve", "Remove from groups", "Ctrl+Shift+G", [this] { const auto t = targets(false); edit("Ungroup channels", [&](json& j) { mix::ungroup(j, t); }); });
   add("mixer.group.suspend", "Suspend or resume all groups", "Shift+G", [this] { edit("Suspend groups", [](json& j) { bool any = false; for (auto& g : arr(j, "groups")) any |= jv(g, "active", true); for (auto& g : arr(j, "groups")) g["active"] = !any; }); });
+  add("mixer.instruments", "Instruments...", "", [this, cursor] { instrumentMenu(cursor()); });
   add("mixer.scene.menu", "Scenes...", "Shift+C", [this, cursor] { sceneMenu(cursor()); });
   add("mixer.scene.store", "Store scene", "Ctrl+M, S", [this] { edit("Store scene", [&](json& j) { mix::storeScene(j, "Scene " + std::to_string(ja(jo(j, "extra"), "mixerScenes").size() + 1)); }); });
   for (int i = 1; i <= 9; ++i)
