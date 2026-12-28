@@ -91,7 +91,11 @@ static int drivers() {
 
   auto j = sonora::DriverRegistry::create("jack");  // PipeWire; without a server it says so
   cfg.inputId.clear(); cfg.outputId = "pipewire:no such card";
+#ifdef __linux__
   CHECK(j && !j->open(cfg, &cb) && !j->lastError().empty() && !j->isRunning() && !j->start());
+#else
+  CHECK(!j);
+#endif
 
   if (!qEnvironmentVariableIsSet("TRAM_REAL_AUDIO")) return 0;
   if (qEnvironmentVariable("TRAM_REAL_AUDIO").startsWith("pipewire")) d = std::move(j);  // "pipewire:" is its default card
