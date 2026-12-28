@@ -610,6 +610,7 @@ void Canvas::mousePressEvent(QMouseEvent* e) {
   press_ = now_ = e->position();
   pressQ_ = std::max(0.0, s->qAt(press_.x()));
   moved_ = false;
+  borrowed_ = Qt::NoModifier;
   c->doc->endMerge();
   struct Hold { Canvas* k; ~Hold() { k->s->ctx->doc->hold(k->mode_ != None); } } hold{this};
   if (e->button() == Qt::MiddleButton) { mode_ = Pan; x0_ = s->x0; y0_ = s->y0; setCursor(Qt::ClosedHandCursor); return; }
@@ -1181,6 +1182,36 @@ void Canvas::mouseReleaseEvent(QMouseEvent* e) {
   hover(now_, e->modifiers());
 }
 
+bool Canvas::onName(const Hit& h, QPointF at) const {
+  if (h.clip.isEmpty() || !h.all.isEmpty()) return false;
+  const QRectF r = v->clipRect(h.clip);
+  const json* t = nullptr;
+  const json* k = ops::findClip(s->p(), h.clip.toStdString(), &t);
+  if (!k || r.width() <= 22 || r.height() < 2 * kHead || at.y() > r.top() + kHead) return false;
+  QFont f = font(); f.setPointSizeF(f.pointSizeF() * .85);
+  const QString name = jx::q(*k, "name").isEmpty() ? jx::q(*t, "name") : jx::q(*k, "name");
+  const double from = std::max(r.left(), 0.) + 5;
+  return at.x() >= from && at.x() <= std::min(from + QFontMetricsF(f).horizontalAdvance(name) + 4, r.right() - 7);
+}
+void Canvas::rename(const QString& clip) {
+  const QRectF r = v->clipRect(clip);
+  const json* k = ops::findClip(s->p(), clip.toStdString());
+  if (!k || r.isEmpty()) return;
+  auto* ed = new NameBox(jx::q(*k, "name"), this);
+  ed->setObjectName("renameEvent");
+  ed->setAccessibleName(tr("Name of the event"));
+  ed->setGeometry(int(std::max(r.left(), 0.)), int(r.top()), int(std::clamp(r.width(), 120., 260.)), 21);
+  ed->selectAll();
+  ed->show();
+  ed->setFocus();
+  connect(ed, &QLineEdit::editingFinished, this, [this, ed, id = clip.toStdString()] {
+    if (!ed->isEnabled()) return;
+    ed->setEnabled(false);  // editingFinished fires again when the box closes
+    if (ed->text().trimmed() != ed->was) s->ctx->doc->edit(tr("Rename event"), [&](json& p) { if (json* k = Doc::clip(p, id)) (*k)["name"] = ed->text().trimmed().toStdString(); });
+    ed->deleteLater();
+    setFocus();
+  });
+}
 void Canvas::mouseDoubleClickEvent(QMouseEvent* e) {
   if (e->button() != Qt::LeftButton) return;
   if (mode_ != None) finish(false);
@@ -1192,6 +1223,7 @@ void Canvas::mouseDoubleClickEvent(QMouseEvent* e) {
     if (const int i = autoPointAt(r, e->position()); i >= 0) s->ctx->doc->edit(tr("Delete automation point"), [&](json& p) { json& a = Doc::track(p, track)->at("automation")[r.index]["points"]; a.erase(a.begin() + i); });
     return;
   }
+  if ((s->ctx->tool == AppContext::Arrow || s->ctx->tool == AppContext::Range) && !(e->modifiers() & ~Qt::KeypadModifier) && onName(h, e->position())) { rename(h.clip); return; }
   if (!h.clip.isEmpty() && (s->ctx->tool == AppContext::Arrow || s->ctx->tool == AppContext::Range) && toolFor(h, e->position(), e->modifiers()) == AppContext::Range) {  // upper half: cut here, or at both ends of the range
     if (!s->range.valid()) s->setCursor(s->snap(s->qAt(e->position().x())));
     if (!s->range.valid()) s->ctx->select({QString::fromStdString(track)}, h.ids());

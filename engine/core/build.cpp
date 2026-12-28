@@ -197,6 +197,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     nd.midiChannelMask = jv<int>(t, "midiChannelMask", 0);
     nd.playbackOffset = (int64_t)std::llround(jv<double>(t, "playbackOffset", 0) * sr);
     nd.midiTranspose = jv<int>(jx(t, "midiTranspose"), "midiTranspose", 0);
+    nd.midiVelocity = std::clamp(jv<int>(jx(t, "midiVelocity"), "midiVelocity", 0), -100, 100);  // percent
     nd.midiRemapCh = jv<int>(jx(t, "midiRemapChannel"), "midiRemapChannel", -1);
     nd.mpe = jv<bool>(jx(t, "mpe"), "mpe", false);
     // input

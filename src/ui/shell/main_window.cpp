@@ -246,7 +246,7 @@ void MainWindow::begin(bool opened) {
   if (const QString last = q.value("recent").toStringList().value(0); how == "last" && QFile::exists(last) && openPath(last)) return;
   showStart(true);
 }
-void MainWindow::showStart(bool on) { if (on) { start_->refresh(); start_->back->setVisible(!session_->path.isEmpty() || !jx::arr(doc_->p(), "tracks").empty()); } stack_->setCurrentIndex(on ? 0 : 1); }
+void MainWindow::showStart(bool on) { if (on) { start_->refresh(); start_->back->setVisible(!session_->path.isEmpty() || !jx::arr(doc_->p(), "tracks").empty()); } stack_->setCurrentIndex(on ? 0 : 1); if (!actions_.isEmpty()) syncActions(); }
 void MainWindow::retitle() {
   const QString n = session_->path.isEmpty() ? tr("Untitled") : QFileInfo(session_->path).fileName();
   setWindowTitle(n + "[*] - OpenStudio");
@@ -646,7 +646,7 @@ void MainWindow::menus() {
   build(tr("&Edit"), {"edit.undo", "edit.redo", "edit.history", "-", "edit.cut", "edit.copy", "edit.paste", "edit.pasteOriginal", "edit.delete", "-", "edit.duplicate", "edit.duplicateInsert", "edit.duplicateShared", "edit.separateShared", "edit.repeat", "-", "edit.selectAll", "edit.selectNone", "edit.selectTrackEvents", "edit.selectToEnd", "edit.selectMuted", "-", "time.insert", "time.delete", "-", "edit.ripple", "edit.autoCrossfade", "edit.automationFollows", "edit.cursorFollows"});
   build(tr("&Event"), {"event.edit", "event.rename", "event.color", "event.colorReset", "-", "event.split", "event.splitGrid", "event.glue", "event.nextTake", "event.previousTake", "event.dissolve", "event.bounce", "-", "event.quantize", "event.quantizeHalf", "event.restoreTiming", "groove.take", "-", "event.trimStart", "event.trimEnd", "event.fadeInToCursor", "event.fadeOutFromCursor", "event.crossfade", "event.clearFades", "-", "event.gainUp", "event.gainDown", "event.gainReset", "event.normalize", "event.reverse", "event.stripSilence", "event.fitTempo", "event.detectTempo", "event.tempoTrack", "event.tempoTrackBeats", "-",
                        "event.transposeUp", "event.transposeDown", "event.octaveUp", "event.octaveDown", "event.loopSource", "-", "event.moveToCursor", "event.nudgeLeft", "event.nudgeRight", "event.nudgeBarLeft", "event.nudgeBarRight", "-", "event.mute", "event.lock", "event.group", "event.ungroup"});
-  QMenu* tracks = build(tr("T&rack"), {"track.addMany", "-", "track.addAudio", "track.addInstrument", "track.addFolder", "track.addBus", "track.addFx", "track.addVca", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.moveUp", "track.moveDown", "track.extendUp", "track.extendDown", "-", "track.list", "track.hide", "track.showAll", "track.showSelected", "track.showAtCursor", "track.showInLoop", "track.showSoloed", "track.hideEmpty", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-", "track.mute", "track.solo", "track.disable", "track.arm", "track.monitor", "input.instrumentFollows", "input.audioFollows", "inserts.toggle", "track.clearSolo", "track.clearMute", "-",
+  QMenu* tracks = build(tr("T&rack"), {"track.addMany", "track.addInputs", "-", "track.addAudio", "track.addInstrument", "track.addFolder", "track.addBus", "track.addFx", "track.addVca", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.moveUp", "track.moveDown", "track.extendUp", "track.extendDown", "-", "track.list", "track.hide", "track.showAll", "track.showSelected", "track.showAtCursor", "track.showInLoop", "track.showSoloed", "track.hideEmpty", "track.hideDisabled", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-", "track.mute", "track.solo", "track.disable", "track.arm", "track.monitor", "input.instrumentFollows", "input.audioFollows", "inserts.toggle", "track.clearSolo", "track.clearMute", "-",
                        "track.showAutomation", "track.clearAutomation", "track.showLayers", "track.addLayer", "track.mainToLayer", "track.compRange", "edit.takesToLayers", "-", "track.freeze", "track.bounce"});
   submenu(tracks, tr("Automation mode"), "automation.");
   QMenu* t = build(tr("Tra&nsport"), {"transport.toggle", "transport.play", "transport.pause", "transport.stop", "transport.returnToStart", "transport.record", "-", "transport.toStart", "transport.toEnd", "transport.barBack", "transport.barForward", "cursor.previousTransient", "cursor.nextTransient", "range.nextTransient", "range.previousTransient", "-", "transport.loop", "transport.loopSelection", "transport.loopFollows", "transport.locateMouse", "transport.toLoopStart", "transport.toLoopEnd", "transport.setLoopStart", "transport.setLoopEnd", "transport.loopBack", "transport.loopForward", "transport.punch", "transport.punchSelection", "-", "transport.metronome", "transport.metronomeSetup", "transport.renderClick", "transport.countIn", "transport.preRoll", "transport.preRollLength", "tempo.tap", "-", "transport.follow", "transport.follow.turn", "transport.follow.centre", "transport.follow.left", "-"});
@@ -695,8 +695,10 @@ void MainWindow::syncActions() {
     if (a->text() != c.title) a->setText(c.title);
     if (const auto f = s_->checks.constFind(c.id); f != s_->checks.cend()) { a->setCheckable(true); a->setChecked((*f)()); }
   }
-  actions_["edit.undo"]->setEnabled(doc_->canUndo());
-  actions_["edit.redo"]->setEnabled(doc_->canRedo());
+  const bool page = stack_->currentIndex() == 0;  // the session is behind it: nothing may change it unseen
+  for (auto it = actions_.begin(); it != actions_.end(); ++it) it.value()->setEnabled(!page || it.key().startsWith("file.") || it.key().startsWith("help.") || it.key().startsWith("tools.") || it.key() == "view.fullscreen");
+  actions_["edit.undo"]->setEnabled(!page && doc_->canUndo());
+  actions_["edit.redo"]->setEnabled(!page && doc_->canRedo());
   actions_["edit.undo"]->setText(doc_->canUndo() ? tr("Undo %1").arg(doc_->undoNames().last()) : tr("Undo"));
 }
 }  // namespace tram::shell

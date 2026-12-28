@@ -79,6 +79,7 @@ class ArrangeState : public QObject {
   void setTrackFilter(const QString& words);
   const QString& trackFilter() const { return trackFilter_; }
   ops::Ids filtered() const;                 // the tracks the filter lets through: by name, in a folder with that name, or the folder of one
+  QStringList drawn() const;                // the tracks that have a row, in order
   std::set<std::string> away() const;        // tracks that cannot be seen: hidden, or left out by the filter
   struct Points {  // selected automation points, by their time on the lane: gone after an undo, or when something else is selected
     std::string track; int lane = -1; std::set<double> times;

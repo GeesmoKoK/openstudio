@@ -195,7 +195,7 @@ struct Node {
   int midiInCh = 0;               // 0 = all
   int midiOut = -1, midiOutCh = 0;  // external instrument: index in outPorts; channel, 0 = as played
   int midiChannelMask = 0;
-  int midiTranspose = 0, midiRemapCh = -1;  // extra.* fields
+  int midiTranspose = 0, midiVelocity = 0, midiRemapCh = -1;  // extra.* fields
   bool mpe = false;
   bool cue = false;               // a headphone mix: solo leaves it alone
   int recMode = 0;                // model RecMode ordinal

@@ -382,6 +382,13 @@ ops::Ids ArrangeState::filtered() const {
   }
   return out;
 }
+QStringList ArrangeState::drawn() const {
+  auto out = away();
+  for (const json& t : jx::arr(p(), "tracks")) if (jx::s(t, "kind") == "FOLDER" && jx::s(t, "folderCompact") == "COLLAPSED") for (const QString& id : ops::subtree(p(), jx::q(t, "id"))) if (id != jx::q(t, "id")) out.insert(id.toStdString());
+  QStringList l;
+  for (const json& t : jx::arr(p(), "tracks")) if (!out.count(jx::s(t, "id"))) l << jx::q(t, "id");
+  return l;
+}
 std::set<std::string> ArrangeState::away() const {
   auto out = ops::hiddenTracks(p());
   if (trackFilter_.isEmpty()) return out;
@@ -829,6 +836,7 @@ void ArrangeState::freeze(const QString& id, bool on, FreezeWhat w) {
   if (on) beforeRender();
   const json* t = Doc::track(p(), id.toStdString());
   if (!t) return;
+  if (on && !jx::s(jx::at(jx::at(*t, "extra"), "midiOut"), "port").empty()) { emit message(tr("This track plays an instrument outside the computer, which cannot be frozen: record its sound on an audio track")); return; }
   if (on && ops::isDisabled(*t)) { emit message(tr("Enable the track first")); return; }
   const bool frozen = jx::at(jx::at(*t, "extra"), "frozen").is_object();
   if (!on) {

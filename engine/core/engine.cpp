@@ -727,7 +727,9 @@ std::string Engine::listDevices() {
 static void stopDriverLocked(Engine::Impl* d) {  // caller holds drvMx
   if (!d->driver) return;
   d->driver->stop(); d->driver->close(); d->driver.reset();
-  for (int p = 0; p < 32; ++p) if (d->outBusy >> p & 1) d->silenceOut(p);  // the audio thread is gone: nobody else would
+  ++d->outBlock;  // the audio thread is gone: this comes after all it left, and nobody else would send it
+  for (int p = 0; p < 32; ++p) if (d->outBusy >> p & 1) d->silenceOut(p);
+  if (d->clocked.exchange(false)) d->midiOut.push(MidiOutMsg{{0xFC, 0, 0}, 1, d->outNs, -1, d->outBlock});
   d->flushMidiOut(INT64_MAX);
 }
 

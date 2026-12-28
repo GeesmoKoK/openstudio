@@ -1,10 +1,11 @@
 // Arrangement page: overview strip, ruler, global tracks, track list, timeline and scroll bars around one ArrangeState.
 #pragma once
+#include <QLineEdit>
+#include <QKeyEvent>
 #include <QScrollBar>
 #include <QWidget>
 #include "state.h"
 
-class QLineEdit;
 class QMimeData;
 
 namespace tram::arrange {
@@ -48,6 +49,17 @@ class ArrangeView : public QWidget {
   bool syncing_ = false;
 };
 
+struct NameBox : QLineEdit {  // over the name it changes; Esc leaves it, Shift+Enter asks for more
+  NameBox(const QString& now, QWidget* parent) : QLineEdit(now, parent), was(now) {}
+  const QString was;
+  bool more = false;
+ protected:
+  void keyPressEvent(QKeyEvent* e) override {
+    if (e->key() == Qt::Key_Escape) { setText(was); emit editingFinished(); return; }
+    more = (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && e->modifiers() & Qt::ShiftModifier;
+    QLineEdit::keyPressEvent(e);
+  }
+};
 class Canvas : public QWidget {
   Q_OBJECT
  public:
@@ -91,6 +103,8 @@ class Canvas : public QWidget {
   void drawAuto(QPainter& g, const json& track, const Row& r, const QRect& exposed);
   void apply(const QString& name, const std::function<void(json&)>& fn);  // re-applies the gesture on the document it started from
   void finish(bool cancel);
+  bool onName(const Hit& h, QPointF at) const;  // on the name written in an event
+  void rename(const QString& clip);
   void autoApply(QPointF at, Qt::KeyboardModifiers mods);
   void hover(QPointF p, Qt::KeyboardModifiers mods);
   void setTip(const QString& t) { if (tip_ != t) { tip_ = t; update(); } }

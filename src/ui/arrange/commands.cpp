@@ -237,17 +237,18 @@ void registerArrangeCommands(ArrangeState* s) {
   }
 
   // ---- selection and clipboard ----
-  r.add("edit.selectAll", "Edit", T("Select all"), "Ctrl+A", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0) k.insert(jx::q(e2, "id")); c->select(c->tracks, k); });
+  r.add("edit.selectAll", "Edit", T("Select all"), "Ctrl+A", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0) k.insert(jx::q(e2, "id")); s->clearRange(); c->select(c->tracks, k); });
   r.add("edit.selectNone", "Edit", T("Deselect"), "Ctrl+D", [=] { s->points = {}; s->clearRange(); s->globalId.clear(); c->select({}, {}); });
-  r.add("edit.selectTrackEvents", "Edit", T("Select events on track"), "Ctrl+Shift+A", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id")) && c->tracks.contains(jx::q(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0) k.insert(jx::q(e2, "id")); c->select(c->tracks, k); });
+  r.add("edit.selectTrackEvents", "Edit", T("Select events on track"), "Ctrl+Shift+A", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id")) && c->tracks.contains(jx::q(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0) k.insert(jx::q(e2, "id")); s->clearRange(); c->select(c->tracks, k); });
   r.add("edit.selectMuted", "Edit", T("Select muted events"), "", [=] {
     Ids k;
     const auto away = s->away();
     for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0 && jx::b(e2, "mute")) k.insert(jx::q(e2, "id"));
     if (k.isEmpty()) emit s->message(QObject::tr("No event is muted"));
+    s->clearRange();  // Delete and Copy would take it first
     c->select(c->tracks, k);
   });
-  r.add("edit.selectToEnd", "Edit", T("Select from cursor to end"), "", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id")) && (c->tracks.isEmpty() || c->tracks.contains(jx::q(t, "id")))) for (const json& e2 : jx::arr(t, "clips")) if (ops::q0(e2, s->tm()) >= c->cursorQn - 1e-6) k.insert(jx::q(e2, "id")); c->select(c->tracks, k); });
+  r.add("edit.selectToEnd", "Edit", T("Select from cursor to end"), "", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id")) && (c->tracks.isEmpty() || c->tracks.contains(jx::q(t, "id")))) for (const json& e2 : jx::arr(t, "clips")) if (ops::q0(e2, s->tm()) >= c->cursorQn - 1e-6) k.insert(jx::q(e2, "id")); s->clearRange(); c->select(c->tracks, k); });
   auto copy = [=] {
     s->cutShared = nullptr;
     if (s->range.valid()) s->clipboard = ops::copyRange(d->p(), s->range.tracks, s->range.a, s->range.b, s->tm(), true);
@@ -554,14 +555,16 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("event.reverse", "Event", T("Reverse audio"), "", [=] { if (anyPart()) return; takeEdit(QObject::tr("Reverse"), [](json& k, json& t) { if (!ops::isMidi(k)) t["reverse"] = !jx::b(t, "reverse"); }); });
   struct Span { QString from, to; };
   auto extend = [=, span = std::make_shared<Span>()](int dir) {  // from where it began, so that the way back takes tracks out again
-    QStringList l;
-    const auto away = s->away();
-    for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id"))) l << jx::q(t, "id");
+    const QStringList l = s->drawn();
     if (l.isEmpty()) return;
     auto all = [&] { Ids k; const int a = int(l.indexOf(span->from)), b = int(l.indexOf(span->to)); if (a >= 0 && b >= 0) for (int i = std::min(a, b); i <= std::max(a, b); ++i) k.insert(l[i]); return k; };
     if (c->tracks.isEmpty() || c->tracks != all()) {
       span->from = QString::fromStdString(R->track());
       for (const QString& id : l) if (c->tracks.contains(id)) { if (dir > 0) { span->from = id; break; } span->from = id; }
+      if (!l.contains(span->from)) {  // Main, or one that is folded away
+        if (dir < 0) { span->from = span->to = l.last(); c->select({l.last()}, c->clips); }
+        return;
+      }
       span->to = span->from;
       for (const QString& id : l) if (c->tracks.contains(id)) { if (dir < 0) { span->to = id; break; } span->to = id; }
     }
@@ -697,13 +700,32 @@ void registerArrangeCommands(ArrangeState* s) {
     showOnly(QObject::tr("Show tracks in the loop"), [=] { return b > a ? with(a, b) : Ids{}; }, QObject::tr("No track has events in the loop"));
   });
   r.add("track.showSoloed", "Track", T("Show only soloed tracks"), "", [=] { showOnly(QObject::tr("Show soloed tracks"), [=] { Ids k; for (const json& t : jx::arr(d->p(), "tracks")) if (jx::b(t, "solo")) k.insert(jx::q(t, "id")); return k; }, QObject::tr("No track is soloed")); });
+  r.add("track.addInputs", "Track", T("Add an audio track for each input"), "", [=] {
+    const int n = jx::i(jx::at(s->last, "state"), "inputChannels");
+    if (n < 1) { emit s->message(QObject::tr("No audio input is open: choose one in the options")); return; }
+    Ids made;
+    d->edit(QObject::tr("Add a track for each input"), [&](json& p) {
+      for (int i = 0; i < n; ++i) {
+        json t = ops::newTrack("AUDIO", QObject::tr("Input %1").arg(i + 1), int(jx::arr(p, "tracks").size()));
+        t["channels"] = 1;
+        t["input"] = {{"kind", "AUDIO_HW"}, {"hw", {{"start", i}, {"count", 1}}}};
+        made.insert(jx::q(t, "id"));
+        ops::insertTrack(p, std::move(t), "");
+      }
+    });
+    c->select(made, {});
+  });
+  r.add("track.hideDisabled", "Track", T("Hide disabled tracks"), "", [=] {
+    bool any = false;
+    for (const json& t : jx::arr(d->p(), "tracks")) any |= ops::isDisabled(t) && !jx::b(t, "hidden");
+    if (!any) { emit s->message(QObject::tr("No track that is shown is disabled")); return; }
+    d->edit(QObject::tr("Hide disabled tracks"), [&](json& p) { for (json& t : jx::arr(p, "tracks")) if (ops::isDisabled(t)) t["hidden"] = true; });
+  });
   r.add("track.hideEmpty", "Track", T("Hide empty tracks"), "", [=] { d->edit(QObject::tr("Hide empty tracks"), ops::hideEmpty); });
   r.add("track.moveUp", "Track", T("Move track up"), "Ctrl+Up", [=] { shift(-1); });
   r.add("track.moveDown", "Track", T("Move track down"), "Ctrl+Down", [=] { shift(1); });
   auto step = [=](int dir) {
-    QStringList l;
-    const auto away = s->away();
-    for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id"))) l << jx::q(t, "id");
+    const QStringList l = s->drawn();
     if (l.isEmpty()) return;
     const int i = int(l.indexOf(QString::fromStdString(R->track())));
     c->select({l[std::clamp<int>(i + dir, 0, int(l.size()) - 1)]}, c->clips);

@@ -30,15 +30,15 @@ channelMode, take gain/pan/phase, fades (shape LINEAR/FAST/SLOW/SMOOTH/SHARP/EQU
 fx:<id>:<param|bypass|wet>, modes OFF/READ/WRITE/TOUCH/LATCH/TRIM (touch/latch/write record any target, also without a lane: send op `touch` while the control is held).
 First-class model fields (read first, legacy `extra` location as fallback): `project.panLaw`, `project.root`, `project.recording{dir,format,bits}`
 (dir relative to root, default `<root>/Media`; setRecordDir overrides until the next load), `transport.{preRecordSeconds,clickSample,clickAccentSample,clickCountInOnly}`,
-`track.{midiTranspose,midiRemapChannel,mpe}`. Legacy extras: `project.extra.panLaw` (CONST_POWER_3DB|LINEAR_6DB|COMPROMISE_4_5DB|BALANCE_0DB), `project.extra.root`,
+`track.{midiTranspose,midiVelocity,midiRemapChannel,mpe}` (`midiVelocity`: percent, -100 to 100). Legacy extras: `project.extra.panLaw` (CONST_POWER_3DB|LINEAR_6DB|COMPROMISE_4_5DB|BALANCE_0DB), `project.extra.root`,
 `track.extra.{midiTranspose,midiRemapChannel,mpe}`, `track.extra.stretchAlgo` (for takes without their own), `track.extra.midiOut{port,channel}`, `transport.extra.{preRecordSeconds,clickSample,clickAccentSample}`.
 
 `track.extra.midiOut` sends to a MIDI port what the instrument of the track is given (without an instrument, what its note effects made), on `channel` 1-16
 or as played (0). Messages carry the time they are heard at (output latency and the delay of the plug-ins
 included); the disk thread, or `setMidiClock`, sends them once due, a few milliseconds late at most. Those of one audio block are sorted by time, and blocks keep
 their order even when a driver asks for several at once. Nothing is sent while rendering. A track that is silenced (its switch or mute lane, a VCA, a folder or bus it
-plays through, solo of others) sends no new notes. When it falls silent, changes port or channel or goes away, its own keys and pedals are let go and no others.
-When the engine stops, sustain off and "all notes off" go to every channel of the ports in use. At most 32 ports.
+plays through, solo of others unless they are dimmed) sends no new notes. When it falls silent, changes port or channel or goes away, its own keys and pedals are let go and no others.
+When the engine stops, sustain off and "all notes off" go to every channel of the ports in use, after all that was still waiting. At most 32 ports.
 
 `fx.slots[].samples` = `{"<n>": {"mediaId"}}`: the files of a sampler (`"0"`: WAV, SFZ or SF2) or of the pads of the drum machine (`"0"`..`"15"`: WAV), by
 their id in the pool. They are read when the project is loaded; one that cannot be read is reported once as `soundMissing` and tried again at the next load.

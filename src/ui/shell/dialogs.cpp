@@ -17,6 +17,8 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QListWidget>
+#include <QMouseEvent>
+#include <QStyle>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
@@ -1282,6 +1284,35 @@ QDialog* createPerformance(ArrangeState* s, QWidget* parent) {
   return d;
 }
 
+namespace {
+struct Sweep : QObject {  // the boxes that the mouse is dragged over take the state of the first
+  QListWidget* list; Doc* doc; bool on = false; int last = 0; Qt::CheckState to = Qt::Checked;
+  Sweep(QListWidget* l, Doc* d) : QObject(l), list(l), doc(d) { l->viewport()->installEventFilter(this); }
+  bool eventFilter(QObject*, QEvent* e) override {
+    if (e->type() != QEvent::MouseButtonPress && e->type() != QEvent::MouseButtonDblClick && e->type() != QEvent::MouseMove && e->type() != QEvent::MouseButtonRelease) return false;
+    auto* m = static_cast<QMouseEvent*>(e);
+    QListWidgetItem* it = list->itemAt(QPoint(4, int(m->position().y())));
+    if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick) {
+      if (m->button() != Qt::LeftButton || !it || m->position().x() > list->visualItemRect(it).left() + list->style()->pixelMetric(QStyle::PM_IndicatorWidth) + 6) return false;
+      to = it->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked;
+      last = list->row(it);
+      doc->endMerge();
+      on = true;
+      list->setFocus();
+      list->setCurrentItem(it);
+      it->setCheckState(to);
+      return true;
+    }
+    if (!on) return false;
+    if (e->type() == QEvent::MouseButtonRelease) { on = false; doc->endMerge(); return true; }
+    if (!it) return true;
+    const int now = list->row(it), from = std::min(last, now), end = std::max(last, now);  // a quick hand skips some
+    last = now;
+    for (int i = from; i <= end; ++i) if (QListWidgetItem* x = list->item(i); x && !x->isHidden() && x->checkState() != to) x->setCheckState(to);
+    return true;
+  }
+};
+}  // namespace
 QDialog* createTrackList(ArrangeState* s, QWidget* parent) {
   auto* d = new QDialog(parent);
   d->setWindowTitle(QObject::tr("Track list"));
@@ -1306,7 +1337,7 @@ QDialog* createTrackList(ArrangeState* s, QWidget* parent) {
   auto* only = bb->addButton(QObject::tr("Show"), QDialogButtonBox::ActionRole);
   only->setObjectName("show");
   auto* sm = new QMenu(only);
-  for (const char* id : {"track.showSelected", "track.showAtCursor", "track.showInLoop", "track.showSoloed", "track.hideEmpty"})
+  for (const char* id : {"track.showSelected", "track.showAtCursor", "track.showInLoop", "track.showSoloed", "track.hideEmpty", "track.hideDisabled"})
     QObject::connect(sm->addAction(s->ctx->commands.value(id).title), &QAction::triggered, d, [s, id] { s->ctx->run(id); });
   only->setMenu(sm);
   v->addWidget(bb);
@@ -1333,10 +1364,11 @@ QDialog* createTrackList(ArrangeState* s, QWidget* parent) {
     all->setEnabled(any);
   };
   QObject::connect(s->ctx->doc, &Doc::changed, d, fill);
+  auto* sweep = new Sweep(list, s->ctx->doc);
   QObject::connect(list, &QListWidget::itemChanged, d, [=](QListWidgetItem* i) {
     const std::string id = i->data(Qt::UserRole).toString().toStdString();
     const bool hide = i->checkState() == Qt::Unchecked;
-    s->ctx->doc->edit(hide ? QObject::tr("Hide track") : QObject::tr("Show track"), [&](json& p) { if (json* t = Doc::track(p, id)) (*t)["hidden"] = hide; });
+    s->ctx->doc->edit(hide ? QObject::tr("Hide track") : QObject::tr("Show track"), [&](json& p) { if (json* t = Doc::track(p, id)) (*t)["hidden"] = hide; }, sweep->on ? "sweep" : "");
   });
   QObject::connect(s, &ArrangeState::filterChanged, d, fill);
   QObject::connect(s, &ArrangeState::filterChanged, find, [s, find] { if (s->trackFilter().isEmpty() && !find->text().trimmed().isEmpty()) find->clear(); });

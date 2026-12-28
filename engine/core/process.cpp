@@ -311,6 +311,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
         if (a.type == AutoTarget::Volume) vv = autoVal(a, posArr[i], v, rolling);
         else if (a.type == AutoTarget::Mute) mm = autoVal(a, posArr[i], m, rolling) > 0.5;
       }
+      for (int o : nd.vcas) vv *= g.nodes[o].b[0][i];  // one that controls it comes before it
       nd.b[0][i] = mm ? 0.f : (float)vv;
     }
     writeAutos(nd, rolling);
@@ -403,6 +404,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
       if (p < 0 || p > 127) return;
       d1 = (uint8_t)p;
     }
+    if (down && nd.midiVelocity) d2 = (uint8_t)std::clamp((int)std::lround(d2 * (1 + nd.midiVelocity / 100.)), 1, 127);
     chn = st & 15;
     if (down && *as && *as != ((chn << 7 | (d1 & 127)) + 1)) {  // the same key again, going elsewhere now: only one of them can be let go later
       const int to = *as - 1;
@@ -735,21 +737,20 @@ void Engine::Impl::letGoOutside(TrackRT& rt) {
   rt.outPedal = 0;
 }
 bool Engine::Impl::mutedAt(Graph& g, int k, double pos, bool rolling) {
-  auto off = [&](Node& nd) {
+  auto off = [&](auto& self, Node& nd, int deep) -> bool {
     bool m = nd.rt->mute.load(std::memory_order_relaxed);
-    for (auto& a : nd.autos) if (a.type == AutoTarget::Mute) return autoVal(a, pos, m, rolling) > 0.5;
+    for (auto& a : nd.autos) if (a.type == AutoTarget::Mute) { m = autoVal(a, pos, m, rolling) > 0.5; break; }
+    for (size_t v = 0; !m && deep < 16 && v < nd.vcas.size(); ++v) m = self(self, g.nodes[nd.vcas[v]], deep + 1);
     return m;
   };
-  for (int guard = 0; k >= 0 && guard < 64; k = g.nodes[k].outTarget, ++guard) {
-    if (off(g.nodes[k])) return true;
-    for (int v : g.nodes[k].vcas) if (off(g.nodes[v])) return true;
-  }
+  for (int guard = 0; k >= 0 && guard < 64; k = g.nodes[k].outTarget, ++guard)
+    if (off(off, g.nodes[k], 0)) return true;
   return false;
 }
 void Engine::Impl::midiToOutside(Graph& g, Node& nd, int k, const MidiEvent* ev, int count) {
   TrackRT& rt = *nd.rt;
   rt.midiOut = nd.midiOut << 5 | nd.midiOutCh;  // a change has let go of the old one when the graph came
-  const bool rolling = tstate == TState::Rolling, solo = !g.audible[k];
+  const bool rolling = tstate == TState::Rolling, solo = !g.audible[k] && !(g.soloDim > 0);
   if (solo || mutedAt(g, k, posArr[0], rolling)) letGoOutside(rt);
   for (int i = 0; i < count; ++i) {
     const MidiEvent& e = ev[i];

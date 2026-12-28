@@ -442,9 +442,10 @@ void TrackList::mouseReleaseEvent(QMouseEvent*) {
 }
 void TrackList::rename(int i) {
   const Row r = v->rows[i];
-  auto* ed = new QLineEdit(jx::q(*Doc::track(s->p(), r.track), "name"), this);
+  auto* ed = new NameBox(jx::q(*Doc::track(s->p(), r.track), "name"), this);
   ed->setObjectName("renameTrack");
   ed->setGeometry(22 + r.depth * 12, r.y - s->y0 + 2, width() - 40 - r.depth * 12, 21);
+  ed->setToolTip(tr("Shift+Enter: its events take the name too"));
   ed->selectAll();
   ed->show();
   ed->setFocus();
@@ -452,7 +453,13 @@ void TrackList::rename(int i) {
     if (!ed->isEnabled()) return;
     ed->setEnabled(false);  // editingFinished fires again when the box closes
     const std::string n = ed->text().trimmed().toStdString();
-    if (!n.empty()) s->ctx->doc->edit(tr("Rename track"), [&](json& p) { if (json* t = Doc::track(p, id)) (*t)["name"] = n; });
+    const bool all = ed->more;
+    if (!n.empty() && (all || ed->text().trimmed() != ed->was)) s->ctx->doc->edit(all ? tr("Rename track and its events") : tr("Rename track"), [&](json& p) {
+      json* t = Doc::track(p, id);
+      if (!t) return;
+      (*t)["name"] = n;
+      if (all && t->contains("clips")) for (json& k : (*t)["clips"]) k["name"] = n;
+    });
     ed->deleteLater();
   });
 }
@@ -466,7 +473,7 @@ void TrackList::mouseDoubleClickEvent(QMouseEvent* e) {
 }
 void TrackList::contextMenuEvent(QContextMenuEvent* e) {
   const int i = v->rowAt(e->pos().y() + s->y0);
-  if (i < 0) { v->menu({"track.addMany", "track.addAudio", "track.addInstrument", "track.addFolder", "track.addBus", "track.addFx", "track.addVca", "-", "track.showAll", "track.list"}, e->globalPos()); return; }
+  if (i < 0) { v->menu({"track.addMany", "track.addInputs", "track.addAudio", "track.addInstrument", "track.addFolder", "track.addBus", "track.addFx", "track.addVca", "-", "track.showAll", "track.list"}, e->globalPos()); return; }
   const Row r = v->rows[i];
   const QString id = QString::fromStdString(r.track);
   if (r.kind == Row::Auto) { autoMenu(r, e->globalPos()); return; }
@@ -480,7 +487,7 @@ void TrackList::contextMenuEvent(QContextMenuEvent* e) {
     m.exec(e->globalPos());
     return;
   }
-  v->menu({"track.addMany", "track.addAudio", "track.addInstrument", "track.addFolder", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.hide", "track.showAll", "track.list", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-",
+  v->menu({"track.addMany", "track.addInputs", "track.addAudio", "track.addInstrument", "track.addFolder", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.hide", "track.showAll", "track.list", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-",
            "track.showAutomation", "track.clearAutomation", "midi.link.volume", "midi.link.pan", "track.showLayers", "track.addLayer", "track.mainToLayer", "-", "track.freeze", "track.bounce", "track.disable", "-", "track.clearSolo", "track.clearMute"}, e->globalPos());
 }
 
