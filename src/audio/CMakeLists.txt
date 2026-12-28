@@ -69,13 +69,15 @@ if(WIN32)  # Steinberg's ASIO SDK, under the GPL 3 since 2.3.4
   FetchContent_Declare(asiosdk URL https://github.com/audiosdk/asio/archive/496a0765b8bb9c26f764f22f9a9712a937177db2.tar.gz
     URL_HASH SHA256=c64c3401764a85cdc7395ed258a094e18f2eadca0cd446acbf7ba2609f0b822c DOWNLOAD_EXTRACT_TIMESTAMP OFF)
   FetchContent_MakeAvailable(asiosdk)
-  add_library(asiosdk STATIC ${asiosdk_SOURCE_DIR}/common/asio.cpp ${asiosdk_SOURCE_DIR}/host/asiodrivers.cpp ${asiosdk_SOURCE_DIR}/host/pc/asiolist.cpp)
-  target_include_directories(asiosdk SYSTEM PUBLIC ${asiosdk_SOURCE_DIR}/common ${asiosdk_SOURCE_DIR}/host ${asiosdk_SOURCE_DIR}/host/pc)
-  target_compile_options(asiosdk PRIVATE /w)
-  target_link_libraries(asiosdk PUBLIC ole32 advapi32 user32)
+  # Inside rtaudio: a library of its own would have to be exported with it
+  set(asio ${asiosdk_SOURCE_DIR}/common/asio.cpp ${asiosdk_SOURCE_DIR}/host/asiodrivers.cpp ${asiosdk_SOURCE_DIR}/host/pc/asiolist.cpp)
+  target_sources(rtaudio PRIVATE ${asio})
+  if(MSVC)
+    set_source_files_properties(${asio} TARGET_DIRECTORY rtaudio PROPERTIES COMPILE_OPTIONS /w)
+  endif()
   target_compile_definitions(rtaudio PRIVATE __WINDOWS_ASIO__)
-  target_include_directories(rtaudio PRIVATE asio)
-  target_link_libraries(rtaudio asiosdk)
+  target_include_directories(rtaudio PRIVATE asio ${asiosdk_SOURCE_DIR}/common ${asiosdk_SOURCE_DIR}/host ${asiosdk_SOURCE_DIR}/host/pc)
+  target_link_libraries(rtaudio ole32 advapi32 user32)
 endif()
 
 # ---- hosting class, shared with the scanner process ----
