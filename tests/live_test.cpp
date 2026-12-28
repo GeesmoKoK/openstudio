@@ -1,9 +1,20 @@
 // Live playing: exact jumps in the engine, the setlist, the director, the web server and the menu of sound cards.
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QSettings>
+#include <QSpinBox>
 #include <QStandardPaths>
+#include <QTableWidget>
+#include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QTreeWidget>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -12,6 +23,11 @@
 #include "../engine/core/audio_file.h"
 #include "core/app_context.h"
 #include "live/director.h"
+#include "live/server.h"
+#include "ui/shell/audio_menu.h"
+#include "ui/shell/live_ui.h"
+#include "ui/shell/main_window.h"
+#include "ui/shell/song_prep.h"
 #include "sonora/engine_api.h"
 #include "ui/arrange/ops.h"
 
@@ -254,6 +270,143 @@ static void directs() {
   CHECK(!d.active() && !d.command({{"op", "play"}}));
 }
 
+static QByteArray ask(quint16 port, const QByteArray& method, const QByteArray& path, const QByteArray& body = {}, const QByteArray& head = {}, const QByteArray& host = "127.0.0.1") {
+  QTcpSocket s;
+  s.connectToHost("127.0.0.1", port);
+  wait([&] { return s.state() == QAbstractSocket::ConnectedState; }, 3000);
+  s.write(method + ' ' + path + " HTTP/1.1\r\nHost: " + host + "\r\n" + head + (body.isEmpty() ? QByteArray() : "Content-Length: " + QByteArray::number(body.size()) + "\r\n") + "\r\n" + body);
+  wait([&] { return s.state() == QAbstractSocket::UnconnectedState; }, 5000);
+  return s.readAll();
+}
+static void serves() {
+  std::map<QString, json> files;
+  json songs;
+  twoSongs(&files, &songs);
+  QStringList bad;
+  Doc doc;
+  doc.reset(live::build(emptyProject(), songs, [&](const QString& f, QString*) { return files[f]; }, &bad));
+  EngineBridge bridge(&doc);
+  AppContext ctx(&doc, &bridge);
+  live::Director d(&ctx, nullptr);
+  live::Server s(&d, nullptr);
+  QString e;
+  live::Server::setPin("1234");
+  CHECK(s.start(0, &e) && s.port());
+  const quint16 port = s.port();
+  auto code = [](const QByteArray& r) { return r.mid(9, 3).toInt(); };
+  const QByteArray page = ask(port, "GET", "/");
+  CHECK(code(page) == 200 && page.contains("openstudio.js") && page.size() > 400000);
+  for (const char* f : {"/main.js", "/openstudio.js", "/Sortable.min.js", "/LICENSE"}) CHECK(code(ask(port, "GET", f)) == 200);
+  CHECK(code(ask(port, "GET", "/../CMakeLists.txt")) == 404 && code(ask(port, "DELETE", "/")) == 405 && code(ask(port, "GET", "/", {}, {}, "evil.example:80")) == 403);
+  CHECK(code(ask(port, "GET", "/a b")) == 400 && code(ask(port, "POST", "/command", "{}", "X-OpenStudio: -\r\n", "127.0.0.1")) == 403);
+  const QByteArray cmd = R"({"op":"option","key":"queue","value":true})";
+  CHECK(code(ask(port, "POST", "/command", cmd)) == 403 && !d.option("queue"));
+  CHECK(code(ask(port, "POST", "/login", R"({"pin":""})", "X-OpenStudio: -\r\n")) == 403);
+  const QByteArray in = ask(port, "POST", "/login", R"({"pin":"1234"})", "X-OpenStudio: -\r\n");
+  const json t = json::parse(in.mid(in.indexOf("\r\n\r\n") + 4).toStdString(), nullptr, false);
+  CHECK(code(in) == 200 && jx::s(t, "token").size() == 48);
+  const QByteArray key = "X-OpenStudio: " + QByteArray::fromStdString(jx::s(t, "token")) + "\r\n";
+  CHECK(code(ask(port, "POST", "/command", cmd, key)) == 200 && d.option("queue"));
+  CHECK(code(ask(port, "POST", "/command", R"({"op":"go","id":"x"})", key)) == 409 && code(ask(port, "POST", "/command", "[", key)) == 400);
+  // Whoever watches gets the list, and what changes
+  QTcpSocket w;
+  w.connectToHost("127.0.0.1", port);
+  wait([&] { return w.state() == QAbstractSocket::ConnectedState; }, 3000);
+  w.write("GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n");
+  QByteArray got;
+  auto until = [&](const char* x) { wait([&] { got += w.readAll(); return got.contains(x); }, 3000); return got.contains(x); };
+  CHECK(until("\"playing\":") && got.contains("\"name\":\"One\"") && got.contains("\"sections\":[") && s.watching() == 1);
+  got.clear();
+  d.command({{"op", "set"}, {"id", d.songs()[0].id.toStdString()}, {"loop", true}});
+  CHECK(until("\"loop\":true"));
+  // Guessing does not go on for long, and another PIN puts everybody out
+  for (int i = 0; i < 5; ++i) ask(port, "POST", "/login", R"({"pin":"0"})", "X-OpenStudio: -\r\n");
+  CHECK(code(ask(port, "POST", "/login", R"({"pin":"1234"})", "X-OpenStudio: -\r\n")) == 429);
+  live::Server::setPin("");
+  CHECK(code(ask(port, "POST", "/command", cmd, key)) == 403);
+  s.stop();
+  wait([&] { return w.state() == QAbstractSocket::UnconnectedState; }, 2000);
+  CHECK(!s.running() && w.state() == QAbstractSocket::UnconnectedState);
+}
+
+static void windows(const QString& shots) {
+  const QString lib = place->filePath("library");
+  QSettings().setValue("live/library", lib);
+  std::map<QString, json> files;
+  json songs;
+  twoSongs(&files, &songs);
+  for (const auto& [k, title] : {std::pair{"a", "One"}, std::pair{"b", "Two"}}) {
+    QDir().mkpath(lib + '/' + title);
+    CHECK(QDir().rename(place->filePath(k) + "/Media", lib + '/' + title + "/Media"));
+    json p = files[k];
+    p.erase("root");
+    QFile f(lib + '/' + title + '/' + title + ".tram");
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(QByteArray::fromStdString(p.dump())) > 0);
+  }
+  shell::MainWindow w({true});
+  w.setAttribute(Qt::WA_DontShowOnScreen);
+  w.show();
+  auto shot = [&](QWidget* x, const char* n) { if (!shots.isEmpty()) x->grab().save(shots + '/' + n); };
+  QString made;
+  {
+    shell::Setlist d(w.context(), &w);
+    d.setAttribute(Qt::WA_DontShowOnScreen);
+    d.show();
+    auto* l = d.findChild<QListWidget*>("library");
+    CHECK(l->count() == 2);
+    l->selectAll();
+    d.findChild<QPushButton*>("add")->click();
+    auto* t = d.findChild<QTableWidget*>("songs");
+    CHECK(t->rowCount() == 2);
+    t->selectRow(1);
+    d.findChild<QPushButton*>("earlier")->click();
+    CHECK(t->item(0, 0)->text() == "Two");
+    static_cast<QSpinBox*>(t->cellWidget(0, 1))->setValue(-2);
+    static_cast<QComboBox*>(t->cellWidget(0, 2))->setCurrentIndex(2);
+    d.name->setText("Sunday: 10/11");
+    shot(&d, "setlist.png");
+    d.open = [&](const QString& f) { made = f; };
+    QString e;
+    CHECK(d.make(&e) && made == lib + "/Setlists/Sunday- 10-11/Sunday- 10-11.tram");
+  }
+  CHECK(w.openPath(made) && w.lastProblems.isEmpty());
+  AppContext* c = w.context();
+  CHECK(jx::arr(jx::at(jx::at(c->doc->p(), "extra"), "setlist"), "songs").size() == 2);
+  CHECK(c->run("live.window") && c->run("live.nextSection"));
+  auto* live = w.findChild<shell::LiveWindow*>();
+  CHECK(live);
+  if (!live) return;
+  auto* tree = live->findChild<QTreeWidget*>("list");
+  CHECK(tree->topLevelItemCount() == 2 && tree->topLevelItem(0)->childCount() == 3 && tree->topLevelItem(0)->text(0) == "1. Two  (-2)" && tree->topLevelItem(0)->text(2) == "Straight on");
+  wait([&] { return live->findChild<QLabel*>("section")->text() == "S1"; }, 2000);
+  CHECK(live->findChild<QLabel*>("song")->text() == "Two" && live->findChild<QLabel*>("section")->text() == "S1");
+  emit tree->itemClicked(tree->topLevelItem(1), 0);
+  wait([&] { return live->findChild<QLabel*>("song")->text() == "One"; }, 2000);
+  CHECK(live->findChild<QLabel*>("song")->text() == "One");
+  shot(live, "live.png");
+  {  // The open session is brought up to date, and undone in one step
+    c->engine->engine().stopTransport();
+    wait([&] { return !c->engine->playing(); }, 2000);
+    shell::Setlist d(c, &w);
+    auto* t = d.findChild<QTableWidget*>("songs");
+    CHECK(t->rowCount() == 2 && static_cast<QSpinBox*>(t->cellWidget(0, 1))->value() == -2);
+    t->selectRow(0);
+    d.findChild<QPushButton*>("remove")->click();
+    QString e;
+    CHECK(d.make(&e) && live::songsOf(c->doc->p()).size() == 1 && tree->topLevelItemCount() == 1);
+    c->doc->undo();
+    CHECK(live::songsOf(c->doc->p()).size() == 2 && tree->topLevelItemCount() == 2);
+  }
+  auto* m = shell::createAudioMenu(c, &w, [] {});
+  emit m->aboutToShow();
+  bool device = false;
+  for (QAction* a : m->actions()) device |= a->menu() || a->isCheckable();
+  CHECK(device && m->actions().size() >= 5);
+  m->ensurePolished(); m->adjustSize();
+  shot(m, "audio.png");
+  shot(&w, "main.png");
+}
+
 int main(int argc, char** argv) {
   QStandardPaths::setTestModeEnabled(true);
   QApplication app(argc, argv);
@@ -263,6 +416,8 @@ int main(int argc, char** argv) {
   std::thread t(jumps);  // needs no Qt
   list();
   directs();
+  serves();
+  windows(argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString());
   t.join();
   if (!fails) std::puts("live ok");
   return fails ? 1 : 0;

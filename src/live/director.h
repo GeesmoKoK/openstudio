@@ -18,12 +18,14 @@ class Director : public QObject {
   double position() const;                                // quarter notes; where it goes to while a move is on its way
   int song() const { return song_; }                      // -1: between songs
   int section() const { return section_; }                // of that song, or -1
+  bool playing() const { return playing_; }
   const QString& queued() const { return queued_; }       // section or song that comes when this section ends
   double waiting() const;                                 // seconds until the next song starts by itself; -1: it does not
   bool option(const char* key) const;                     // "queue": a choice waits for the end of the section; "autoStop": songs that say nothing else stop at their end
   bool flag(int song, int section, const char* key) const;  // "skip" or "loop"; section -1: of the song
   // {op}: play, stop (at the start of the song), pause, toggle, next, prev, nextSection, prevSection, restart, cancel, loop (where it is)
   // {op:"go", id, when:"now"|"end", play:bool}: a song or section; without `when` as the option says
+  // {op:"cue", id}: stops, ready there
   // {op:"set", id, skip|loop|atEnd|wait: value}, {op:"order", ids:[...]}, {op:"option", key, value}
   bool command(const json& c);
   void addCommands();                                     // live.*, for keys and MIDI buttons

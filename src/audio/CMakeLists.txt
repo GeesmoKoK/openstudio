@@ -75,7 +75,7 @@ if(WIN32)  # Steinberg's ASIO SDK, under the GPL 3 since 2.3.4
   target_link_libraries(asiosdk PUBLIC ole32 advapi32 user32)
   target_compile_definitions(rtaudio PRIVATE __WINDOWS_ASIO__)
   target_include_directories(rtaudio PRIVATE asio)
-  target_link_libraries(rtaudio PUBLIC asiosdk)
+  target_link_libraries(rtaudio asiosdk)
 endif()
 
 # ---- hosting class, shared with the scanner process ----

@@ -91,7 +91,7 @@ Smaller pieces:
 - Plug-in parameter automation when reading a `.song`
 - VST2, AU, CLAP and LV2 plug-ins; plug-ins with several outputs; MIDI device hot-plug; bank and program of an external instrument, a delay of its own, and its audio return on the same track
 - Video track
-- ASIO drivers on Windows (it uses WASAPI): the files of the ASIO SDK are not included
+- Tests of ASIO with a real sound card: it is included on Windows, and nobody has tried it on hardware yet
 - New in 8.2: several marker tracks, per-note sound variations, MIDI 2.0
 
 ## Limits of `.song`

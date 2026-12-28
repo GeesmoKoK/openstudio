@@ -19,7 +19,7 @@ using Reader = std::function<json(const QString& file, QString* error)>;  // the
 // effects, outputs, live inputs), and so do the changes made to the tracks of the songs that are still there.
 json build(json base, const json& songs, const Reader& read, QStringList* problems);
 
-struct Part { QString id, name; double a = 0, b = 0; };                  // quarter notes
+struct Part { QString id, name; double a = 0, b = 0; quint32 color = 0; };  // quarter notes
 struct Song : Part { std::vector<Part> sections; };
 std::vector<Song> songsOf(const json& p);                                 // in the order they are played
 }  // namespace tram::live

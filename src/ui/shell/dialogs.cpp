@@ -38,6 +38,7 @@
 #include "icons.h"
 #include "shell.h"
 #include "audio_menu.h"
+#include "live/server.h"
 #include "prep/speech.h"
 #include "song_prep.h"
 #include "speech_download.h"
@@ -605,6 +606,13 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
   li->addRow(QObject::tr("Prepared songs are in"), sh);
   QObject::connect(browse, &QPushButton::clicked, d, [d, songs] { if (const QString f = QFileDialog::getExistingDirectory(d, QObject::tr("Folder of the prepared songs"), songs->text()); !f.isEmpty()) songs->setText(f); });
   save->push_back([songs](QSettings& q) { if (QDir::isAbsolutePath(songs->text().trimmed())) q.setValue("live/library", songs->text().trimmed()); });
+  spin(li, QObject::tr("Web page: port"), "live/port", 1024, 65535, 8090, "");
+  auto* pin = new QLineEdit(live::Server::pin());
+  pin->setObjectName("pin");
+  pin->setMaxLength(32);
+  pin->setPlaceholderText(QObject::tr("None: anyone on the network can control it"));
+  li->addRow(QObject::tr("Web page: PIN to control"), pin);
+  save->push_back([pin](QSettings&) { live::Server::setPin(pin->text().trimmed()); });
   auto* about = new QLabel(QObject::tr("When a song is prepared, the names of its sections can be taken from what the guide track says. This is done on this computer and needs a file of %1 MB, downloaded once from huggingface.co.").arg(prep::speechModel().size / 1000000));
   about->setObjectName("dim");
   about->setWordWrap(true);

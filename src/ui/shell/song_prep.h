@@ -16,6 +16,7 @@ class SongPrep : public QDialog {
   ~SongPrep() override;
   void start(const QStringList& files, const QString& title);
   QString save(QString* error);            // the session file; empty when it could not be written
+  static QString fileName(QString title);  // what a file system takes
   static QString library();                // folder of the songs
   std::function<void(const QString&)> open;     // the session, in the program
   std::function<void()> options;               // where the speech reading is downloaded

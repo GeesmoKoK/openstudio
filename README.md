@@ -23,7 +23,8 @@ OpenStudio works in a similar way to Studio One, and reads and writes its `.song
 - **Editors:** notes, drums, patterns, score and audio
 - **Mixer:** inserts, sends, sidechain, cue mixes, groups, VCA, scenes, automation
 - **Sound:** built-in effects and instruments of its own, and VST3 plug-ins
-- **Live:** [prepares a song](docs/live.md) from a folder of separate tracks: tempo and bars from the click, sections from what the guide says, buses
+- **Live:** [plays multitracks](docs/live.md): prepares each song from its separate tracks, makes a session from the songs of the day in any order and key, and jumps between songs and sections, also from a phone
+- **Audio menu:** sound card, buffer and sample rate; ASIO and WASAPI on Windows, PipeWire, JACK, PulseAudio and ALSA on Linux
 - **Files:** `.song`, DAWproject and MIDI; export to WAV and FLAC, and to MP3, AIFF, Ogg and M4A when `ffmpeg` is installed
 
 [docs/PARITY.md](docs/PARITY.md) lists what is tested, untested and missing: a clip launcher, a mastering page, a show page and others.
@@ -41,7 +42,7 @@ Get the files from the [latest release](https://github.com/GeesmoKoK/openstudio/
 | Fedora | `OpenStudio-…-x86_64.rpm` | `sudo dnf install ./OpenStudio-*.rpm` |
 | Other Linux (Ubuntu 22.04, Debian 12… or newer) | `OpenStudio-…-x86_64.AppImage` | Make it executable and run it. No installation |
 
-No account, no analytics. The program connects to the internet only if you press Download in Options ▸ Live, for the file that lets it read guide tracks.
+No account, no analytics. The web page for playing live is off until you turn it on. The program connects to the internet only if you press Download in Options ▸ Live, for the file that lets it read guide tracks.
 
 ## Build from source
 

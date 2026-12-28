@@ -38,8 +38,8 @@ QString cleanTitle(QString t) {  // "03 - My_song (Multitracks)" -> "My song"
   t.remove(QRegularExpression("^\\s*\\d{1,3}\\s*[-._)]\\s*(?=\\S)"));
   return t.simplified();
 }
-QString fileName(QString t) { for (QChar& c : t) if (QStringLiteral("/\\:*?\"<>|").contains(c) || c < QChar(' ')) c = '-'; while (t.endsWith('.') || t.endsWith(' ')) t.chop(1); while (t.startsWith('.')) t.remove(0, 1); return t.simplified().left(100); }
 }  // namespace
+QString SongPrep::fileName(QString t) { for (QChar& c : t) if (QStringLiteral("/\\:*?\"<>|").contains(c) || c < QChar(' ')) c = '-'; while (t.endsWith('.') || t.endsWith(' ')) t.chop(1); while (t.startsWith('.')) t.remove(0, 1); return t.simplified().left(100); }
 
 QString SongPrep::library() { return QSettings().value("live/library", QStandardPaths::writableLocation(QStandardPaths::MusicLocation) + "/OpenStudio songs").toString(); }
 

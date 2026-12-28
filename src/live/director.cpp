@@ -184,6 +184,12 @@ bool Director::command(const json& c) {
     const std::string when = jx::s(c, "when", option("queue") ? "end" : "now");
     if (plays && when == "end" && song_ >= 0) queued_ = queued_ == jx::q(c, "id") ? QString() : jx::q(c, "id");  // again: not after all
     else { queued_.clear(); go(x < 0 ? entry(s) : songs_[size_t(s)].sections[size_t(x)].a, plays || jx::b(c, "play", true)); }
+  } else if (op == "cue") {
+    int s, x;
+    if (!find(jx::q(c, "id"), &s, &x)) return false;
+    queued_.clear();
+    e.pause();
+    go(x < 0 ? entry(s) : songs_[size_t(s)].sections[size_t(x)].a, false);
   } else if (op == "cancel") { queued_.clear(); wait_.stop(); }
   else if (op == "loop") {
     if (song_ < 0) return false;

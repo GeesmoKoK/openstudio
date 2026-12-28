@@ -28,6 +28,7 @@
 #include "icons.h"
 #include "shell.h"
 #include "audio_menu.h"
+#include "live_ui.h"
 #include "song_prep.h"
 #include "ui/arrange/view.h"
 #include "ui/midi_links.h"
@@ -65,6 +66,9 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   s_ = new ArrangeState(ctx_);
   connect(new MidiLinks(ctx_), &MidiLinks::message, s_, &ArrangeState::message);
   session_ = new Session(ctx_, this);
+  director_ = new live::Director(ctx_, this);
+  server_ = new live::Server(director_, this);
+  server_->name = [this] { return jx::q(doc_->p(), "name"); };
   setWindowIcon(icon("app"));
   setAcceptDrops(true);
   registerArrangeCommands(s_);
@@ -188,6 +192,7 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
     if (arrange::projectEnd(doc_->p(), s_->tm()) > 0) view_->zoomToFit(); else { s_->pxQn = 24; emit s_->viewChanged(); }
     retitle();
     showStart(false);
+    if (director_->active() && !opt_.headless) QTimer::singleShot(0, this, [this] { ctx_->run("live.window"); });  // once the one of the session before is gone
     if (const auto gone = s_->missingMedia().size(); gone && !opt_.headless) {
       auto* b = new QMessageBox(QMessageBox::Warning, tr("Missing files"), tr("%1 audio files of this session are not where they were.").arg(gone), QMessageBox::Close, this);
       b->setAttribute(Qt::WA_DeleteOnClose);
@@ -230,7 +235,7 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   if (!opt_.headless) {
     const QByteArray g = QSettings().value("window").toByteArray();
     if (g.isEmpty() || !restoreGeometry(g)) resize(1480, 900);
-    QTimer::singleShot(0, this, [this] { startAudio(); if (ctx_->links) ctx_->links->refreshInputs(); });
+    QTimer::singleShot(0, this, [this] { startAudio(); if (ctx_->links) ctx_->links->refreshInputs(); if (QString e; QSettings().value("live/web").toBool()) startServer(server_, &e); });
   } else resize(1480, 900);
 }
 MainWindow::~MainWindow() {
@@ -589,7 +594,7 @@ void MainWindow::commands() {
     dialog("options", [this] {
       QDialog* d = createOptions(s_, this);
       const json was = audioConfig();
-      connect(d, &QDialog::accepted, this, [this, was] { applySettings(); if (audioConfig() != was) startAudio(); });
+      connect(d, &QDialog::accepted, this, [this, was] { applySettings(); if (audioConfig() != was) startAudio(); if (QString e; server_->running()) startServer(server_, &e); });
       return d;
     });
   });
@@ -601,6 +606,22 @@ void MainWindow::commands() {
       return d;
     });
   });
+  add("tools.setlist", "Tools", tr("Songs for a service..."), "", [=, this] {
+    dialog("setlist", [this] {
+      auto* d = new Setlist(ctx_, this);
+      d->open = [this](const QString& f) { openPath(f); };
+      return d;
+    });
+  });
+  add("live.window", "Live", tr("Live"), "F9", [=, this] {
+    dialog("live", [this] {
+      auto* d = new LiveWindow(ctx_, director_, server_, this);
+      d->options = [this] { ctx_->run("tools.options"); };
+      d->edit = [this] { ctx_->run("tools.setlist"); };
+      return d;
+    });
+  });
+  director_->addCommands();
   add("tools.find", "Tools", tr("Find a command..."), "Ctrl+K", [=, this] { dialog("find", [this] { return createFinder(s_, this); }); });
   add("tools.keys", "Tools", tr("Key commands..."), "", [=, this] { dialog("keys", [this] { return createKeyEditor(s_, this); }); });
   add("tools.macros", "Tools", tr("Macros..."), "", [=, this] { dialog("macros", [this] { return createMacroEditor(s_, this); }); });
@@ -679,7 +700,7 @@ void MainWindow::menus() {
   o->addSeparator();
   macroMenu_ = o->addMenu(tr("Macros"));
   connect(macroMenu_, &QMenu::aboutToShow, this, [this] { macroMenu_->clear(); for (const Command& c : ctx_->commands) if (c.id.startsWith("macro.")) macroMenu_->addAction(QString(c.title).replace("&", "&&"), this, [this, id = c.id] { ctx_->run(id); }); if (macroMenu_->isEmpty()) macroMenu_->addAction(tr("Nothing yet"))->setEnabled(false); });
-  more(o, {"tools.prepareSong", "-", "tools.find", "tools.macros", "tools.keys", "-", "pool.locateMissing", "pool.removeUnused", "tools.audioRestart", "tools.options"});
+  more(o, {"tools.prepareSong", "tools.setlist", "live.window", "-", "tools.find", "tools.macros", "tools.keys", "-", "pool.locateMissing", "pool.removeUnused", "tools.audioRestart", "tools.options"});
   menuBar()->addMenu(createAudioMenu(ctx_, this, [this] { startAudio(); }));
   build(tr("&Help"), {"help.about"});
   syncActions();

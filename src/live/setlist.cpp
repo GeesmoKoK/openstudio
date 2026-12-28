@@ -9,7 +9,7 @@
 
 namespace tram::live {
 json entry(const QString& file, const QString& title) {
-  return {{"id", newId("song")}, {"file", file.toStdString()}, {"title", title.toStdString()}, {"transpose", 0}, {"atEnd", "stop"}};
+  return {{"id", newId("song")}, {"file", file.toStdString()}, {"title", title.toStdString()}, {"transpose", 0}, {"atEnd", "auto"}};
 }
 QString shown(const QString& file, const QString& library) {
   const QString r = QDir(library).relativeFilePath(file);
@@ -222,7 +222,7 @@ std::vector<Song> songsOf(const json& p) {
     if (jx::s(r, "kind") != "SONG" || jx::s(r, "id") != jx::s(s, "id")) continue;
     Song k;
     k.id = jx::q(s, "id"); k.name = jx::q(s, "title"); k.a = jx::d(r, "start"); k.b = jx::d(r, "end");
-    for (const json& x : regions) if (jx::s(x, "kind") == "SECTION" && jx::d(x, "start") >= k.a - 1e-6 && jx::d(x, "start") < k.b - 1e-6) k.sections.push_back({jx::q(x, "id"), jx::q(x, "name"), jx::d(x, "start"), std::min(jx::d(x, "end"), k.b)});
+    for (const json& x : regions) if (jx::s(x, "kind") == "SECTION" && jx::d(x, "start") >= k.a - 1e-6 && jx::d(x, "start") < k.b - 1e-6) k.sections.push_back({jx::q(x, "id"), jx::q(x, "name"), jx::d(x, "start"), std::min(jx::d(x, "end"), k.b), jx::argb(x)});
     std::sort(k.sections.begin(), k.sections.end(), [](const Part& a, const Part& b) { return a.a < b.a; });
     out.push_back(std::move(k));
     break;

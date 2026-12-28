@@ -13,6 +13,7 @@ class QTabWidget;
 namespace tram {
 namespace arrange { class ArrangeView; }
 class PluginHost;
+namespace live { class Director; class Server; }
 
 namespace shell {
 class StartPage;
@@ -61,6 +62,8 @@ class MainWindow : public QMainWindow {
   ArrangeState* s_;
   Session* session_;
   PluginHost* host_ = nullptr;
+  live::Director* director_;
+  live::Server* server_;
   arrange::ArrangeView* view_;
   QWidget *inspector_, *browser_, *mixer_, *editor_, *workspace_;
   QTabWidget* bottom_;
