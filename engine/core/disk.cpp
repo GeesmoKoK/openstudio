@@ -289,8 +289,8 @@ int Engine::Impl::outPort(const std::string& id) {
 }
 void Engine::Impl::flushMidiOut(int64_t upTo) {
   MidiOutMsg m;
-  while (midiOut.pop(m)) dueOut.emplace(m.tsNanos, m);
-  for (auto it = dueOut.begin(); it != dueOut.end() && it->first <= upTo; it = dueOut.erase(it)) {
+  while (midiOut.pop(m)) dueOut.emplace(std::pair{m.block, m.tsNanos}, m);
+  for (auto it = dueOut.begin(); it != dueOut.end() && it->first.second <= upTo; it = dueOut.erase(it)) {
     std::string to = midiClockPort;
     if (it->second.port >= 0) { std::lock_guard<std::mutex> l(portMx); to = outPorts[(size_t)it->second.port]; }
     if (midiDrv && !to.empty()) midiDrv->send(to, it->second.b, it->second.len, it->second.tsNanos);

@@ -151,6 +151,7 @@ void removeLayer(json& track, int lane);
 void targetRange(const json& track, const std::string& target, double* lo, double* hi, double* def);
 json* autoLane(json& track, const std::string& target, bool create = true);  // a plug-in parameter gets its own range
 double autoValue(const json& lane, double t);
+void shiftAuto(json& lane, double a, double b, const std::function<double(double)>& fn);  // the values from a to b, and only those
 void autoRange(const std::string& target, double* lo, double* hi, double* def);
 double laneQ(const json& lane, double t, const TimeMap&);   // lane time -> qn
 double laneT(const json& lane, double q, const TimeMap&);

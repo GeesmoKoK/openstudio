@@ -199,11 +199,16 @@ void registerArrangeCommands(ArrangeState* s) {
     {"tool.paint", "Paint tool", "5"}, {"tool.mute", "Mute tool", "6"}, {"tool.bend", "Bend tool", "7"}, {"tool.listen", "Listen tool", "8"}};
   for (int i = 0; i < 8; ++i) r.add(tools[i].id, "Tools", T(tools[i].title), tools[i].key, [=] { c->setTool(AppContext::Tool(i)); }, [=] { return c->tool == i; });
   static const struct { const char *id, *title; int tool; } second[] = {{"second.range", "Ctrl borrows: range", 1}, {"second.split", "Ctrl borrows: split", 2}, {"second.erase", "Ctrl borrows: erase", 3},
-    {"second.paint", "Ctrl borrows: paint", 4}, {"second.mute", "Ctrl borrows: mute", 5}, {"second.listen", "Ctrl borrows: listen", 7}};
+    {"second.paint", "Ctrl borrows: paint", 4}, {"second.mute", "Ctrl borrows: mute", 5}, {"second.bend", "Ctrl borrows: bend", 6}, {"second.listen", "Ctrl borrows: listen", 7}};
   c->smartArrow = QSettings().value("smartArrow").toBool();
   r.add("arrow.smart", "Tools", T("Arrow selects ranges in the upper half of a track"), "Shift+1", [=] { c->smartArrow = !c->smartArrow; QSettings().setValue("smartArrow", c->smartArrow); emit s->flagsChanged(); }, [=] { return c->smartArrow; });
   c->secondTool = AppContext::Tool(std::clamp(QSettings().value("secondTool", 1).toInt(), 1, 7));
   for (const auto& x : second) r.add(x.id, "Tools", T(x.title), "", [=, k = x.tool] { c->secondTool = AppContext::Tool(k); QSettings().setValue("secondTool", k); emit s->flagsChanged(); }, [=, k = x.tool] { return c->secondTool == k; });
+  r.add("second.next", "Tools", T("Ctrl borrows: the next tool"), "", [=] {
+    const int k = c->secondTool % 7 + 1;
+    c->run(QByteArray(tools[k].id).replace("tool.", "second."));
+    emit s->message(QObject::tr("Ctrl borrows: %1").arg(T(tools[k].title)));
+  });
   static const struct { const char *id, *title; } shapes[] = {{"draw.free", "Draw freehand"}, {"draw.line", "Draw lines"}, {"draw.curve", "Draw curves"}, {"draw.sine", "Draw sine waves"}, {"draw.triangle", "Draw triangles"}, {"draw.saw", "Draw saws"}, {"draw.square", "Draw squares"}};
   for (int i = 0; i < 7; ++i) r.add(shapes[i].id, "Tools", T(shapes[i].title), "", [=] { s->shape = ArrangeState::Shape(i); emit s->flagsChanged(); }, [=] { return s->shape == i; });
   auto flag = [=](const char* id, const char* group, const QString& t, const char* key, bool ArrangeState::*f) { R->add(id, group, t, key, [=] { s->*f = !(s->*f); emit s->flagsChanged(); }, [=] { return s->*f; }); };
@@ -235,6 +240,13 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("edit.selectAll", "Edit", T("Select all"), "Ctrl+A", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0) k.insert(jx::q(e2, "id")); c->select(c->tracks, k); });
   r.add("edit.selectNone", "Edit", T("Deselect"), "Ctrl+D", [=] { s->points = {}; s->clearRange(); s->globalId.clear(); c->select({}, {}); });
   r.add("edit.selectTrackEvents", "Edit", T("Select events on track"), "Ctrl+Shift+A", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id")) && c->tracks.contains(jx::q(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0) k.insert(jx::q(e2, "id")); c->select(c->tracks, k); });
+  r.add("edit.selectMuted", "Edit", T("Select muted events"), "", [=] {
+    Ids k;
+    const auto away = s->away();
+    for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id"))) for (const json& e2 : jx::arr(t, "clips")) if (jx::i(e2, "lane", -1) < 0 && jx::b(e2, "mute")) k.insert(jx::q(e2, "id"));
+    if (k.isEmpty()) emit s->message(QObject::tr("No event is muted"));
+    c->select(c->tracks, k);
+  });
   r.add("edit.selectToEnd", "Edit", T("Select from cursor to end"), "", [=] { Ids k; const auto away = s->away(); for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id")) && (c->tracks.isEmpty() || c->tracks.contains(jx::q(t, "id")))) for (const json& e2 : jx::arr(t, "clips")) if (ops::q0(e2, s->tm()) >= c->cursorQn - 1e-6) k.insert(jx::q(e2, "id")); c->select(c->tracks, k); });
   auto copy = [=] {
     s->cutShared = nullptr;
@@ -540,22 +552,40 @@ void registerArrangeCommands(ArrangeState* s) {
   r.add("range.nextTransient", "Transport", T("Extend range to next transient (Shift+Tab on the timeline)"), "", [=] { s->toTransient(1, true); });
   r.add("range.previousTransient", "Transport", T("Shorten range to previous transient"), "Ctrl+Shift+Backspace", [=] { s->toTransient(-1, true); });
   r.add("event.reverse", "Event", T("Reverse audio"), "", [=] { if (anyPart()) return; takeEdit(QObject::tr("Reverse"), [](json& k, json& t) { if (!ops::isMidi(k)) t["reverse"] = !jx::b(t, "reverse"); }); });
+  struct Span { QString from, to; };
+  auto extend = [=, span = std::make_shared<Span>()](int dir) {  // from where it began, so that the way back takes tracks out again
+    QStringList l;
+    const auto away = s->away();
+    for (const json& t : jx::arr(d->p(), "tracks")) if (!away.count(jx::s(t, "id"))) l << jx::q(t, "id");
+    if (l.isEmpty()) return;
+    auto all = [&] { Ids k; const int a = int(l.indexOf(span->from)), b = int(l.indexOf(span->to)); if (a >= 0 && b >= 0) for (int i = std::min(a, b); i <= std::max(a, b); ++i) k.insert(l[i]); return k; };
+    if (c->tracks.isEmpty() || c->tracks != all()) {
+      span->from = QString::fromStdString(R->track());
+      for (const QString& id : l) if (c->tracks.contains(id)) { if (dir > 0) { span->from = id; break; } span->from = id; }
+      span->to = span->from;
+      for (const QString& id : l) if (c->tracks.contains(id)) { if (dir < 0) { span->to = id; break; } span->to = id; }
+    }
+    span->to = l[std::clamp<int>(int(l.indexOf(span->to)) + dir, 0, int(l.size()) - 1)];
+    c->select(all(), c->clips);
+  };
+  r.add("track.extendUp", "Track", T("Select the track above too (Shift+Up with no event selected)"), "", [=] { extend(-1); });
+  r.add("track.extendDown", "Track", T("Select the track below too (Shift+Down with no event selected)"), "", [=] { extend(1); });
   auto transpose = [=](int n) {
     const Ids ids = R->clips();
     if (ids.isEmpty()) { emit s->message(QObject::tr("Select one or more events first")); return; }
     d->edit(QObject::tr("Transpose"), [&](json& p) {
       std::set<const json*> seen;  // shared content moves once
-      ops::forClips(p, ids, [&](json&, json& k) {
+      ops::forClips(p, ids, [&](json& on, json& k) {
         json* t = ops::activeTake(k);
-        if (!t || jx::b(k, "locked")) return;
+        if (!t || jx::b(k, "locked") || (!ops::isMidi(k) && ops::isTape(on, *t))) return;
         if (!ops::isMidi(k)) { (*t)["pitchSemis"] = jx::d(*t, "pitchSemis") + n; return; }
         json* mid = ops::midiOf(p, *t);
         if (mid && seen.insert(mid).second) for (json& x : jx::arr(*mid, "notes")) x["pitch"] = std::clamp(jx::i(x, "pitch", 60) + n, 0, 127);
       });
     });
   };
-  r.add("event.transposeUp", "Event", T("Transpose up"), "Shift+Up", [=] { transpose(1); });
-  r.add("event.transposeDown", "Event", T("Transpose down"), "Shift+Down", [=] { transpose(-1); });
+  r.add("event.transposeUp", "Event", T("Transpose up"), "Shift+Up", [=] { if (R->clips().isEmpty()) extend(-1); else transpose(1); });
+  r.add("event.transposeDown", "Event", T("Transpose down"), "Shift+Down", [=] { if (R->clips().isEmpty()) extend(1); else transpose(-1); });
   r.add("event.octaveUp", "Event", T("Octave up"), "", [=] { transpose(12); });
   r.add("event.octaveDown", "Event", T("Octave down"), "", [=] { transpose(-12); });
   r.add("event.loopSource", "Event", T("Loop event content"), "", [=] { if (!anyPart()) R->eachClip(QObject::tr("Loop content"), [](json& k) { k["loopSource"] = !jx::b(k, "loopSource"); }); });

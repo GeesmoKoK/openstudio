@@ -35,7 +35,7 @@ struct RtEvent {
 };
 
 struct MidiInMsg { uint32_t port; uint32_t trackHash; uint8_t b[3]; uint8_t len; int64_t ts; };
-struct MidiOutMsg { uint8_t b[3]; uint8_t len; int64_t tsNanos; int port = -1; };  // port: of outPorts, or the one of the clock
+struct MidiOutMsg { uint8_t b[3]; uint8_t len; int64_t tsNanos; int port = -1; uint32_t block = 0; };  // port: of outPorts, or the one of the clock
 struct MidiRecMsg { TrackRT* rt; double t; int64_t abs; uint8_t b[3]; bool early = false; uint32_t gen = 0; bool over = false; };  // early: during the count-in; gen: the run it belongs to; over: held since the pass before
 
 uint32_t hashId(const std::string& s);
@@ -189,15 +189,17 @@ struct Engine::Impl {
   SpscRing<RtEvent> rtEvents{8192};
   MpscRing<MidiInMsg> midiIn{4096};  // pushed by sendMidi (control) and onMidiInput (MIDI thread)
   SpscRing<MidiOutMsg> midiOut{8192};
-  std::multimap<int64_t, MidiOutMsg> dueOut;  // drvMx: taken from the ring, waiting for their time
+  std::multimap<std::pair<uint32_t, int64_t>, MidiOutMsg> dueOut;  // drvMx: taken from the ring, waiting for their time; blocks keep their order, whenever they were asked for
   std::mutex portMx;                          // a leaf: guards outPorts, which only grows
   std::vector<std::string> outPorts;          // ports that tracks play to
   uint32_t outBusy = 0;                       // those that have been played to since they were last silenced (audio thread)
-  uint64_t outVersion = 0;                    // graph they were last checked for (audio thread)
+  uint32_t outBlock = 0;                      // counts them (audio thread)
   int64_t outNs = 0;                          // when the first frame of this block is heard (audio thread)
   int outPort(const std::string& id);
   void sendOut(int port, int frame, uint8_t st, uint8_t d1, uint8_t d2);
   void silenceOut(int port);                  // lets go of keys and pedals
+  void letGoOutside(TrackRT& rt);             // of what this track holds there
+  static bool mutedAt(Graph& g, int k, double pos, bool rolling);  // by its switch, its lane, a VCA or what it plays through
   void midiToOutside(Graph& g, Node& nd, int k, const MidiEvent* ev, int count);
   void flushMidiOut(int64_t upTo);            // drvMx held: sends what is due
   SpscRing<MidiRecMsg> midiRec{16384};

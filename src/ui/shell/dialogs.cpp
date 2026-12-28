@@ -61,6 +61,9 @@ StartPage::StartPage(QWidget* parent) : QWidget(parent) {
   connect(open, &QPushButton::clicked, this, [this] { emit openRequested({}); });
   left->addSpacing(18);
   left->addWidget(open);
+  back = new QPushButton(tr("Back to the open session"));
+  back->setObjectName("back"); back->setMinimumHeight(30);
+  left->addWidget(back);
   left->addSpacing(20);
   recovery_ = new QVBoxLayout;
   recovery_->setSpacing(6);

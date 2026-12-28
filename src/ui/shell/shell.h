@@ -1,5 +1,6 @@
 // Panels and dialogs of the main window. Each factory returns a self-contained widget that follows the ArrangeState.
 #pragma once
+#include <QPushButton>
 #include <QDialog>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -13,7 +14,10 @@ class CommandButton : public QToolButton {
  public:
   CommandButton(ArrangeState* s, const QString& id, const QString& iconName, QWidget* parent = nullptr);
   void refresh();
+ protected:
+  void paintEvent(QPaintEvent* e) override;
  private:
+  bool second() const;  // the tool that Ctrl borrows
   ArrangeState* s_;
   QString id_;
 };
@@ -29,6 +33,7 @@ class StartPage : public QWidget {
  public:
   explicit StartPage(QWidget* parent);
   void refresh();
+  QPushButton* back;  // to the session that is open
  signals:
   void openRequested(const QString& file);  // empty: ask
   void createRequested(const QString& templateId);

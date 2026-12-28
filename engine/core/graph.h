@@ -81,8 +81,9 @@ struct TrackRT {
   uint16_t sent[16][128] = {};       // key and channel a held key was sent as, plus one: its release goes there too, whatever the transposition is by then (audio thread)
   double midiT = -1e18;              // where its parts were played up to, across graphs, and in which run (audio thread)
   uint32_t midiGen = 0;
-  int midiOut = -1;                  // the port its notes went to last (audio thread)
-  bool outMuted = false;
+  int midiOut = -1;                  // port and channel its notes went to last (audio thread)
+  uint64_t outKeys[16][2] = {};      // keys and pedals held there, by channel as sent (audio thread)
+  uint16_t outPedal = 0;
 };
 
 struct FxRT {

@@ -213,6 +213,7 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
     v->addWidget(ok, 0, Qt::AlignRight);
     b->show();
   });
+  connect(start_->back, &QPushButton::clicked, this, [this] { showStart(false); });
   connect(start_, &StartPage::openRequested, this, [this](const QString& f) { if (f.isEmpty()) ctx_->run("file.open"); else openPath(f); });
   connect(start_, &StartPage::createRequested, this, [this](const QString& t) { if (maybeSave()) session_->create(t); });
   connect(start_, &StartPage::recoverRequested, this, [this](const Recovery& r) { QString e; if (maybeSave() && !session_->recover(r, &e)) complain(tr("Recovery"), e); });
@@ -237,15 +238,15 @@ MainWindow::~MainWindow() {
 }
 
 bool MainWindow::idle() const { return !s_->busy() && s_->peaks.idle(); }
-void MainWindow::begin() {
+void MainWindow::begin(bool opened) {
   QSettings q;
   const QString how = q.value("start", q.value("startPage", true).toBool() ? "page" : "none").toString();
   if (!Session::recoveries().isEmpty()) { showStart(true); return; }  // it offers what a crash left behind
-  if (how == "none") return;
+  if (opened || how == "none") return;
   if (const QString last = q.value("recent").toStringList().value(0); how == "last" && QFile::exists(last) && openPath(last)) return;
   showStart(true);
 }
-void MainWindow::showStart(bool on) { if (on) start_->refresh(); stack_->setCurrentIndex(on ? 0 : 1); }
+void MainWindow::showStart(bool on) { if (on) { start_->refresh(); start_->back->setVisible(!session_->path.isEmpty() || !jx::arr(doc_->p(), "tracks").empty()); } stack_->setCurrentIndex(on ? 0 : 1); }
 void MainWindow::retitle() {
   const QString n = session_->path.isEmpty() ? tr("Untitled") : QFileInfo(session_->path).fileName();
   setWindowTitle(n + "[*] - OpenStudio");
@@ -642,11 +643,12 @@ void MainWindow::menus() {
   connect(recentMenu_, &QMenu::aboutToShow, this, [this] { recentMenu_->clear(); for (const QString& p : Session::recent()) recentMenu_->addAction(QFileInfo(p).fileName(), this, [this, p] { openPath(p); })->setToolTip(p); if (recentMenu_->isEmpty()) recentMenu_->addAction(tr("Nothing yet"))->setEnabled(false); });
   auto more = [&](QMenu* m, const QStringList& ids) { for (const QString& id : ids) { if (id == "-") { m->addSeparator(); continue; } if (!ctx_->commands.contains(id)) continue; QAction* a = m->addAction(ctx_->commands[id].title); connect(a, &QAction::triggered, this, [this, id] { ctx_->run(id); }); actions_[id] = a; } };
   more(f, {"file.startPage", "file.close", "-", "file.save", "file.saveAs", "file.saveSong", "file.saveTemplate", "-", "file.saveVersion", "file.restoreVersion", "-", "file.import", "file.importSession", "-", "file.exportMix", "file.exportStems", "file.exportMidi", "file.exportDawproject", "-", "file.quit"});
-  build(tr("&Edit"), {"edit.undo", "edit.redo", "edit.history", "-", "edit.cut", "edit.copy", "edit.paste", "edit.pasteOriginal", "edit.delete", "-", "edit.duplicate", "edit.duplicateInsert", "edit.duplicateShared", "edit.separateShared", "edit.repeat", "-", "edit.selectAll", "edit.selectNone", "edit.selectTrackEvents", "edit.selectToEnd", "-", "time.insert", "time.delete", "-", "edit.ripple", "edit.autoCrossfade", "edit.automationFollows", "edit.cursorFollows"});
+  build(tr("&Edit"), {"edit.undo", "edit.redo", "edit.history", "-", "edit.cut", "edit.copy", "edit.paste", "edit.pasteOriginal", "edit.delete", "-", "edit.duplicate", "edit.duplicateInsert", "edit.duplicateShared", "edit.separateShared", "edit.repeat", "-", "edit.selectAll", "edit.selectNone", "edit.selectTrackEvents", "edit.selectToEnd", "edit.selectMuted", "-", "time.insert", "time.delete", "-", "edit.ripple", "edit.autoCrossfade", "edit.automationFollows", "edit.cursorFollows"});
   build(tr("&Event"), {"event.edit", "event.rename", "event.color", "event.colorReset", "-", "event.split", "event.splitGrid", "event.glue", "event.nextTake", "event.previousTake", "event.dissolve", "event.bounce", "-", "event.quantize", "event.quantizeHalf", "event.restoreTiming", "groove.take", "-", "event.trimStart", "event.trimEnd", "event.fadeInToCursor", "event.fadeOutFromCursor", "event.crossfade", "event.clearFades", "-", "event.gainUp", "event.gainDown", "event.gainReset", "event.normalize", "event.reverse", "event.stripSilence", "event.fitTempo", "event.detectTempo", "event.tempoTrack", "event.tempoTrackBeats", "-",
                        "event.transposeUp", "event.transposeDown", "event.octaveUp", "event.octaveDown", "event.loopSource", "-", "event.moveToCursor", "event.nudgeLeft", "event.nudgeRight", "event.nudgeBarLeft", "event.nudgeBarRight", "-", "event.mute", "event.lock", "event.group", "event.ungroup"});
-  build(tr("T&rack"), {"track.addMany", "-", "track.addAudio", "track.addInstrument", "track.addFolder", "track.addBus", "track.addFx", "track.addVca", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.moveUp", "track.moveDown", "-", "track.list", "track.hide", "track.showAll", "track.showSelected", "track.showAtCursor", "track.showInLoop", "track.showSoloed", "track.hideEmpty", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-", "track.mute", "track.solo", "track.disable", "track.arm", "track.monitor", "input.instrumentFollows", "input.audioFollows", "inserts.toggle", "track.clearSolo", "track.clearMute", "-",
+  QMenu* tracks = build(tr("T&rack"), {"track.addMany", "-", "track.addAudio", "track.addInstrument", "track.addFolder", "track.addBus", "track.addFx", "track.addVca", "-", "track.duplicateEmpty", "track.duplicate", "track.delete", "track.color", "track.moveUp", "track.moveDown", "track.extendUp", "track.extendDown", "-", "track.list", "track.hide", "track.showAll", "track.showSelected", "track.showAtCursor", "track.showInLoop", "track.showSoloed", "track.hideEmpty", "-", "track.packFolder", "track.unpackFolder", "track.group", "track.ungroup", "-", "track.mute", "track.solo", "track.disable", "track.arm", "track.monitor", "input.instrumentFollows", "input.audioFollows", "inserts.toggle", "track.clearSolo", "track.clearMute", "-",
                        "track.showAutomation", "track.clearAutomation", "track.showLayers", "track.addLayer", "track.mainToLayer", "track.compRange", "edit.takesToLayers", "-", "track.freeze", "track.bounce"});
+  submenu(tracks, tr("Automation mode"), "automation.");
   QMenu* t = build(tr("Tra&nsport"), {"transport.toggle", "transport.play", "transport.pause", "transport.stop", "transport.returnToStart", "transport.record", "-", "transport.toStart", "transport.toEnd", "transport.barBack", "transport.barForward", "cursor.previousTransient", "cursor.nextTransient", "range.nextTransient", "range.previousTransient", "-", "transport.loop", "transport.loopSelection", "transport.loopFollows", "transport.locateMouse", "transport.toLoopStart", "transport.toLoopEnd", "transport.setLoopStart", "transport.setLoopEnd", "transport.loopBack", "transport.loopForward", "transport.punch", "transport.punchSelection", "-", "transport.metronome", "transport.metronomeSetup", "transport.renderClick", "transport.countIn", "transport.preRoll", "transport.preRollLength", "tempo.tap", "-", "transport.follow", "transport.follow.turn", "transport.follow.centre", "transport.follow.left", "-"});
   more(t, {"marker.add", "marker.next", "marker.previous", "marker.recall", "marker.list", "section.fromSelection", "section.fromMarkers", "section.duplicate", "section.moveToCursor", "section.delete", "chords.extract"});
   QMenu* v = build(tr("&View"), {"view.inspector", "view.editor", "view.mixer", "view.browser", "view.macroBar", "view.detachEditor", "view.detachMixer", "-", "view.zoomIn", "view.zoomOut", "view.zoomFit", "view.zoomSelection", "view.zoomLoop", "view.taller", "view.shorter", "-", "view.performance"});

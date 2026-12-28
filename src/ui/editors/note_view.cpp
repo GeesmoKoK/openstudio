@@ -572,7 +572,7 @@ class NoteView : public View {
   }
   void noteMenu(QPoint at) {
     auto* m = new QMenu(this); m->setAttribute(Qt::WA_DeleteOnClose);
-    for (const char* id : {"editor.quantize", "editor.legato", "editor.join", "editor.duplicate", "editor.mute", "editor.transpose.octaveUp", "editor.transpose.octaveDown", "editor.delete"}) {
+    for (const char* id : {"note.quantize", "note.legato", "note.join", "note.duplicate", "note.mute", "note.octave.up", "note.octave.down", "note.delete"}) {
       const Command c = s_->ctx->commands.value(id);
       auto* a = m->addAction(c.title); a->setShortcut(c.key);
       connect(a, &QAction::triggered, this, [this, i = QString(id)] { s_->ctx->run(i); });

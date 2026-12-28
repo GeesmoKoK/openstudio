@@ -35,11 +35,24 @@ CommandButton::CommandButton(ArrangeState* s, const QString& id, const QString& 
   if (id.startsWith("transport.")) connect(s, &ArrangeState::ticked, this, &CommandButton::refresh);
   refresh();
 }
+bool CommandButton::second() const {
+  static const char* tools[] = {"arrow", "range", "split", "erase", "paint", "mute", "bend", "listen"};
+  return id_.startsWith("tool.") && id_.mid(5) == tools[s_->ctx->secondTool];
+}
+void CommandButton::paintEvent(QPaintEvent* e) {
+  QToolButton::paintEvent(e);
+  if (!second()) return;
+  QPainter g(this);
+  g.setRenderHint(QPainter::Antialiasing);
+  g.setPen(Qt::NoPen); g.setBrush(isChecked() ? theme::text : theme::accent);
+  g.drawPolygon(QPolygonF{{width() - 9., height() - 3.}, {width() - 3., height() - 9.}, {width() - 3., height() - 3.}});
+}
 void CommandButton::refresh() {
   if (const auto c = s_->checks.constFind(id_); c != s_->checks.cend()) { if (!isCheckable()) setCheckable(true); setChecked((*c)()); }
   const auto it = s_->ctx->commands.constFind(id_);
   if (it == s_->ctx->commands.cend()) return;
-  const QString k = it->key.toString(QKeySequence::NativeText), tip = (k.isEmpty() ? it->title : it->title + "  (" + k + ")") + (id_ == "transport.metronome" ? tr(". Right-click for level and sound") : QString());
+  const QString k = it->key.toString(QKeySequence::NativeText), tip = (k.isEmpty() ? it->title : it->title + "  (" + k + ")") + (id_ == "transport.metronome" ? tr(". Right-click for level and sound") : second() ? tr(". Ctrl borrows it from the arrow") : QString());
+  if (id_.startsWith("tool.")) update();
   if (toolTip() != tip) { setToolTip(tip); setAccessibleName(it->title); }
 }
 
@@ -200,7 +213,17 @@ QWidget* createToolbar(ArrangeState* s, QWidget* parent) {
   cmd("edit.undo", "undo");
   cmd("edit.redo", "redo");
   h->addWidget(gap());
-  for (const char* t : {"arrow", "range", "split", "erase", "paint", "mute", "bend", "listen"}) cmd(QByteArray("tool.").append(t).constData(), t);
+  for (const char* t : {"arrow", "range", "split", "erase", "paint", "mute", "bend", "listen"}) {
+    auto* b = cmd(QByteArray("tool.").append(t).constData(), t);
+    if (t != std::string("arrow")) continue;
+    b->setPopupMode(QToolButton::MenuButtonPopup);
+    auto* m = new QMenu(b);
+    QObject::connect(m, &QMenu::aboutToShow, m, [s, m] {
+      m->clear();
+      for (const char* id : {"second.range", "second.split", "second.erase", "second.paint", "second.mute", "second.bend", "second.listen"}) { QAction* a = m->addAction(s->ctx->commands[id].title); a->setCheckable(true); a->setChecked(s->checks[id]()); QObject::connect(a, &QAction::triggered, m, [s, id] { s->ctx->run(id); }); }
+    });
+    b->setMenu(m);
+  }
   cmd("arrow.smart", "smart");
   auto* shape = new QComboBox;
   shape->setAccessibleName(QObject::tr("Drawing shape"));

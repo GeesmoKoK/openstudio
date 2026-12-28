@@ -165,7 +165,7 @@ card or MIDI devices. The tests of the six defects were also seen to fail withou
 | D4 | Of two events that start together, the longer one holds the other: no crossfade between them. |
 | D5 | The Pitch box leaves out the events that stretch like tape. It does not say how many it left out. |
 | D6 | The groove of an audio part comes from the events in it. |
-| F76 | Commands for the six automation modes, in the Track menu, for all selected tracks. Read is Shift+J and Touch is K; the others have no key. |
+| F76 | Commands for the six automation modes (put in the Track menu in round 27: this said so before it was true), for all selected tracks. Read is Shift+J and Touch is K; the others have no key. |
 | F77 | "MIDI to" in the inspector: a port and a channel for an instrument track. No bank or program, no delay of its own; its audio comes back on another track. Not tried with a real device. |
 | U76 | Alt+Shift and drag on an empty part of the arrangement. On an event these keys still drag a copy. No way back to the zoom before. |
 | U77 | A double click splits with the range tool too. |

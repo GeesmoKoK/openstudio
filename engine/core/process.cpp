@@ -557,7 +557,7 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
     }
   }
   runFxRange(g, nd, 1, n, ti, mi, mo);
-  if (nd.midiOut >= 0 || rt.midiOut >= 0) {  // what its instrument is given; without one, what its note effects made
+  if (nd.midiOut >= 0) {  // what its instrument is given; without one, what its note effects made
     bool tone = false;
     for (const auto& x : nd.fx) tone |= x.rt->isInstrument && x.rt->proc;
     if (tone) midiToOutside(g, nd, k, nd.midiIn.data(), hasMidiPath || panicPending ? nd.midiInN : 0); else midiToOutside(g, nd, k, mi.ev, mi.n);
@@ -717,34 +717,58 @@ void Engine::Impl::metronomeBlock(Graph& g, int n) {
 }
 
 void Engine::Impl::sendOut(int port, int frame, uint8_t st, uint8_t d1, uint8_t d2) {
-  midiOut.push(MidiOutMsg{{st, d1, d2}, (uint8_t)((st & 0xE0) == 0xC0 ? 2 : 3), outNs + (int64_t)(frame * 1e9 / sr), port});
+  midiOut.push(MidiOutMsg{{st, d1, d2}, (uint8_t)((st & 0xE0) == 0xC0 ? 2 : 3), outNs + (int64_t)(frame * 1e9 / sr), port, outBlock});
   outBusy |= 1u << port;
 }
 void Engine::Impl::silenceOut(int port) {
   for (int c = 0; c < 16; ++c) { sendOut(port, 0, (uint8_t)(0xB0 | c), 64, 0); sendOut(port, 0, (uint8_t)(0xB0 | c), 123, 0); }
   outBusy &= ~(1u << port);
 }
+void Engine::Impl::letGoOutside(TrackRT& rt) {
+  if (rt.midiOut < 0) return;
+  const int port = rt.midiOut >> 5;
+  for (int c = 0; c < 16; ++c) {
+    if (rt.outKeys[c][0] | rt.outKeys[c][1]) for (int d = 0; d < 128; ++d) if (rt.outKeys[c][d >> 6] >> (d & 63) & 1) sendOut(port, 0, (uint8_t)(0x80 | c), (uint8_t)d, 64);
+    if (rt.outPedal >> c & 1) sendOut(port, 0, (uint8_t)(0xB0 | c), 64, 0);
+    rt.outKeys[c][0] = rt.outKeys[c][1] = 0;
+  }
+  rt.outPedal = 0;
+}
+bool Engine::Impl::mutedAt(Graph& g, int k, double pos, bool rolling) {
+  auto off = [&](Node& nd) {
+    bool m = nd.rt->mute.load(std::memory_order_relaxed);
+    for (auto& a : nd.autos) if (a.type == AutoTarget::Mute) return autoVal(a, pos, m, rolling) > 0.5;
+    return m;
+  };
+  for (int guard = 0; k >= 0 && guard < 64; k = g.nodes[k].outTarget, ++guard) {
+    if (off(g.nodes[k])) return true;
+    for (int v : g.nodes[k].vcas) if (off(g.nodes[v])) return true;
+  }
+  return false;
+}
 void Engine::Impl::midiToOutside(Graph& g, Node& nd, int k, const MidiEvent* ev, int count) {
   TrackRT& rt = *nd.rt;
-  const int was = rt.midiOut;
-  const bool muted = rt.mute.load(std::memory_order_relaxed) || !g.audible[k];
-  const int now = nd.midiOut < 0 ? -1 : nd.midiOut << 5 | nd.midiOutCh;
-  // ponytail: silences the whole port, also for another track that plays to it
-  if (was >= 0 && outBusy >> (was >> 5) & 1 && (was != now || (muted && !rt.outMuted))) silenceOut(was >> 5);
-  rt.midiOut = now; rt.outMuted = muted;
-  if (now < 0) return;
+  rt.midiOut = nd.midiOut << 5 | nd.midiOutCh;  // a change has let go of the old one when the graph came
+  const bool rolling = tstate == TState::Rolling, solo = !g.audible[k];
+  if (solo || mutedAt(g, k, posArr[0], rolling)) letGoOutside(rt);
   for (int i = 0; i < count; ++i) {
     const MidiEvent& e = ev[i];
-    if (e.status < 0x80 || e.status >= 0xF0 || (muted && (e.status & 0xF0) == 0x90 && e.d2 > 0)) continue;
-    sendOut(nd.midiOut, (int)e.frame, nd.midiOutCh ? (uint8_t)((e.status & 0xF0) | (nd.midiOutCh - 1)) : e.status, e.d1, e.d2);
+    if (e.status < 0x80 || e.status >= 0xF0) continue;
+    const int c = nd.midiOutCh ? nd.midiOutCh - 1 : e.status & 15, d = e.d1 & 127;
+    const bool on = (e.status & 0xF0) == 0x90 && e.d2 > 0;
+    if (on && (solo || mutedAt(g, k, posArr[e.frame], rolling))) continue;
+    if (on) rt.outKeys[c][d >> 6] |= 1ull << (d & 63);
+    else if ((e.status & 0xE0) == 0x80) rt.outKeys[c][d >> 6] &= ~(1ull << (d & 63));
+    else if ((e.status & 0xF0) == 0xB0 && d == 64) rt.outPedal = uint16_t(e.d2 >= 64 ? rt.outPedal | 1u << c : rt.outPedal & ~(1u << c));
+    sendOut(nd.midiOut, (int)e.frame, (uint8_t)((e.status & 0xF0) | c), e.d1, e.d2);
   }
 }
 
 void Engine::Impl::midiClockBlock(Graph& g, int n) {
   bool rolling = tstate == TState::Rolling;
-  int64_t blockNs = nowNanos() + (int64_t)(outLat.load() * 1e9 / sr);
+  const int64_t blockNs = outNs;
   auto send = [&](int frame, uint8_t b0, uint8_t b1, uint8_t b2, int len) {
-    MidiOutMsg m{{b0, b1, b2}, (uint8_t)len, blockNs + (int64_t)(frame * 1e9 / sr)};
+    MidiOutMsg m{{b0, b1, b2}, (uint8_t)len, blockNs + (int64_t)(frame * 1e9 / sr), -1, outBlock};
     midiOut.push(m);
   };
   const bool clock = clockOut.load(std::memory_order_relaxed), code = mtcOut.load(std::memory_order_relaxed);
@@ -894,8 +918,15 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
   rt::ScopedRt rs;
   rt::flushDenormals();
   int64_t t0 = nowNanos();
+  ++outBlock;
   for (int c = 0; c < nOutCh; ++c) if (out[c]) std::memset(out[c], 0, sizeof(float) * n);
   if (Graph* p = pending.exchange(nullptr, std::memory_order_acq_rel)) {
+    if (rtGraph) for (auto& was : rtGraph->nodes) {  // tracks that are gone or play elsewhere now let go of their keys outside
+      if (was.rt->midiOut < 0) continue;
+      int now = -1;
+      for (const auto& nd : p->nodes) if (nd.rt == was.rt && nd.midiOut >= 0) now = nd.midiOut << 5 | nd.midiOutCh;
+      if (now != was.rt->midiOut) { letGoOutside(*was.rt); was.rt->midiOut = now; }
+    }
     if (rtGraph) retired.push(rtGraph);
     rtGraph = p;
     if (!loopOverride) {
@@ -940,13 +971,7 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
   bool rolling = tstate == TState::Rolling;
   for (int i = 0; i < n; ++i) posArr[i] = rolling ? mapPos(*this, rollIdx + i * speed) : position;
 
-  outNs = nowNanos() + (int64_t)(outLat.load() * 1e9 / sr);
-  if (outBusy && outVersion != g.version) {  // a track that is gone does not let go of its keys any more
-    outVersion = g.version;
-    uint32_t used = 0;
-    for (const auto& nd : g.nodes) if (nd.midiOut >= 0) used |= 1u << nd.midiOut;
-    for (int p = 0; p < 32; ++p) if ((outBusy & ~used) >> p & 1) silenceOut(p);
-  }
+  outNs = nowNanos() + (int64_t)((outLat.load() + g.masterLatency) * 1e9 / sr);  // what is played outside waits for the plug-ins too
 
   // ---- MIDI input for this block (offset = timestamp mapped into this block, one block late) ----
   blockMidiN = 0;

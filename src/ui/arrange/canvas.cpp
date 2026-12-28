@@ -532,7 +532,7 @@ void Canvas::hover(QPointF p, Qt::KeyboardModifiers mods) {
       else c = h.zone == Junction ? Qt::SplitHCursor : h.zone == EdgeL || h.zone == EdgeR ? Qt::SizeHorCursor : h.zone == HandleGain || h.zone == CurveIn || h.zone == CurveOut ? Qt::SizeVerCursor : h.zone == HandleIn || h.zone == HandleOut ? Qt::PointingHandCursor
              : h.zone == Body && (mods & Qt::ControlModifier) && (mods & Qt::AltModifier) ? Qt::SplitHCursor : Qt::ArrowCursor;
       break;
-    case AppContext::Range: c = Qt::IBeamCursor; break;
+    case AppContext::Range: c = h.row >= 0 && v->rows[h.row].kind == Row::Auto && s->range.valid() && s->range.tracks.contains(QString::fromStdString(v->rows[h.row].track)) && s->qAt(p.x()) > s->range.a && s->qAt(p.x()) < s->range.b && p.y() + s->y0 < v->rows[h.row].y + v->rows[h.row].h / 2. ? Qt::SizeVerCursor : Qt::IBeamCursor; break;
     case AppContext::Split: c = Qt::SplitHCursor; if (!h.clip.isEmpty()) splitX_ = s->x(s->snap(s->qAt(p.x()))); break;
     case AppContext::Erase: c = Qt::ForbiddenCursor; break;
     case AppContext::Paint: c = Qt::CrossCursor; break;
@@ -623,6 +623,7 @@ void Canvas::mousePressEvent(QMouseEvent* e) {
   const QString track = r ? QString::fromStdString(r->track) : QString();
   grabbed_ = h.clip;
 
+  if (h.clip.isEmpty() && h.all.isEmpty() && (mods & (Qt::AltModifier | Qt::ShiftModifier | Qt::ControlModifier)) == (Qt::AltModifier | Qt::ShiftModifier)) { mode_ = ZoomBox; return; }  // on an event the same keys drag a copy
   if (r && r->kind == Row::Auto && c->tool != AppContext::Range && c->tool != AppContext::Listen) {
     point_ = autoPointAt(*r, press_);
     if (c->tool == AppContext::Erase) { mode_ = AutoErase; stroke_ = {{pressQ_, 0}}; autoApply(press_, mods); return; }
@@ -644,8 +645,6 @@ void Canvas::mousePressEvent(QMouseEvent* e) {
     return;
   }
   if (!s->points.times.empty()) { s->points = {}; update(); }
-
-  if (h.clip.isEmpty() && h.all.isEmpty() && (mods & (Qt::AltModifier | Qt::ShiftModifier | Qt::ControlModifier)) == (Qt::AltModifier | Qt::ShiftModifier)) { mode_ = ZoomBox; return; }  // on an event the same keys drag a copy
 
   const AppContext::Tool tool = toolFor(h, press_, mods);
   if (!h.all.isEmpty() && (tool == AppContext::Bend || tool == AppContext::Paint)) return;  // needs one event
@@ -694,7 +693,7 @@ void Canvas::mousePressEvent(QMouseEvent* e) {
       break;
     }
     case AppContext::Range:
-      if (s->range.valid() && r && s->range.tracks.contains(track) && pressQ_ > s->range.a && pressQ_ < s->range.b) { mode_ = RangeMove; rangeBase_ = s->range; break; }
+      if (s->range.valid() && r && s->range.tracks.contains(track) && pressQ_ > s->range.a && pressQ_ < s->range.b) { mode_ = r->kind == Row::Auto && press_.y() + s->y0 < r->y + r->h / 2. ? AutoTrim : RangeMove; rangeBase_ = s->range; break; }
       mode_ = RangeSel;
       pressQ_ = s->snap(pressQ_);
       c->select(c->tracks, {});
@@ -787,6 +786,7 @@ void Canvas::mouseMoveEvent(QMouseEvent* e) {
         if (back != front ? back : std::abs(de - dq) < std::abs(d - dq)) d = de;
       }
       for (const QString& id : ids_) if (const json* k = ops::findClip(base_, id.toStdString())) d = std::max(d, -ops::q0(*k, m));
+      if (!free && row_ >= 0 && v->rowAt(int(now_.y()) + s->y0) != row_ && std::abs(dq) * s->pxQn < 10) d = 0;  // straight to another track: at the same time
       // vertical: whole selection moves by the same number of playable tracks
       std::vector<std::string> order;
       for (const Row& r : v->rows) if (r.kind == Row::Track) if (const json* t = Doc::track(base_, r.track); t && plays(*t)) order.push_back(r.track);
@@ -987,6 +987,18 @@ void Canvas::mouseMoveEvent(QMouseEvent* e) {
       });
       break;
     }
+    case AutoTrim: {
+      if (!far && !moved_) break;
+      const Row on = v->rows[size_t(row_)];
+      const double up = (press_.y() - now_.y()) / (on.h - 9) * (free ? .1 : 1);
+      apply(tr("Raise or lower automation"), [&](json& p) {
+        json& l = Doc::track(p, on.track)->at("automation")[size_t(on.index)];
+        const Scale sc(l);
+        ops::shiftAuto(l, ops::laneT(l, s->range.a, m), ops::laneT(l, s->range.b, m), [&](double x) { return sc.value(std::clamp(sc.norm(x) + up, 0.0, 1.0)); });
+      });
+      if (const json& l = Doc::track(s->p(), on.track)->at("automation")[size_t(on.index)]; true) tip_ = valueText(jx::s(l, "target"), ops::autoValue(l, ops::laneT(l, pressQ_, m)));
+      break;
+    }
     case AutoPoint: case AutoTension: case AutoDraw: case AutoErase: autoApply(now_, mods); break;
     default: break;
   }
@@ -1009,6 +1021,11 @@ void Canvas::autoApply(QPointF at, Qt::KeyboardModifiers mods) {
     apply(tr("Move automation point"), [&](json& p) {
       json& pts = lane(p)["points"];
       double dt = std::abs(at.x() - press_.x()) > 2 || moved_ ? ops::laneT(bl, free ? q : s->snap(q), m) - jx::d(pts[size_t(point_)], "time") : 0, dn = n - sc.norm(jx::d(pts[size_t(point_)], "value"));
+      if (free) {  // finely: a tenth of the way of the mouse, from where the point is
+        dt = ops::laneT(bl, std::max(0.0, ops::laneQ(bl, jx::d(pts[size_t(point_)], "time"), m) + (q - pressQ_) * .1), m) - jx::d(pts[size_t(point_)], "time");
+        dn = (press_.y() - at.y()) / (r.h - 9) * .1;
+      }
+      if (mods & Qt::ControlModifier) (std::abs(at.x() - press_.x()) > std::abs(at.y() - press_.y()) ? dn : dt) = 0;  // along one axis
       double least = -1e18, most = 1e18, up = 1, down = 1;  // they keep their shape, and stay between their neighbours
       for (const int i : picked_) {
         if (i >= int(pts.size())) return;
@@ -1025,6 +1042,7 @@ void Canvas::autoApply(QPointF at, Qt::KeyboardModifiers mods) {
         if (std::abs(dn) > 1e-9) k["value"] = sc.value(sc.norm(jx::d(k, "value")) + dn);
         s->points.times.insert(jx::d(k, "time"));
       }
+      tip_ = valueText(jx::s(bl, "target"), jx::d(pts[size_t(point_)], "value"));
     });
   } else if (mode_ == AutoTension) {
     const json& pts = jx::arr(bl, "points");
@@ -1101,8 +1119,8 @@ void Canvas::mouseReleaseEvent(QMouseEvent* e) {
       const QRectF box = QRectF(press_, now_).normalized();
       if (box.width() < 6) break;
       const double a = s->qAt(box.left()), b = s->qAt(box.right());
-      const int last = int(v->rows.size()) - 1, i = std::max(0, v->rowAt(int(box.top()) + s->y0)), j = v->rowAt(int(box.bottom()) + s->y0) < 0 ? last : v->rowAt(int(box.bottom()) + s->y0);
-      if (last >= 0 && i <= j) {  // the tracks it covers fill the height
+      const int last = int(v->rows.size()) - 1, i = v->rowAt(int(std::max(0.0, box.top())) + s->y0), j = v->rowAt(int(box.bottom()) + s->y0) < 0 ? last : v->rowAt(int(box.bottom()) + s->y0);
+      if (i >= 0 && i <= j) {  // the tracks it covers fill the height
         const Row top = v->rows[size_t(i)];
         s->zoomTracks(double(height()) / std::max(1, v->rows[size_t(j)].y + v->rows[size_t(j)].h - top.y), 0);
         c->doc->endMerge("height");

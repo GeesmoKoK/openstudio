@@ -2058,6 +2058,31 @@ double autoValue(const json& l, double t) {
                  : s == "BEZIER" ? u + std::clamp(jx::d(p[lo], "tension"), -1.0, 1.0) * u * (1 - u) : u;
   return a + (b - a) * f;
 }
+void shiftAuto(json& l, double a, double b, const std::function<double(double)>& fn) {
+  const json was = l;
+  const double e = 1e-4;
+  json& pts = jx::arr(l, "points");
+  for (const double at : {a, b}) for (size_t i = 0; i + 1 < pts.size(); ++i) {  // a curve that is cut is written out, so that both parts keep their course
+    const double t0 = jx::d(pts[i], "time"), t1 = jx::d(pts[i + 1], "time");
+    const std::string s = jx::s(pts[i], "shape", "LINEAR");
+    if (t0 >= at || t1 <= at || (s != "SLOW" && s != "FAST" && s != "BEZIER")) continue;
+    pts[i]["shape"] = "LINEAR"; pts[i].erase("tension");
+    for (int k = 1; k < 16; ++k) { const double t = t0 + (t1 - t0) * k / 16; pts.insert(pts.begin() + long(i) + k, json{{"time", t}, {"value", autoValue(was, t)}, {"shape", "LINEAR"}}); }
+    break;
+  }
+  const json flat = l;
+  auto shapeAt = [&](double t) { std::string s = "LINEAR"; for (const json& k : jx::arr(flat, "points")) if (jx::d(k, "time") <= t) s = jx::s(k, "shape", "LINEAR"); return s == "SQUARE" ? s : "LINEAR"; };
+  json out = json::array();
+  auto there = [&](double t) { for (const json& k : jx::arr(flat, "points")) if (std::abs(jx::d(k, "time") - t) < e * 1.5) return true; return false; };
+  auto edge = [&](double t, bool in) { out.push_back({{"time", t}, {"value", in ? fn(autoValue(flat, t)) : autoValue(flat, t)}, {"shape", shapeAt(t)}}); };
+  if (a > e && !there(a - e)) edge(a - e, false);
+  if (!there(a)) edge(a, true);
+  if (!there(b)) edge(b, true);
+  if (!there(b + e)) edge(b + e, false);
+  for (json k : jx::arr(flat, "points")) { if (const double t = jx::d(k, "time"); t > a - e / 2 && t < b + e / 2) k["value"] = fn(jx::d(k, "value")); out.push_back(k); }
+  std::stable_sort(out.begin(), out.end(), [](const json& x, const json& y) { return jx::d(x, "time") < jx::d(y, "time"); });
+  pts = std::move(out);
+}
 double laneQ(const json& l, double t, const TimeMap& m) { return beats(l, "TIME") ? t : m.qn(t); }
 double laneT(const json& l, double q, const TimeMap& m) { return beats(l, "TIME") ? q : m.sec(q); }
 void eraseAuto(json& l, double t0, double t1) {

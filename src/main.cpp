@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
   tram::shell::MainWindow w({headless});
   bool ok = true;
   if (!cli.positionalArguments().isEmpty()) for (const QString& f : cli.positionalArguments()) ok = w.openPath(f) && ok;
-  else w.begin();
+  if (cli.positionalArguments().isEmpty() || !headless) w.begin(!cli.positionalArguments().isEmpty());
   if (!headless) { w.show(); return app.exec(); }
 
   const QStringList wh = cli.value(size).split('x');
