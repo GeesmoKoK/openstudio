@@ -23,6 +23,7 @@ OpenStudio works in a similar way to Studio One, and reads and writes its `.song
 - **Editors:** notes, drums, patterns, score and audio
 - **Mixer:** inserts, sends, sidechain, cue mixes, groups, VCA, scenes, automation
 - **Sound:** built-in effects and instruments of its own, and VST3 plug-ins
+- **Live:** [prepares a song](docs/live.md) from a folder of separate tracks: tempo and bars from the click, sections from what the guide says, buses
 - **Files:** `.song`, DAWproject and MIDI; export to WAV and FLAC, and to MP3, AIFF, Ogg and M4A when `ffmpeg` is installed
 
 [docs/PARITY.md](docs/PARITY.md) lists what is tested, untested and missing: a clip launcher, a mastering page, a show page and others.
@@ -40,11 +41,11 @@ Get the files from the [latest release](https://github.com/GeesmoKoK/openstudio/
 | Fedora | `OpenStudio-…-x86_64.rpm` | `sudo dnf install ./OpenStudio-*.rpm` |
 | Other Linux (Ubuntu 22.04, Debian 12… or newer) | `OpenStudio-…-x86_64.AppImage` | Make it executable and run it. No installation |
 
-No account, no analytics, and the program makes no connection to the internet.
+No account, no analytics. The program connects to the internet only if you press Download in Options ▸ Live, for the file that lets it read guide tracks.
 
 ## Build from source
 
-You need CMake 3.24+, a C++20 compiler, Ninja, Qt 6 (6.10 is what we use) and zlib.
+You need CMake 3.28+, a C++20 compiler, Ninja, Qt 6 (6.10 is what we use) and zlib.
 
 Fedora:
 
@@ -54,6 +55,8 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./build/openstudio
 ```
+
+Configuring fetches [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (10 MB), used to read guide tracks. `-DOPENSTUDIO_SPEECH=OFF` builds without it.
 
 For Windows and macOS, [the build workflow](.github/workflows/build.yml) is the exact recipe.
 

@@ -8,6 +8,7 @@
 | [RtMidi](https://github.com/thestk/rtmidi) | MIT (`third_party/RtMidi/LICENSE`) | MIDI devices |
 | [JSON for Modern C++](https://github.com/nlohmann/json) 3.11.3 | MIT (`third_party/json/LICENSE.MIT`) | Sessions |
 | [dr_libs](https://github.com/mackron/dr_libs), [stb_vorbis](https://github.com/nothings/stb) | Public domain or MIT-0 / MIT | Reading WAV, FLAC, MP3 and Ogg Vorbis (`engine/core/third_party`) |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 1.9.6, with ggml | MIT, Copyright (c) 2023-2026 The ggml authors | Reading guide tracks; fetched while building. The [Whisper](https://github.com/openai/whisper) *small* model (MIT, Copyright (c) 2022 OpenAI) is downloaded only on request |
 | [zlib](https://zlib.net) | zlib | Compressed session files |
 | [OpenSSL](https://www.openssl.org), libxcb, libxkbcommon | Apache-2.0, MIT | Libraries that Qt needs (Linux packages) |
 | `ccprobe.song` ([studio-one-mcp](https://github.com/NeanderthalMan/studio-one-mcp)), `canon.dawproject` ([dawproject](https://github.com/bkbkb-net/dawproject)) | MIT; Apache-2.0 or MIT | Test files (`tests/data/SOURCES.md`) |

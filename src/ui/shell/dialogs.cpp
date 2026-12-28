@@ -37,6 +37,9 @@
 #include <QUuid>
 #include "icons.h"
 #include "shell.h"
+#include "prep/speech.h"
+#include "song_prep.h"
+#include "speech_download.h"
 #include "session.h"
 #if __has_include("audio/plugin_scanner.h")
 #include "audio/plugin_scanner.h"
@@ -589,6 +592,42 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
   check(e, QObject::tr("Audio input follows the selection"), "edit/audioFollows", false);
   check(e, QObject::tr("Keep every recorded take on layers"), "edit/takesToLayers", true);
   spin(e, QObject::tr("Crossfade length"), "edit/fadeMs", 1, 1000, 20, " ms");
+
+  auto* li = page(QObject::tr("Live"));
+  auto* songs = new QLineEdit(SongPrep::library());
+  songs->setObjectName("library");
+  auto* browse = new QPushButton(QObject::tr("Choose..."));
+  browse->setAutoDefault(false);
+  auto* sh = new QHBoxLayout;
+  sh->addWidget(songs, 1);
+  sh->addWidget(browse);
+  li->addRow(QObject::tr("Prepared songs are in"), sh);
+  QObject::connect(browse, &QPushButton::clicked, d, [d, songs] { if (const QString f = QFileDialog::getExistingDirectory(d, QObject::tr("Folder of the prepared songs"), songs->text()); !f.isEmpty()) songs->setText(f); });
+  save->push_back([songs](QSettings& q) { if (QDir::isAbsolutePath(songs->text().trimmed())) q.setValue("live/library", songs->text().trimmed()); });
+  auto* about = new QLabel(QObject::tr("When a song is prepared, the names of its sections can be taken from what the guide track says. This is done on this computer and needs a file of %1 MB, downloaded once from huggingface.co.").arg(prep::speechModel().size / 1000000));
+  about->setObjectName("dim");
+  about->setWordWrap(true);
+  li->addRow(QObject::tr("Guide tracks"), about);
+  auto* get = new QPushButton;
+  get->setObjectName("speech");
+  get->setAutoDefault(false);
+  auto* how = new QLabel;
+  how->setObjectName("speechState");
+  how->setWordWrap(true);
+  auto* gh = new QHBoxLayout;
+  gh->addWidget(get);
+  gh->addWidget(how, 1);
+  li->addRow(QString(), gh);
+  auto* fetch = &SpeechDownload::instance();
+  auto state = [=] {
+    const bool there = QFileInfo::exists(prep::speechFile());
+    get->setEnabled(prep::speechBuilt() || there);
+    get->setText(fetch->busy() ? QObject::tr("Stop") : there ? QObject::tr("Remove") : QObject::tr("Download"));
+    how->setText(fetch->busy() ? QObject::tr("%1 %").arg(int(fetch->done * 100)) : !prep::speechBuilt() ? QObject::tr("Not possible with this processor, or not in this build") : there ? QObject::tr("Ready") : fetch->error);
+  };
+  state();
+  QObject::connect(fetch, &SpeechDownload::changed, d, state);
+  QObject::connect(get, &QPushButton::clicked, d, [=] { if (fetch->busy()) fetch->cancel(); else if (QFileInfo::exists(prep::speechFile())) fetch->remove(); else fetch->start(); });
 
   auto* lw = new QWidget;
   auto* lv = new QVBoxLayout(lw);

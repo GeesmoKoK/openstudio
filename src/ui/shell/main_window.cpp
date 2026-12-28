@@ -27,6 +27,7 @@
 #include <QToolButton>
 #include "icons.h"
 #include "shell.h"
+#include "song_prep.h"
 #include "ui/arrange/view.h"
 #include "ui/midi_links.h"
 #if __has_include("ui/mixer/mixer.h")
@@ -587,6 +588,14 @@ void MainWindow::commands() {
       return d;
     });
   });
+  add("tools.prepareSong", "Tools", tr("Prepare a song..."), "", [=, this] {
+    dialog("prepareSong", [this] {
+      auto* d = new SongPrep(this);
+      d->open = [this](const QString& f) { openPath(f); };
+      d->options = [this] { ctx_->run("tools.options"); };
+      return d;
+    });
+  });
   add("tools.find", "Tools", tr("Find a command..."), "Ctrl+K", [=, this] { dialog("find", [this] { return createFinder(s_, this); }); });
   add("tools.keys", "Tools", tr("Key commands..."), "", [=, this] { dialog("keys", [this] { return createKeyEditor(s_, this); }); });
   add("tools.macros", "Tools", tr("Macros..."), "", [=, this] { dialog("macros", [this] { return createMacroEditor(s_, this); }); });
@@ -665,7 +674,7 @@ void MainWindow::menus() {
   o->addSeparator();
   macroMenu_ = o->addMenu(tr("Macros"));
   connect(macroMenu_, &QMenu::aboutToShow, this, [this] { macroMenu_->clear(); for (const Command& c : ctx_->commands) if (c.id.startsWith("macro.")) macroMenu_->addAction(QString(c.title).replace("&", "&&"), this, [this, id = c.id] { ctx_->run(id); }); if (macroMenu_->isEmpty()) macroMenu_->addAction(tr("Nothing yet"))->setEnabled(false); });
-  more(o, {"tools.find", "tools.macros", "tools.keys", "-", "pool.locateMissing", "pool.removeUnused", "tools.audioRestart", "tools.options"});
+  more(o, {"tools.prepareSong", "-", "tools.find", "tools.macros", "tools.keys", "-", "pool.locateMissing", "pool.removeUnused", "tools.audioRestart", "tools.options"});
   build(tr("&Help"), {"help.about"});
   syncActions();
 }

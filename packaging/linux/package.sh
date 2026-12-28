@@ -16,6 +16,7 @@ mkdir -p "$tree/share/licenses"; cp "$src/LICENSE" "$src/THIRD-PARTY.md" "$tree/
 # Qt's deploy script leaves Wayland out; offscreen is for the tests of the package
 qt=$(qtpaths --query QT_INSTALL_PREFIX)
 cp "$qt"/plugins/platforms/libq{wayland*,offscreen}.so "$tree/plugins/platforms/"
+cp -r "$qt"/plugins/tls "$tree/plugins/"   # for the download in the options
 cp -r "$qt"/plugins/wayland-{shell-integration,graphics-integration-client,decoration-client} "$tree/plugins/"
 drop=$work/not-shipped; mkdir "$drop"   # for boards without a desktop
 for d in egldeviceintegrations qmltooling generic; do [ ! -d "$tree/plugins/$d" ] || mv "$tree/plugins/$d" "$drop/"; done
