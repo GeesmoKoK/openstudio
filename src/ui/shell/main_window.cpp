@@ -27,6 +27,7 @@
 #include <QToolButton>
 #include "icons.h"
 #include "shell.h"
+#include "audio_menu.h"
 #include "song_prep.h"
 #include "ui/arrange/view.h"
 #include "ui/midi_links.h"
@@ -229,7 +230,7 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   if (!opt_.headless) {
     const QByteArray g = QSettings().value("window").toByteArray();
     if (g.isEmpty() || !restoreGeometry(g)) resize(1480, 900);
-    QTimer::singleShot(0, this, [this] { bridge_->engine().start(audioConfig().dump()); if (ctx_->links) ctx_->links->refreshInputs(); });
+    QTimer::singleShot(0, this, [this] { startAudio(); if (ctx_->links) ctx_->links->refreshInputs(); });
   } else resize(1480, 900);
 }
 MainWindow::~MainWindow() {
@@ -256,6 +257,10 @@ void MainWindow::retitle() {
 void MainWindow::complain(const QString& t, const QString& x) {
   lastProblems << x;
   if (opt_.headless) std::fprintf(stderr, "%s: %s\n", qPrintable(t), qPrintable(x)); else QMessageBox::warning(this, t, x);
+}
+void MainWindow::startAudio() {
+  if (s_->beforeRender) s_->beforeRender();
+  if (bridge_->engine().start(audioConfig().dump())) restoreAudioLinks();
 }
 void MainWindow::applySettings() {
   QSettings q;
@@ -584,7 +589,7 @@ void MainWindow::commands() {
     dialog("options", [this] {
       QDialog* d = createOptions(s_, this);
       const json was = audioConfig();
-      connect(d, &QDialog::accepted, this, [this, was] { applySettings(); if (audioConfig() == was) return; s_->beforeRender(); bridge_->engine().start(audioConfig().dump()); });
+      connect(d, &QDialog::accepted, this, [this, was] { applySettings(); if (audioConfig() != was) startAudio(); });
       return d;
     });
   });
@@ -599,7 +604,7 @@ void MainWindow::commands() {
   add("tools.find", "Tools", tr("Find a command..."), "Ctrl+K", [=, this] { dialog("find", [this] { return createFinder(s_, this); }); });
   add("tools.keys", "Tools", tr("Key commands..."), "", [=, this] { dialog("keys", [this] { return createKeyEditor(s_, this); }); });
   add("tools.macros", "Tools", tr("Macros..."), "", [=, this] { dialog("macros", [this] { return createMacroEditor(s_, this); }); });
-  add("tools.audioRestart", "Tools", tr("Restart audio"), "", [this] { s_->beforeRender(); bridge_->engine().start(audioConfig().dump()); });
+  add("tools.audioRestart", "Tools", tr("Restart audio"), "", [this] { startAudio(); });
   add("pool.locateMissing", "Tools", tr("Locate missing files..."), "", [this] {
     const int gone = int(s_->missingMedia().size());
     if (!gone) { emit s_->message(tr("No files are missing")); return; }
@@ -675,6 +680,7 @@ void MainWindow::menus() {
   macroMenu_ = o->addMenu(tr("Macros"));
   connect(macroMenu_, &QMenu::aboutToShow, this, [this] { macroMenu_->clear(); for (const Command& c : ctx_->commands) if (c.id.startsWith("macro.")) macroMenu_->addAction(QString(c.title).replace("&", "&&"), this, [this, id = c.id] { ctx_->run(id); }); if (macroMenu_->isEmpty()) macroMenu_->addAction(tr("Nothing yet"))->setEnabled(false); });
   more(o, {"tools.prepareSong", "-", "tools.find", "tools.macros", "tools.keys", "-", "pool.locateMissing", "pool.removeUnused", "tools.audioRestart", "tools.options"});
+  menuBar()->addMenu(createAudioMenu(ctx_, this, [this] { startAudio(); }));
   build(tr("&Help"), {"help.about"});
   syncActions();
 }

@@ -59,9 +59,24 @@ if(WIN32)
   set(RTAUDIO_API_PULSE OFF CACHE BOOL "" FORCE)
   set(RTMIDI_API_JACK OFF CACHE BOOL "" FORCE)
 endif()
+set(RTAUDIO_API_JACK OFF CACHE BOOL "" FORCE)  # jack_driver.cpp, which needs no library to start
 set(BUILD_SHARED_LIBS OFF)
 add_subdirectory(${TP}/RtAudio ${CMAKE_CURRENT_BINARY_DIR}/RtAudio EXCLUDE_FROM_ALL)
 add_subdirectory(${TP}/RtMidi ${CMAKE_CURRENT_BINARY_DIR}/RtMidi EXCLUDE_FROM_ALL)
+
+if(WIN32)  # Steinberg's ASIO SDK, under the GPL 3 since 2.3.4
+  include(FetchContent)
+  FetchContent_Declare(asiosdk URL https://github.com/audiosdk/asio/archive/496a0765b8bb9c26f764f22f9a9712a937177db2.tar.gz
+    URL_HASH SHA256=c64c3401764a85cdc7395ed258a094e18f2eadca0cd446acbf7ba2609f0b822c DOWNLOAD_EXTRACT_TIMESTAMP OFF)
+  FetchContent_MakeAvailable(asiosdk)
+  add_library(asiosdk STATIC ${asiosdk_SOURCE_DIR}/common/asio.cpp ${asiosdk_SOURCE_DIR}/host/asiodrivers.cpp ${asiosdk_SOURCE_DIR}/host/pc/asiolist.cpp)
+  target_include_directories(asiosdk SYSTEM PUBLIC ${asiosdk_SOURCE_DIR}/common ${asiosdk_SOURCE_DIR}/host ${asiosdk_SOURCE_DIR}/host/pc)
+  target_compile_options(asiosdk PRIVATE /w)
+  target_link_libraries(asiosdk PUBLIC ole32 advapi32 user32)
+  target_compile_definitions(rtaudio PRIVATE __WINDOWS_ASIO__)
+  target_include_directories(rtaudio PRIVATE asio)
+  target_link_libraries(rtaudio PUBLIC asiosdk)
+endif()
 
 # ---- hosting class, shared with the scanner process ----
 add_library(tram_plughost STATIC ${PLUGHOST}/vst3_plugin.cpp ${PLUGHOST}/vst3_plugin.h)
@@ -76,7 +91,7 @@ set_target_properties(tram_vst3scan PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_
 
 # ---- drivers, processor adapter, scanner, editors ----
 set(CMAKE_AUTOMOC ON)
-add_library(tram_audio STATIC rt_audio_driver.cpp rt_midi_driver.cpp vst3_processor.cpp vst3_processor.h
+add_library(tram_audio STATIC rt_audio_driver.cpp jack_driver.cpp jack_driver.h rt_midi_driver.cpp vst3_processor.cpp vst3_processor.h
   plugin_scanner.cpp plugin_scanner.h plugin_editor.cpp plugin_editor.h plugin_host.cpp plugin_host.h)
 target_include_directories(tram_audio PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/engine/include ${TP}/json/single_include
   PRIVATE ${TP}/RtAudio ${TP}/RtMidi)

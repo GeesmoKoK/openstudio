@@ -740,7 +740,8 @@ static bool startsWith(const std::string& s, const char* p) { return s.rfind(p, 
 // (Registration order is link order null, file, usb, oboe, so "first real driver" used to pick usb and fail.)
 static std::string pickDriver(const AudioDeviceConfig& cfg) {
   bool usbOk = cfg.preferDirectUsb || startsWith(cfg.outputId, "usb:") || startsWith(cfg.inputId, "usb:");
-  auto skip = [&](const std::string& n) { return n == "file" || n == "null" || (n == "usb" && !usbOk); };
+  auto skip = [&](const std::string& n) { return n == "file" || n == "null" || n == "jack" || (n == "usb" && !usbOk); };
+  for (const char* p : {"pipewire:", "jack:"}) if (startsWith(cfg.outputId, p) || startsWith(cfg.inputId, p)) return "jack";
   if (!cfg.outputId.empty() || !cfg.inputId.empty())
     for (auto& e : DriverRegistry::audio()) {
       if (skip(e.name)) continue;

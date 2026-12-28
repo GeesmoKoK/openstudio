@@ -37,6 +37,7 @@
 #include <QUuid>
 #include "icons.h"
 #include "shell.h"
+#include "audio_menu.h"
 #include "prep/speech.h"
 #include "song_prep.h"
 #include "speech_download.h"
@@ -535,11 +536,11 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
 
   auto* a = page(QObject::tr("Audio"));
   QList<std::pair<QString, QVariant>> outs{{QObject::tr("System default"), QString()}}, ins = outs;
-  const json dev = json::parse(s->ctx->engine->engine().listDevices(), nullptr, false);
-  if (dev.is_array()) for (const json& x : dev) {
-    if (jx::s(x, "id") == "null") continue;
-    if (jx::i(x, "outputChannels") > 0) outs << std::pair{jx::q(x, "name"), QVariant(jx::q(x, "id"))};
-    if (jx::i(x, "inputChannels") > 0) ins << std::pair{jx::q(x, "name"), QVariant(jx::q(x, "id"))};
+  const json dev = audioDevices(s->ctx);
+  for (const json& x : dev) {
+    const QString name = QStringLiteral("%1: %2").arg(audioSystem(jx::q(x, "id")), jx::q(x, "name"));
+    if (jx::i(x, "outputChannels") > 0) outs << std::pair{name, QVariant(jx::q(x, "id"))};
+    if (jx::i(x, "inputChannels") > 0) ins << std::pair{name, QVariant(jx::q(x, "id"))};
   }
   combo(a, QObject::tr("Output device"), "audio/output", outs, QString());
   combo(a, QObject::tr("Input device"), "audio/input", ins, QString());

@@ -1,4 +1,4 @@
-// Audio devices through RtAudio: PulseAudio/ALSA/JACK (Linux), CoreAudio (macOS), WASAPI (Windows), ASIO where it is compiled in.
+// Audio devices through RtAudio: PulseAudio and ALSA (Linux), CoreAudio (macOS), WASAPI and ASIO (Windows). PipeWire: jack_driver.cpp.
 // Device ids are "<api>:<device name>", stable between runs.
 #include <RtAudio.h>
 #include <algorithm>
@@ -9,11 +9,49 @@
 #include <mutex>
 #include <thread>
 #include "sonora/audio_driver.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include "asiosys.h"
+#include "asio.h"
+#include "asiodrivers.h"
+#endif
 
 namespace tram {
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr int kMaxCh = 64;
+
+std::string utf8(const std::string& s) {  // ASIO names come in the code page of the system
+#ifdef _WIN32
+  std::wstring w(s.size() + 1, 0);
+  w.resize(size_t(std::max(0, MultiByteToWideChar(CP_ACP, 0, s.data(), int(s.size()), w.data(), int(w.size())))));
+  std::string u(w.size() * 3 + 1, 0);
+  u.resize(size_t(std::max(0, WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), u.data(), int(u.size()), nullptr, nullptr))));
+  return u;
+#else
+  return s;
+#endif
+}
+// Only what the registry says: asking each driver for its channels would load them all, and some open windows or fail.
+std::vector<sonora::AudioDeviceInfo> asioDevices() {
+  std::vector<sonora::AudioDeviceInfo> v;
+#ifdef _WIN32
+  AsioDriverList list;
+  for (long i = 0; i < list.asioGetNumDev(); ++i) {
+    char name[32] = {};
+    if (list.asioGetDriverName(int(i), name, 32) != 0 || !*name) continue;
+    sonora::AudioDeviceInfo d;
+    d.name = utf8(name); d.id = "asio:" + d.name; d.driver = "rtaudio"; d.backend = "DESKTOP";
+    d.inChannels = d.outChannels = kMaxCh;  // the most; what there is is known once it is open
+    d.bufferSizes = {64, 128, 256, 512, 1024, 2048};
+    v.push_back(d);
+  }
+#endif
+  return v;
+}
 
 struct Dev { RtAudio::DeviceInfo info; std::string id; };
 
@@ -33,6 +71,7 @@ std::vector<Dev> devicesOf(RtAudio& rt) {
   for (unsigned id : rt.getDeviceIds()) {
     Dev d{rt.getDeviceInfo(id), {}};
     if (d.info.inputChannels + d.info.outputChannels == 0) continue;
+    if (api == "asio") d.info.name = utf8(d.info.name);
     if (int k = ++seen[d.info.name]; k > 1) d.info.name += " #" + std::to_string(k);
     d.id = api + ":" + d.info.name;
     v.push_back(std::move(d));
@@ -63,9 +102,8 @@ class RtAudioDriver : public sonora::IAudioDriver {
   std::vector<sonora::AudioDeviceInfo> listDevices() override {
     std::vector<sonora::AudioDeviceInfo> v, open;
     { std::lock_guard<std::mutex> l(gOpenMx); open = gOpen; }
-    const bool asioBusy = std::any_of(open.begin(), open.end(), [](auto& d) { return d.id.rfind("asio:", 0) == 0; });
     for (auto api : apis()) {
-      if (api == RtAudio::WINDOWS_ASIO && asioBusy) continue;  // one ASIO driver per process: probing would stop the stream
+      if (api == RtAudio::WINDOWS_ASIO) { for (auto& d : asioDevices()) v.push_back(d); continue; }
       RtAudio rt(api, [](RtAudioErrorType, const std::string&) {});
       for (auto& d : devicesOf(rt)) v.push_back(describe(d));
     }
@@ -85,6 +123,7 @@ class RtAudioDriver : public sonora::IAudioDriver {
     auto apiOf = [](const std::string& id) { return id.substr(0, id.find(':')); };
     if (!wantOut.empty() && !wantIn.empty() && apiOf(wantOut) != apiOf(wantIn))
       return fail("input and output must use the same audio system (" + apiOf(wantIn) + " / " + apiOf(wantOut) + ")");
+    if (apiOf(wantOut) == "asio") wantIn = wantOut;  // one driver at a time, for both ways
     const std::string wantApi = apiOf(wantOut.empty() ? wantIn : wantOut);
 
     std::vector<Dev> devs;

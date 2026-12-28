@@ -51,6 +51,7 @@ class MainWindow : public QMainWindow {
   void openPluginFor(const QString& trackId, const QString& fxId, QDialog* in = nullptr);  // in: the window that shows it instead of what it had
   void complain(const QString& title, const QString& text);
   void applySettings();
+  void startAudio();
   void retitle();
 
   WindowOptions opt_;

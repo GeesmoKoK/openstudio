@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <new>
 #include "audio/plugin_host.h"
+#include "audio/jack_driver.h"
 #include "audio/plugin_scanner.h"
 #include "sonora/processor_registry.h"
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #x); return 1; } } while (0)
@@ -88,11 +89,16 @@ static int drivers() {
     std::puts("midi loopback ok");
   }
 
+  auto j = sonora::DriverRegistry::create("jack");  // PipeWire; without a server it says so
+  cfg.inputId.clear(); cfg.outputId = "pipewire:no such card";
+  CHECK(j && !j->open(cfg, &cb) && !j->lastError().empty() && !j->isRunning() && !j->start());
+
   if (!qEnvironmentVariableIsSet("TRAM_REAL_AUDIO")) return 0;
+  if (qEnvironmentVariable("TRAM_REAL_AUDIO").startsWith("pipewire")) d = std::move(j);  // "pipewire:" is its default card
   for (auto& i : d->listDevices()) std::printf("  %s in %d out %d\n", i.id.c_str(), i.inChannels, i.outChannels);
   const QString want = qEnvironmentVariable("TRAM_REAL_AUDIO");  // 1 or a device id
   sonora::AudioDeviceConfig real;
-  if (want != "1") real.outputId = want.toStdString();
+  if (want != "1" && want != "pipewire:") real.outputId = want.toStdString();
   real.inChannels = qEnvironmentVariableIntValue("TRAM_REAL_INPUTS");
   if (!d->open(real, &cb) || !d->start()) { std::fprintf(stderr, "real device: %s\n", d->lastError().c_str()); return 1; }
   bool listed = false;
@@ -103,7 +109,14 @@ static int drivers() {
   std::printf("real device: %d Hz, %d frames, in %d out %d, latency %d+%d, callbacks %d, xruns %u, running %d, stopped %d, '%s'\n", d->sampleRate(), d->bufferSize(),
               d->inputChannels(), d->outputChannels(), d->inputLatencyFrames(), d->outputLatencyFrames(), cb.n.load(), d->xrunCount(), d->isRunning(), cb.stopped.load(), d->lastError().c_str());
   CHECK(cb.n > 0);
+  for (auto& t : tram::jack::targets()) std::printf("  to %s: %zu\n", t.name.c_str(), t.ports.size());
+  if (const auto l = tram::jack::links(); d->name() == "jack") {
+    CHECK(l.size() >= 2 && l[0].first == 0);
+    CHECK(tram::jack::link(0, l[0].second, false) && tram::jack::links().size() == l.size() - 1);
+    CHECK(tram::jack::link(0, l[0].second, true) && tram::jack::links() == l);
+  }
   d->close();
+  CHECK(!tram::jack::outputs());
   return 0;
 }
 
