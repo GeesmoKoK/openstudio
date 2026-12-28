@@ -557,6 +557,11 @@ void Engine::Impl::processNode(Graph& g, int k, const float* const* in, int nIn,
     }
   }
   runFxRange(g, nd, 1, n, ti, mi, mo);
+  if (nd.midiOut >= 0 || rt.midiOut >= 0) {  // what its instrument is given; without one, what its note effects made
+    bool tone = false;
+    for (const auto& x : nd.fx) tone |= x.rt->isInstrument && x.rt->proc;
+    if (tone) midiToOutside(g, nd, k, nd.midiIn.data(), hasMidiPath || panicPending ? nd.midiInN : 0); else midiToOutside(g, nd, k, mi.ev, mi.n);
+  }
   doSends(g, nd, 1, n);
   bool soloed = rt.solo.load(std::memory_order_relaxed);
   int sm = rt.soloMode.load(std::memory_order_relaxed);
@@ -708,6 +713,30 @@ void Engine::Impl::metronomeBlock(Graph& g, int n) {
   if (clickPdc.delay > 0) {
     float* cb[1] = {clickBuf.data()};
     clickPdc.process(cb, n);
+  }
+}
+
+void Engine::Impl::sendOut(int port, int frame, uint8_t st, uint8_t d1, uint8_t d2) {
+  midiOut.push(MidiOutMsg{{st, d1, d2}, (uint8_t)((st & 0xE0) == 0xC0 ? 2 : 3), outNs + (int64_t)(frame * 1e9 / sr), port});
+  outBusy |= 1u << port;
+}
+void Engine::Impl::silenceOut(int port) {
+  for (int c = 0; c < 16; ++c) { sendOut(port, 0, (uint8_t)(0xB0 | c), 64, 0); sendOut(port, 0, (uint8_t)(0xB0 | c), 123, 0); }
+  outBusy &= ~(1u << port);
+}
+void Engine::Impl::midiToOutside(Graph& g, Node& nd, int k, const MidiEvent* ev, int count) {
+  TrackRT& rt = *nd.rt;
+  const int was = rt.midiOut;
+  const bool muted = rt.mute.load(std::memory_order_relaxed) || !g.audible[k];
+  const int now = nd.midiOut < 0 ? -1 : nd.midiOut << 5 | nd.midiOutCh;
+  // ponytail: silences the whole port, also for another track that plays to it
+  if (was >= 0 && outBusy >> (was >> 5) & 1 && (was != now || (muted && !rt.outMuted))) silenceOut(was >> 5);
+  rt.midiOut = now; rt.outMuted = muted;
+  if (now < 0) return;
+  for (int i = 0; i < count; ++i) {
+    const MidiEvent& e = ev[i];
+    if (e.status < 0x80 || e.status >= 0xF0 || (muted && (e.status & 0xF0) == 0x90 && e.d2 > 0)) continue;
+    sendOut(nd.midiOut, (int)e.frame, nd.midiOutCh ? (uint8_t)((e.status & 0xF0) | (nd.midiOutCh - 1)) : e.status, e.d1, e.d2);
   }
 }
 
@@ -910,6 +939,14 @@ void Engine::Impl::process(const float* const* in, int nInCh, float* const* out,
   if (offline) { rt::ScopedNonRt nr; diskFill(g, true); }  // offline render/tests: synchronous disk reads (not RT)
   bool rolling = tstate == TState::Rolling;
   for (int i = 0; i < n; ++i) posArr[i] = rolling ? mapPos(*this, rollIdx + i * speed) : position;
+
+  outNs = nowNanos() + (int64_t)(outLat.load() * 1e9 / sr);
+  if (outBusy && outVersion != g.version) {  // a track that is gone does not let go of its keys any more
+    outVersion = g.version;
+    uint32_t used = 0;
+    for (const auto& nd : g.nodes) if (nd.midiOut >= 0) used |= 1u << nd.midiOut;
+    for (int p = 0; p < 32; ++p) if ((outBusy & ~used) >> p & 1) silenceOut(p);
+  }
 
   // ---- MIDI input for this block (offset = timestamp mapped into this block, one block late) ----
   blockMidiN = 0;

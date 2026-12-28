@@ -353,9 +353,8 @@ std::string Engine::command(const std::string& text) {
   if (op == "setMidiClock") {  // drvMx, not ctlMx (openOutput takes the MIDI hub lock); port before enabling
     std::lock_guard<std::mutex> l(d->drvMx);
     if (c.contains("port") && str("port") != d->midiClockPort) {
-      MidiOutMsg m;
       const bool out = d->midiDrv && !d->midiClockPort.empty();
-      while (d->midiOut.pop(m)) if (out) d->midiDrv->send(d->midiClockPort, m.b, m.len, m.tsNanos);  // we are its only reader: the disk thread takes them under this lock
+      d->flushMidiOut(INT64_MAX);  // we are its only reader: the disk thread takes them under this lock
       if (const uint8_t stop = 0xFC; d->clocked.exchange(false) && out) d->midiDrv->send(d->midiClockPort, &stop, 1, nowNanos() + (int64_t)(d->outLat.load() * 1e9 / d->pubSr.load()));  // the next block starts the new one
       d->midiClockPort = str("port");
     }
@@ -726,7 +725,10 @@ std::string Engine::listDevices() {
 }
 
 static void stopDriverLocked(Engine::Impl* d) {  // caller holds drvMx
-  if (d->driver) { d->driver->stop(); d->driver->close(); d->driver.reset(); }
+  if (!d->driver) return;
+  d->driver->stop(); d->driver->close(); d->driver.reset();
+  for (int p = 0; p < 32; ++p) if (d->outBusy >> p & 1) d->silenceOut(p);  // the audio thread is gone: nobody else would
+  d->flushMidiOut(INT64_MAX);
 }
 
 static bool startsWith(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }

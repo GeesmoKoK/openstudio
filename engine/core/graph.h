@@ -81,6 +81,8 @@ struct TrackRT {
   uint16_t sent[16][128] = {};       // key and channel a held key was sent as, plus one: its release goes there too, whatever the transposition is by then (audio thread)
   double midiT = -1e18;              // where its parts were played up to, across graphs, and in which run (audio thread)
   uint32_t midiGen = 0;
+  int midiOut = -1;                  // the port its notes went to last (audio thread)
+  bool outMuted = false;
 };
 
 struct FxRT {
@@ -190,6 +192,7 @@ struct Node {
   DelayLine srcPdc;
   std::string midiDev;
   int midiInCh = 0;               // 0 = all
+  int midiOut = -1, midiOutCh = 0;  // external instrument: index in outPorts; channel, 0 = as played
   int midiChannelMask = 0;
   int midiTranspose = 0, midiRemapCh = -1;  // extra.* fields
   bool mpe = false;

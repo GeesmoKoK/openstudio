@@ -142,12 +142,13 @@ void quantize(json& m, const Sel& s, const Quantize& q, double origin) {
     const double t = origin + st(n), e = t + ln(n);
     double vs = 1;
     const double to = quantized(t, q, &vs);
-    if (q.range > 0 && std::fabs(to - t) > q.range) return;
-    const double nt = t + (to - t) * q.strength, was = st(n);
+    const bool far = q.range > 0 && std::fabs(to - t) > q.range;
+    const double nt = far ? t : t + (to - t) * q.strength, was = st(n);
+    if (far && !q.ends) return;
     ops::remember(n, was, std::max(0.0, nt - origin), q.ends ? ln(n) : 0);
     n["startQn"] = std::max(0.0, nt - origin);
-    if (vs != 1) n["velocity"] = clampVel(jv(n, "velocity", 100) * (1 + (vs - 1) * q.strength));
-    if (q.ends) { Quantize g = q; g.groove = nullptr; double ne = e + (quantized(e, g) - e) * q.strength; if (ne <= nt + kMinLen) ne = nt + std::max(q.grid, kMinLen); n["lengthQn"] = ne - nt; }
+    if (vs != 1 && !far) n["velocity"] = clampVel(jv(n, "velocity", 100) * (1 + (vs - 1) * q.strength));
+    if (q.ends) { Quantize g = q; g.groove = nullptr; const double te = quantized(e, g); double ne = q.range > 0 && std::fabs(te - e) > q.range ? e : e + (te - e) * q.strength; if (ne <= nt + kMinLen) ne = nt + std::max(q.grid, kMinLen); n["lengthQn"] = ne - nt; }
   });
 }
 json grooveFrom(const json& m, const Sel& s, const std::string& name, double L, double grid, double origin) {

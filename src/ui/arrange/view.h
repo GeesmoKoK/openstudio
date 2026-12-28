@@ -72,7 +72,7 @@ class Canvas : public QWidget {
   void dropEvent(QDropEvent*) override;
 
  private:
-  enum Mode { None, Move, ResizeL, ResizeR, Stretch, Both, FadeIn, FadeOut, BendIn, BendOut, Gain, Slip, Rubber, RangeSel, RangeMove, EraseDrag, MuteDrag, PaintClip,
+  enum Mode { None, Move, ResizeL, ResizeR, Stretch, Both, FadeIn, FadeOut, BendIn, BendOut, Gain, Slip, Rubber, ZoomBox, RangeSel, RangeMove, EraseDrag, MuteDrag, PaintClip,
               AutoPoint, AutoTension, AutoDraw, AutoErase, AutoBox, Comp, Listen, Bend, Pan };
   enum Zone { Nothing, Body, EdgeL, EdgeR, HandleIn, HandleOut, HandleGain, CurveIn, CurveOut, Junction };
   struct Hit {

@@ -68,7 +68,7 @@ class ArrangeState : public QObject {
   int ruler = Bars, fps = 25;                                // what the ruler and the clock count in
   QString clock(double sec) const;
   double parseClock(const QString& text, bool* ok) const;    // a typed position: bars, or what the clock shows
-  double quantStrength = 1, swing = 0, fadeMs = 20;
+  double fadeMs = 20;
   enum Shape { Free, Line, Curve, Sine, Triangle, Saw, Square };
   Shape shape = Free;
   QHash<QString, bool> globals;  // visible global lanes by key

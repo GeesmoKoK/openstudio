@@ -240,6 +240,7 @@ bool MainWindow::idle() const { return !s_->busy() && s_->peaks.idle(); }
 void MainWindow::begin() {
   QSettings q;
   const QString how = q.value("start", q.value("startPage", true).toBool() ? "page" : "none").toString();
+  if (!Session::recoveries().isEmpty()) { showStart(true); return; }  // it offers what a crash left behind
   if (how == "none") return;
   if (const QString last = q.value("recent").toStringList().value(0); how == "last" && QFile::exists(last) && openPath(last)) return;
   showStart(true);

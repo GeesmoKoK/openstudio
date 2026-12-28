@@ -485,13 +485,13 @@ static void openEdge(json& c, bool right, double sec, const TimeMap& m) {
 }
 // Each event with the earlier one that reaches furthest into it; one that lies wholly within another has no seam.
 static std::vector<std::pair<json*, json*>> seams(std::vector<json*> v, const TimeMap& m) {
-  std::sort(v.begin(), v.end(), [&](json* a, json* b) { return q0(*a, m) < q0(*b, m); });
+  std::sort(v.begin(), v.end(), [&](json* a, json* b) { const double x = q0(*a, m), y = q0(*b, m); return x != y ? x < y : secLen(*a, m) > secLen(*b, m); });  // of two that start together the longer one holds the other
   std::vector<std::pair<json*, json*>> s;
   json* far = nullptr;
   double end = 0;
   for (json* c : v) {
     const double e = secStart(*c, m) + secLen(*c, m);
-    if (far && end > e + 2e-3) continue;
+    if (far && (end > e + 2e-3 || secStart(*c, m) - secStart(*far, m) < 2e-3)) continue;
     if (far) s.emplace_back(far, c);
     far = c; end = e;
   }
@@ -581,19 +581,13 @@ const json* groove(const json& p) {
   if (!id.empty()) for (const json& g : jx::arr(p, "grooves")) if (jx::s(g, "id") == id) return &g;
   return nullptr;
 }
-void quantize(json& p, const Ids& ids, double grid, double strength, double swing, const TimeMap& m, const Hits& hits) {
-  ed::Quantize feel;
+void quantize(json& p, const Ids& ids, double grid, double strength, double swing, const TimeMap& m, const Hits& hits, double range, bool ends) {
+  ed::Quantize feel{grid, 1, swing}, plain = feel;
   if (const json* g = groove(p)) feel.groove = *g;
   if (grid <= 0 && feel.groove.is_null()) return;
   auto target = [&](double x) {
-    if (!feel.groove.is_null()) return x + (std::max(0.0, ed::quantized(x, feel, nullptr)) - x) * strength;
-    double best = x, dist = 1e18;
-    const qint64 n = qRound64(x / grid);
-    for (qint64 k = std::max<qint64>(0, n - 1); k <= n + 1; ++k) {
-      const double t = k * grid + (k % 2 ? swing * grid / 3 : 0);
-      if (std::abs(t - x) < dist) { dist = std::abs(t - x); best = t; }
-    }
-    return x + (best - x) * strength;
+    const double to = std::max(0.0, ed::quantized(x, feel, nullptr));
+    return range > 0 && std::abs(to - x) > range ? x : x + (to - x) * strength;
   };
   std::set<const json*> seen;
   std::set<std::string> edit;
@@ -612,10 +606,14 @@ void quantize(json& p, const Ids& ids, double grid, double strength, double swin
     if (!mid || !seen.insert(mid).second) return;  // shared content is quantized once
     const double base = q0(c, m) - jx::d(*t, "startOffset"), lo = jx::d(*t, "startOffset");
     for (json& n : jx::arr(*mid, "notes")) {
-      const double was = jx::d(n, "startQn"), now = std::max(std::min(lo, was), target(base + was) - base);
-      if (std::abs(now - was) < 1e-9) continue;
+      const double was = jx::d(n, "startQn"), now = std::max(std::min(lo, was), target(base + was) - base), len = jx::d(n, "lengthQn");
+      double end = was + len;
+      if (ends && grid > 0) if (const double to = ed::quantized(base + end, plain, nullptr) - base; range <= 0 || std::abs(to - end) <= range) end += (to - end) * strength;
+      const double size = !ends ? len : end > now + 1e-3 ? end - now : std::max(grid, .01);
+      if (std::abs(now - was) < 1e-9 && std::abs(size - len) < 1e-9) continue;
+      remember(n, was, now, ends ? len : 0);
       n["startQn"] = now;
-      remember(n, was, now);
+      n["lengthQn"] = size;
     }
   });
   auto bends = [](const json& c) { const json* t = activeTake(c); return t && !isPart(c) && !jx::b(c, "loopSource") && !jx::b(*t, "reverse"); };
@@ -1733,6 +1731,10 @@ double srcAt(const json& take, double t, double len) {
     s0 = s1; d0 = d1;
   }
   return s0 + (t - d0) * rate;
+}
+bool isTape(const json& track, const json& take) {
+  const std::string own = jx::s(take, "stretchAlgo", "DEFAULT");
+  return (own == "DEFAULT" ? jx::s(jx::at(track, "extra"), "stretchAlgo") : own) == "REPITCH";
 }
 std::vector<double> heardTimes(const json& p, const json& c, double src, double len) {
   const json& k = *activeTake(c);

@@ -176,7 +176,7 @@ void Canvas::paintEvent(QPaintEvent* e) {
     QColor k = accent; k.setAlpha(80);
     g.fillRect(QRectF(QPointF(s->x(std::min(pressQ_, value_)), r.y - s->y0), QPointF(s->x(std::max(pressQ_, value_)), r.y - s->y0 + r.h - 1)), k);
   }
-  if (mode_ == Rubber || mode_ == AutoBox) { QColor k = text; k.setAlpha(24); g.setPen(QPen(dim, 1)); g.setBrush(k); g.drawRect(QRectF(press_, now_).normalized()); g.setBrush(Qt::NoBrush); }
+  if (mode_ == Rubber || mode_ == ZoomBox || mode_ == AutoBox) { QColor k = text; k.setAlpha(24); g.setPen(QPen(dim, 1)); g.setBrush(k); g.drawRect(QRectF(press_, now_).normalized()); g.setBrush(Qt::NoBrush); }
   if (mode_ == PaintClip && row_ >= 0) { const Row& r = v->rows[row_]; g.setPen(text); QColor k = accent; k.setAlpha(120); g.setBrush(k); g.drawRect(QRectF(s->x(pressQ_), r.y - s->y0 + 1, (value_ - pressQ_) * s->pxQn, r.h - 3)); g.setBrush(Qt::NoBrush); }
   if (splitX_ >= 0) { g.setPen(QPen(solo, 1)); g.drawLine(QPointF(splitX_, 0), QPointF(splitX_, height())); }
   if (dropX_ >= 0) {
@@ -645,6 +645,8 @@ void Canvas::mousePressEvent(QMouseEvent* e) {
   }
   if (!s->points.times.empty()) { s->points = {}; update(); }
 
+  if (h.clip.isEmpty() && h.all.isEmpty() && (mods & (Qt::AltModifier | Qt::ShiftModifier | Qt::ControlModifier)) == (Qt::AltModifier | Qt::ShiftModifier)) { mode_ = ZoomBox; return; }  // on an event the same keys drag a copy
+
   const AppContext::Tool tool = toolFor(h, press_, mods);
   if (!h.all.isEmpty() && (tool == AppContext::Bend || tool == AppContext::Paint)) return;  // needs one event
   whole_ = h.all;
@@ -917,6 +919,7 @@ void Canvas::mouseMoveEvent(QMouseEvent* e) {
       apply(tr("Slip content"), [&](json& p) { ops::forClips(p, ids_, [&](json&, json& k) { if (!jx::b(k, "locked")) ops::slip(k, free ? dq : s->snapDelta(ops::q0(k, m), dq), m); }); });
       tip_ = tr("slip %1 qn").arg(dq, 0, 'f', 2);
       break;
+    case ZoomBox: update(); break;
     case Rubber: {
       if (!far) break;
       const QRectF box = QRectF(press_, now_).normalized();
@@ -1094,6 +1097,20 @@ void Canvas::mouseReleaseEvent(QMouseEvent* e) {
         applying_ = false;
       } else if (mode_ == Move && !(e->modifiers() & Qt::ShiftModifier) && c->clips.size() > 1) c->select(c->tracks, !whole_.isEmpty() ? whole_ : ops::Ids{grabbed_});  // plain click narrows the selection
       break;
+    case ZoomBox: {
+      const QRectF box = QRectF(press_, now_).normalized();
+      if (box.width() < 6) break;
+      const double a = s->qAt(box.left()), b = s->qAt(box.right());
+      const int last = int(v->rows.size()) - 1, i = std::max(0, v->rowAt(int(box.top()) + s->y0)), j = v->rowAt(int(box.bottom()) + s->y0) < 0 ? last : v->rowAt(int(box.bottom()) + s->y0);
+      if (last >= 0 && i <= j) {  // the tracks it covers fill the height
+        const Row top = v->rows[size_t(i)];
+        s->zoomTracks(double(height()) / std::max(1, v->rows[size_t(j)].y + v->rows[size_t(j)].h - top.y), 0);
+        c->doc->endMerge("height");
+        for (const Row& r : v->rows) if (r.kind == top.kind && r.track == top.track && r.index == top.index) { s->scrollTo(s->x0, r.y); break; }
+      }
+      v->zoomTo(a, b);
+      break;
+    }
     case Rubber:
       if (moved_ || (now_ - press_).manhattanLength() > 3) break;
       if (const Row* r = row_ >= 0 && row_ < int(v->rows.size()) ? &v->rows[row_] : nullptr; r && r->kind == Row::Layer && !(e->modifiers() & Qt::ShiftModifier) && jx::b(jx::arr(*Doc::track(s->p(), r->track), "lanes")[size_t(r->index)], "solo")) {  // heard alone: a click plays from there
@@ -1157,7 +1174,7 @@ void Canvas::mouseDoubleClickEvent(QMouseEvent* e) {
     if (const int i = autoPointAt(r, e->position()); i >= 0) s->ctx->doc->edit(tr("Delete automation point"), [&](json& p) { json& a = Doc::track(p, track)->at("automation")[r.index]["points"]; a.erase(a.begin() + i); });
     return;
   }
-  if (!h.clip.isEmpty() && s->ctx->tool == AppContext::Arrow && toolFor(h, e->position(), e->modifiers()) == AppContext::Range) {  // upper half: cut here, or at both ends of the range
+  if (!h.clip.isEmpty() && (s->ctx->tool == AppContext::Arrow || s->ctx->tool == AppContext::Range) && toolFor(h, e->position(), e->modifiers()) == AppContext::Range) {  // upper half: cut here, or at both ends of the range
     if (!s->range.valid()) s->setCursor(s->snap(s->qAt(e->position().x())));
     if (!s->range.valid()) s->ctx->select({QString::fromStdString(track)}, h.ids());
     s->ctx->run("event.split");

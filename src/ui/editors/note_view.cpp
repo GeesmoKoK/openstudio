@@ -25,13 +25,8 @@ void Session::growTo(json& project, double qn) const {
 Quantize Session::quantizeSettings() const {
   Quantize q;
   q.grid = grid();
-  if (const json* m = source()) {
-    const json& s = jo(*m, "quantize");
-    q.strength = jv(s, "strength", 1.0); q.swing = jv(s, "swing", 0.0); q.range = jv(s, "rangeQn", 0.0); q.ends = jv(s, "quantizeEnd", false);
-    const std::string g = js(s, "grooveId");
-    for (const auto& x : ja(p(), "grooves")) if (!g.empty() && js(x, "id") == g) q.groove = x;
-    if (q.groove.is_null()) if (const json* own = ops::groove(p())) q.groove = *own;
-  }
+  q.strength = ctx->quantStrength; q.swing = ctx->swing; q.range = ctx->quantRange * q.grid; q.ends = ctx->quantEnds;
+  if (const json* own = ops::groove(p())) q.groove = *own;
   return q;
 }
 

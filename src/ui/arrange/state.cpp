@@ -318,7 +318,7 @@ void ArrangeState::setGroove(const std::string& id) {
 void ArrangeState::takeGroove() {
   const ops::Ids ids = ctx->clips;
   QStringList files;
-  for (const QString& id : ids) if (const json* c = ops::findClip(p(), id.toStdString()); c && !ops::isMidi(*c)) files << fileOf(*c);
+  for (const QString& id : ids) if (const json* c = ops::findClip(p(), id.toStdString()); c && !ops::isMidi(*c)) for (const json& e : ops::isPart(*c) ? ops::partEvents(*c, tm_) : std::vector<json>{*c}) files << fileOf(e);
   withHits(files, [=, this] {
     const TimeMap m(p());
     json heard{{"notes", json::array()}};
@@ -332,8 +332,10 @@ void ArrangeState::takeGroove() {
       if (a < lo) { lo = a; name = jx::q(*c, "name"); }
       hi = std::max(hi, ops::q1(*c, m));
       if (ops::isMidi(*c)) { for (const json& n : ops::heardNotes(*c, m)) if (!jx::b(n, "muted")) add(a + jx::d(n, "startQn")); continue; }
-      const double s = ops::secStart(*c, m), len = ops::secLen(*c, m);
-      if (ops::activeTake(*c)) for (const double h : hits_.value(fileOf(*c))) for (const double u : ops::heardTimes(p(), *c, h, len)) add(m.qn(s + u));
+      for (const json& e : ops::isPart(*c) ? ops::partEvents(*c, m) : std::vector<json>{*c}) {
+        const double s = ops::secStart(e, m), len = ops::secLen(e, m);
+        if (ops::activeTake(e)) for (const double h : hits_.value(fileOf(e))) for (const double u : ops::heardTimes(p(), e, h, len)) add(m.qn(s + u));
+      }
     }
     if (heard["notes"].empty()) { emit message(tr("Select an event with notes or attacks to take the groove from")); return; }
     const double bar = m.sig(lo + 1e-6).barLen(), grid = ctx->gridQn > 0 && ctx->gridQn <= .5 ? ctx->gridQn : .25;
@@ -348,7 +350,7 @@ void ArrangeState::quantizeClips(const ops::Ids& ids, double strength) {
   QStringList files;
   for (const QString& id : ids) if (const json* c = ops::findClip(p(), id.toStdString())) files << fileOf(*c);
   withHits(files, [=, this] {
-    ctx->doc->edit(tr("Quantize"), [&](json& p) { ops::quantize(p, ids, ctx->gridQn, strength, swing, TimeMap(p), [this](const json& c) { return hits_.value(fileOf(c)); }); });
+    ctx->doc->edit(tr("Quantize"), [&](json& p) { ops::quantize(p, ids, ctx->gridQn, strength, ctx->swing, TimeMap(p), [this](const json& c) { return hits_.value(fileOf(c)); }, ctx->rangeQn(), ctx->quantEnds); });
   });
 }
 bool ArrangeState::canTake(const std::string& track, const QString& code) const {

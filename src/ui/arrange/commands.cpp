@@ -486,7 +486,7 @@ void registerArrangeCommands(ArrangeState* s) {
   });
   r.add("event.trimStart", "Event", T("Trim start to cursor"), "Alt+A", [=] { const TimeMap& m = s->tm(); const double q = R->at(); R->eachClip(QObject::tr("Trim start"), [&](json& k) { if (q < ops::q1(k, m) - 1e-6 && q > ops::q0(k, m)) ops::setBounds(k, q, ops::q1(k, m), m); }); });
   r.add("event.trimEnd", "Event", T("Trim end to cursor"), "Alt+S", [=] { const TimeMap& m = s->tm(); const double q = R->at(); R->eachClip(QObject::tr("Trim end"), [&](json& k) { if (q > ops::q0(k, m) + 1e-6 && q < ops::q1(k, m)) ops::setBounds(k, ops::q0(k, m), q, m); }); });
-  r.add("event.quantize", "Event", T("Quantize"), "Q", [=] { if (const Ids ids = R->clips(); !ids.isEmpty()) s->quantizeClips(ids, s->quantStrength); });
+  r.add("event.quantize", "Event", T("Quantize"), "Q", [=] { if (const Ids ids = R->clips(); !ids.isEmpty()) s->quantizeClips(ids, c->quantStrength); });
   r.add("event.quantizeHalf", "Event", T("Quantize at 50 %"), "Alt+Q", [=] { if (const Ids ids = R->clips(); !ids.isEmpty()) s->quantizeClips(ids, .5); });
   r.add("groove.take", "Event", T("Groove from the selected events"), "", [=] { s->takeGroove(); });
   r.add("event.restoreTiming", "Event", T("Restore timing"), "Shift+Q", [=] { if (const Ids ids = R->clips(); !ids.isEmpty()) d->edit(QObject::tr("Restore timing"), [&](json& p) { ops::restoreTiming(p, ids, TimeMap(p)); }); });
@@ -724,6 +724,8 @@ void registerArrangeCommands(ArrangeState* s) {
     if (!any) { emit s->message(QObject::tr("The selected tracks have no automation")); return; }
     R->eachTrack(QObject::tr("Remove all automation"), [](json& t) { for (json& l : jx::arr(t, "automation")) l["points"] = json::array(); });
   });
+  for (const auto& [mode, title, key] : {std::tuple{"OFF", T("Automation: Off"), ""}, {"READ", T("Automation: Read"), "Shift+J"}, {"TOUCH", T("Automation: Touch"), "K"}, {"LATCH", T("Automation: Latch"), ""}, {"WRITE", T("Automation: Write"), ""}, {"TRIM", T("Automation: Trim"), ""}})
+    r.add(("automation." + QByteArray(mode).toLower()).constData(), "Track", title, key, [=, mode = std::string(mode)] { R->eachTrack(QObject::tr("Automation mode"), [&](json& t) { t["automationMode"] = mode; }); });
   r.add("track.showLayers", "Track", T("Show layers"), "L", [=] {
     const json* f = Doc::track(d->p(), R->track());
     if (!f) return;

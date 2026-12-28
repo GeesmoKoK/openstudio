@@ -302,6 +302,7 @@ class Browser : public QWidget {
     connect(find_, &QLineEdit::textChanged, this, [this] { search(); });
     connect(tabs_, &QTabWidget::currentChanged, this, [this] { search(); });
     connect(s->ctx->doc, &Doc::changed, this, [this] { fillPool(); });
+    connect(s->ctx, &AppContext::selectionChanged, this, [this] { showInPool(); });
 #ifdef TRAM_HAS_SCANNER
     connect(&PluginScanner::instance(), &PluginScanner::finished, this, [this] { fillPlugins(); });
 #endif
@@ -514,6 +515,13 @@ class Browser : public QWidget {
     if (l == was) return;
     QSettings().setValue("recentPlugins", l.mid(0, 40));  // ten of each kind are shown
     fillPlugins();
+  }
+  void showInPool() {  // the file of the event that is selected
+    if (s_->ctx->clips.size() != 1) return;
+    const json* c = ops::findClip(s_->p(), s_->ctx->clips.begin()->toStdString());
+    const json* t = c && !ops::isMidi(*c) ? ops::activeTake(*c) : nullptr;
+    const QString id = t ? jx::q(jx::at(*t, "source"), "mediaId") : QString();
+    if (!id.isEmpty()) for (int i = 0; i < pool_->topLevelItemCount(); ++i) if (auto* x = pool_->topLevelItem(i); x->data(0, Qt::UserRole + 1).toString() == id) { pool_->setCurrentItem(x); pool_->scrollToItem(x); return; }
   }
   void fillPool() {
     const json& src = jx::arr(jx::at(s_->p(), "pool"), "sources");

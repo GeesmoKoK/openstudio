@@ -60,7 +60,7 @@ int crossfade(json& p, const Ids& ids, double seconds, const TimeMap&);
 // so the hits land on the grid; the others move as a whole. Events of one group follow the hits of the first that has any.
 using Hits = std::function<std::vector<double>(const json& clip)>;
 const json* groove(const json& p);  // the one chosen for quantizing, or none
-void quantize(json& p, const Ids& ids, double grid, double strength, double swing, const TimeMap& m, const Hits& hits = {});
+void quantize(json& p, const Ids& ids, double grid, double strength, double swing, const TimeMap& m, const Hits& hits = {}, double range = 0, bool ends = false);  // range: what is further off stays (0: all moves)
 void remember(json& o, double was, double now, double len = 0);  // for restoreTiming
 void restoreTiming(json& p, const Ids& ids, const TimeMap& m);    // undoes quantize; also takes out all bend markers
 
@@ -133,6 +133,7 @@ Ids named(const json& p, const QString& filter);             // tracks with one 
 
 QStringList linked(const json& p, const QString& trackId, const char* param);  // the track plus its active group peers
 double srcAt(const json& take, double t, double len);  // source second heard t seconds into a clip of len seconds
+bool isTape(const json& track, const json& take);  // stretched like tape: its pitch is that of its speed
 double heardAt(const json& take, double src, double len);  // the other way round
 std::vector<double> heardTimes(const json& project, const json& clip, double src, double len);  // every one of a looped event, which goes round the whole file
 std::set<std::string> hiddenTracks(const json& p);     // also those inside a hidden folder

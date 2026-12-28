@@ -31,7 +31,12 @@ fx:<id>:<param|bypass|wet>, modes OFF/READ/WRITE/TOUCH/LATCH/TRIM (touch/latch/w
 First-class model fields (read first, legacy `extra` location as fallback): `project.panLaw`, `project.root`, `project.recording{dir,format,bits}`
 (dir relative to root, default `<root>/Media`; setRecordDir overrides until the next load), `transport.{preRecordSeconds,clickSample,clickAccentSample,clickCountInOnly}`,
 `track.{midiTranspose,midiRemapChannel,mpe}`. Legacy extras: `project.extra.panLaw` (CONST_POWER_3DB|LINEAR_6DB|COMPROMISE_4_5DB|BALANCE_0DB), `project.extra.root`,
-`track.extra.{midiTranspose,midiRemapChannel,mpe}`, `track.extra.stretchAlgo` (for takes without their own), `transport.extra.{preRecordSeconds,clickSample,clickAccentSample}`.
+`track.extra.{midiTranspose,midiRemapChannel,mpe}`, `track.extra.stretchAlgo` (for takes without their own), `track.extra.midiOut{port,channel}`, `transport.extra.{preRecordSeconds,clickSample,clickAccentSample}`.
+
+`track.extra.midiOut` sends to a MIDI port what the instrument of the track is given (without an instrument, what its note effects made), on `channel` 1-16
+or as played (0). Messages carry the time they are heard at (output latency included); the disk thread, or `setMidiClock`, sends them once due, a few milliseconds
+late at most. Nothing is sent while rendering. A muted track sends no new notes. When the port or channel changes, the track goes or is muted, or the engine stops,
+sustain off and "all notes off" go to every channel of the port, also for other tracks that play to it. At most 32 ports.
 
 `fx.slots[].samples` = `{"<n>": {"mediaId"}}`: the files of a sampler (`"0"`: WAV, SFZ or SF2) or of the pads of the drum machine (`"0"`..`"15"`: WAV), by
 their id in the pool. They are read when the project is loaded; one that cannot be read is reported once as `soundMissing` and tried again at the next load.

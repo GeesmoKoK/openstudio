@@ -34,6 +34,9 @@ class AppContext : public QObject {
   QStringList soloed;               // what "clear the solos, or bring them back" brings back
   QHash<const QWidget*, std::function<double(QPoint)>> timeAt;  // views along the time line: the time under a point, or -1
   double gridQn = 0.25;
+  double quantStrength = 1, swing = 0, quantRange = 0;  // Quantize; range: share of a step, what is further off stays (0: nothing does)
+  bool quantEnds = false;           // note ends too
+  double rangeQn() const { return quantRange * (gridQn > 0 ? gridQn : .25); }
   double cursorQn = 0;              // edit cursor
 
   // Every user-visible action is registered here; menus, shortcuts, macros and tests all go through it.

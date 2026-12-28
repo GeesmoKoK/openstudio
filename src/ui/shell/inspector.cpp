@@ -248,6 +248,30 @@ class Inspector : public QScrollArea {
       check(f, tr("Layers follow events"), [=] { return jx::b(jx::at(cur(), "extra"), "layersFollow"); }, [this](bool on) { editTrack(tr("Layers follow events"), [&](json& k) { json& x = jx::obj(k, "extra"); if (on) x["layersFollow"] = true; else x.erase("layersFollow"); }); });
     }
     if (kind == "INSTRUMENT" || kind == "MIDI") {
+      auto* to = new QPushButton;
+      to->setObjectName("midiOut"); to->setAccessibleName(tr("MIDI to")); to->setToolTip(tr("Play an instrument outside the computer: port and channel"));
+      auto* ports = new QMenu(to);
+      connect(ports, &QMenu::aboutToShow, this, [=, this] {
+        ports->clear();
+        const json now = jx::at(jx::at(cur(), "extra"), "midiOut");
+        const json found = s_->ctx->engine->command({{"op", "midiPorts"}});
+        auto set = [this](const std::function<void(json&)>& fn) { editTrack(tr("MIDI output"), [&](json& k) { fn(jx::obj(k, "extra")); }); };
+        auto item = [&](QMenu* m, const QString& name, bool on, const std::function<void(json&)>& fn) { QAction* a = m->addAction(QString(name).replace("&", "&&")); a->setCheckable(true); a->setChecked(on); connect(a, &QAction::triggered, this, [=] { set(fn); }); };
+        item(ports, tr("None"), jx::s(now, "port").empty(), [](json& x) { x.erase("midiOut"); });
+        bool there = jx::s(now, "port").empty();
+        for (const json& x : jx::arr(found, "ports")) if (!jx::b(x, "input")) {
+          there |= jx::s(x, "id") == jx::s(now, "port");
+          item(ports, jx::q(x, "name"), jx::s(x, "id") == jx::s(now, "port"), [id = jx::s(x, "id"), name = jx::s(x, "name")](json& e) { json& o = jx::obj(e, "midiOut"); o["port"] = id; o["name"] = name; });
+        }
+        if (!there) ports->addAction(tr("%1 (not connected)").arg(jx::q(now, "name")).replace("&", "&&"))->setEnabled(false);
+        if (jx::s(now, "port").empty()) return;
+        ports->addSeparator();
+        QMenu* ch = ports->addMenu(tr("Channel"));
+        for (int n = 0; n <= 16; ++n) item(ch, n ? QString::number(n) : tr("As played"), jx::i(now, "channel") == n, [n](json& e) { jx::obj(e, "midiOut")["channel"] = n; });
+      });
+      to->setMenu(ports);
+      f->addRow(tr("MIDI to"), to);
+      refresh_.push_back([=] { const json& o = jx::at(jx::at(cur(), "extra"), "midiOut"); const QString n = jx::s(o, "port").empty() ? tr("None") : jx::q(o, "name") + (jx::i(o, "channel") ? tr(", channel %1").arg(jx::i(o, "channel")) : QString()); to->setText(to->fontMetrics().elidedText(n, Qt::ElideRight, 110).replace("&", "&&")); });
       number(f, tr("Transpose"), -48, 48, 0, 1, " st", [=] { return jx::d(cur(), "midiTranspose"); }, [this](double d) { editTrack(tr("Input transpose"), [&](json& k) { k["midiTranspose"] = int(d); }); });
       combo(f, tr("Quantize"), {{tr("Off"), "0"}, {"1/4", "1"}, {"1/8", "0.5"}, {"1/8T", "0.333333333333"}, {"1/16", "0.25"}, {"1/16T", "0.166666666667"}, {"1/32", "0.125"}},
             [=] { const double g = jx::d(jx::at(cur(), "extra"), "recordQuantize"); for (const char* x : {"1", "0.5", "0.333333333333", "0.25", "0.166666666667", "0.125"}) if (std::abs(QString(x).toDouble() - g) < 1e-6) return QString(x); return QString("0"); },
@@ -385,11 +409,12 @@ class Inspector : public QScrollArea {
         number(f, nm, 0, 600000, 0, 10, " ms", [=] { return jx::d(jx::at(cur(), key), "length") * 1000; }, [=, this](double d) { editClips(nm, [&](json& k) { json& x = jx::obj(k, key); x["length"] = std::min(d / 1000, ops::secLen(k, s_->tm())); x["auto"] = false; }, "ecfade"); });
         combo(f, tr("Shape"), shapes, [=] { return jx::q(jx::at(cur(), key), "shape", "LINEAR"); }, [=, this](const QString& d) { editClips(tr("Fade shape"), [&](json& k) { jx::obj(k, key)["shape"] = d.toStdString(); }); });
       }
-      number(f, tr("Pitch"), -24, 24, 2, 1, " st", [=] { return jx::d(take(), "pitchSemis"); }, [this](double d) { editClips(tr("Pitch"), [&](json& k) { if (json* t = ops::activeTake(k)) (*t)["pitchSemis"] = d; }); });
+      number(f, tr("Pitch"), -24, 24, 2, 1, " st", [=] { return jx::d(take(), "pitchSemis"); }, [this](double d) {
+        const auto ids = ops::expandGroups(p(), s_->ctx->clips, s_->tm());
+        s_->ctx->doc->edit(tr("Pitch"), [&](json& p) { ops::forClips(p, ids, [&](json& t, json& k) { if (json* x = ops::activeTake(k); x && !jx::b(k, "locked") && !ops::isTape(t, *x)) (*x)["pitchSemis"] = d; }); });
+      });
       auto tape = [=, this] {  // there the pitch is that of the speed
-        const QString own = jx::q(take(), "stretchAlgo", "DEFAULT");
-        if (own != "DEFAULT") return own == "REPITCH";
-        for (const json& t : jx::arr(p(), "tracks")) for (const json& k : jx::arr(t, "clips")) if (jx::s(k, "id") == jx::s(cur(), "id")) return jx::s(jx::at(t, "extra"), "stretchAlgo") == "REPITCH";
+        for (const json& t : jx::arr(p(), "tracks")) for (const json& k : jx::arr(t, "clips")) if (jx::s(k, "id") == jx::s(cur(), "id")) return ops::isTape(t, take());
         return false;
       };
       if (auto* b = qobject_cast<QDoubleSpinBox*>(f->itemAt(f->rowCount() - 1, QFormLayout::FieldRole)->widget()))

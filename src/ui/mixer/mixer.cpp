@@ -640,6 +640,10 @@ void Strip::sync(const json& p, bool force) {
   }
   update();
 }
+struct Number : QDoubleSpinBox {  // Esc drops what is half typed
+  using QDoubleSpinBox::QDoubleSpinBox;
+  void keyPressEvent(QKeyEvent* e) override { if (e->key() == Qt::Key_Escape) setValue(value()); QDoubleSpinBox::keyPressEvent(e); }
+};
 void Strip::finePan() {
   const json* t = Doc::track(con_->p(), id);
   const std::string how = t ? js(*t, "panMode", "BALANCE") : "MONO";
@@ -651,7 +655,7 @@ void Strip::finePan() {
   big->pressed = pan_->pressed; big->changed = pan_->changed; big->done = pan_->done;
   std::vector<std::function<void(const json&)>> show{[big](const json& t) { big->set(t); }};
   auto number = [&](const char* name, const char* key, double lo, double hi, double def) {
-    auto* b = new QDoubleSpinBox(d); b->setObjectName(key); b->setAccessibleName(name); b->setRange(lo, hi); b->setDecimals(1); b->setKeyboardTracking(false);
+    auto* b = new Number(d); b->setObjectName(key); b->setAccessibleName(name); b->setRange(lo, hi); b->setDecimals(1); b->setKeyboardTracking(false);
     show.push_back([=](const json& t) { const QSignalBlocker q(b); b->setValue(jv(t, key, def) * 100); });
     connect(b, &QDoubleSpinBox::valueChanged, this, [=, this](double v) { pan_->pressed(); con_->value(id, key, v / 100); pan_->done(); });
     f->addRow(name, b);

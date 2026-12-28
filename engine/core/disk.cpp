@@ -1,6 +1,7 @@
 // Disk streaming thread: renders each audio track's clips (decode, offset, playrate/stretch, reverse, loop,
 // fades, crossfades, clip gain envelope, take pan/channel mode) in transport order into the track's PlayRing.
 // The audio thread only copies/interpolates from the ring. Offline mode calls diskFill(sync=true) inline.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -153,7 +154,7 @@ static void renderClip(const AudioClip& c, ClipState& st, int64_t t0, int dir, i
       st.nextU = INT64_MIN;
     }
     // the stretcher counts source frames: its time ratio includes the sample rate of the file, and its pitch undoes it
-    st.ts->setRatio(1.0 / c.rate, c.pitch + 12.0 * std::log2(c.rate / c.playRate));
+    st.ts->setRatio(1.0 / c.rate, c.pitch + 12.0 * std::log2(c.preservePitch ? c.rate / c.playRate : c.rate));
     auto feed = [&](int need) {
       if ((int)st.tin.size() != sc) st.tin.assign(sc, {});
       st.ip.resize(sc);
@@ -278,6 +279,24 @@ void Engine::Impl::freeClipStates() {
   clipStates.clear();
 }
 
+int Engine::Impl::outPort(const std::string& id) {
+  std::lock_guard<std::mutex> l(portMx);
+  const auto it = std::find(outPorts.begin(), outPorts.end(), id);
+  if (it != outPorts.end()) return int(it - outPorts.begin());
+  if (outPorts.size() >= 32) return -1;
+  outPorts.push_back(id);
+  return int(outPorts.size()) - 1;
+}
+void Engine::Impl::flushMidiOut(int64_t upTo) {
+  MidiOutMsg m;
+  while (midiOut.pop(m)) dueOut.emplace(m.tsNanos, m);
+  for (auto it = dueOut.begin(); it != dueOut.end() && it->first <= upTo; it = dueOut.erase(it)) {
+    std::string to = midiClockPort;
+    if (it->second.port >= 0) { std::lock_guard<std::mutex> l(portMx); to = outPorts[(size_t)it->second.port]; }
+    if (midiDrv && !to.empty()) midiDrv->send(to, it->second.b, it->second.len, it->second.tsNanos);
+  }
+}
+
 void Engine::Impl::diskLoop() {
   while (!quit.load()) {
     auto t0 = std::chrono::steady_clock::now();
@@ -286,10 +305,7 @@ void Engine::Impl::diskLoop() {
     if (g) diskFill(*g, false);
     {  // midiDrv/midiClockPort belong to drvMx; try_lock only (start() joins this thread while holding it)
       std::unique_lock<std::mutex> l(drvMx, std::try_to_lock);
-      MidiOutMsg m;
-      if (l.owns_lock())
-        while (midiOut.pop(m))
-          if (midiDrv && !midiClockPort.empty()) midiDrv->send(midiClockPort, m.b, m.len, m.tsNanos);
+      if (l.owns_lock()) flushMidiOut(nowNanos() + 1000000);
     }
     auto el = std::chrono::steady_clock::now() - t0;
     float load = (float)std::chrono::duration<double>(el).count() / 0.002f;

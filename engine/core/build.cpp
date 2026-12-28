@@ -208,6 +208,7 @@ std::shared_ptr<Graph> Engine::Impl::build(std::string* err) {
     nd.hwInCount = jv<int>(hw, "count", nd.nch);
     nd.midiDev = js(in, "midiDeviceId");
     nd.midiInCh = jv<int>(in, "midiChannel", 0);
+    if (const json& o = jo(jo(t, "extra"), "midiOut"); !nd.off && !js(o, "port").empty()) { nd.midiOut = outPort(js(o, "port")); nd.midiOutCh = std::clamp(jv<int>(o, "channel", 0), 0, 16); }
     if (nd.inKind == 4 && idx.count(js(in, "sourceTrackId"))) nd.srcNode = idx[js(in, "sourceTrackId")];
     if (nd.srcNode == i) nd.srcNode = -1;
     edge(nd.srcNode, i);

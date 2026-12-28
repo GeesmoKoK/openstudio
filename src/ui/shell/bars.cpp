@@ -48,7 +48,7 @@ namespace {
 class Row : public QWidget {
  public:
   using QWidget::QWidget;
-  std::vector<QWidget*> spare;  // of a fixed width; the last one is the first to go
+  std::vector<QWidget*> spare;  // the last one is the first to go
   QSize minimumSizeHint() const override { QSize s = QWidget::minimumSizeHint(); for (auto* x : spare) if (!x->isHidden()) s.rwidth() -= room(x); return s; }
 
  protected:
@@ -59,7 +59,7 @@ class Row : public QWidget {
   }
 
  private:
-  int room(const QWidget* x) const { return x->maximumWidth() + layout()->spacing(); }
+  int room(const QWidget* x) const { return (x->minimumWidth() == x->maximumWidth() ? x->maximumWidth() : x->sizeHint().width()) + layout()->spacing(); }
 };
 QWidget* gap(int w = 10) { auto* g = new QWidget; g->setFixedWidth(w); return g; }
 QLabel* small(const QString& t) { auto* l = new QLabel(t); l->setObjectName("dim"); return l; }
@@ -190,7 +190,7 @@ class Position : public QWidget {
 }  // namespace
 
 QWidget* createToolbar(ArrangeState* s, QWidget* parent) {
-  auto* w = new QWidget(parent);
+  auto* w = new Row(parent);
   w->setObjectName("bar");
   auto* h = new QHBoxLayout(w);
   h->setContentsMargins(8, 3, 8, 3);
@@ -210,6 +210,7 @@ QWidget* createToolbar(ArrangeState* s, QWidget* parent) {
   static const char* shapeCmd[] = {"draw.free", "draw.line", "draw.curve", "draw.sine", "draw.triangle", "draw.saw", "draw.square"};
   QObject::connect(shape, &QComboBox::activated, w, [s](int i) { s->ctx->run(shapeCmd[i]); });
   h->addWidget(shape);
+  w->spare.push_back(shape);
   h->addWidget(gap());
   auto* snap = cmd("snap.toggle", "snap");
   snap->setPopupMode(QToolButton::MenuButtonPopup);
@@ -229,17 +230,20 @@ QWidget* createToolbar(ArrangeState* s, QWidget* parent) {
   QObject::connect(grid, &QComboBox::activated, w, [s, grid](int i) { const QString id = grid->itemData(i).toString(); if (id != "grid.adaptive" || !s->adaptiveGrid) s->ctx->run(id); });
   h->addWidget(grid);
   cmd("event.quantize", "quantize");
-  auto percent = [&](const QString& name, double ArrangeState::*f) {
-    h->addWidget(small(name));
+  auto percent = [&](const QString& name, double AppContext::*f) {
+    auto* l = small(name);
+    h->addWidget(l);
+    w->spare.push_back(l);
     auto* b = new QSpinBox;
-    b->setRange(0, 100); b->setSuffix(" %"); b->setValue(int(s->*f * 100)); b->setFixedWidth(52); b->setAccessibleName(name); b->setFocusPolicy(Qt::ClickFocus);
-    QObject::connect(b, &QSpinBox::valueChanged, w, [s, f](int v) { s->*f = v / 100.0; });
+    b->setToolTip(name);
+    b->setRange(0, 100); b->setSuffix(" %"); b->setValue(int(s->ctx->*f * 100)); b->setFixedWidth(52); b->setAccessibleName(name); b->setFocusPolicy(Qt::ClickFocus);
+    QObject::connect(b, &QSpinBox::valueChanged, w, [s, f](int v) { s->ctx->*f = v / 100.0; });
     h->addWidget(b);
   };
-  percent(QObject::tr("Strength"), &ArrangeState::quantStrength);
-  percent(QObject::tr("Swing"), &ArrangeState::swing);
+  percent(QObject::tr("Strength"), &AppContext::quantStrength);
+  percent(QObject::tr("Swing"), &AppContext::swing);
   auto* feel = new QPushButton;
-  feel->setObjectName("groove"); feel->setAccessibleName(QObject::tr("Groove")); feel->setToolTip(QObject::tr("Quantize to the grid, or to the feel of another event")); feel->setFocusPolicy(Qt::NoFocus);
+  feel->setObjectName("groove"); feel->setAccessibleName(QObject::tr("Groove")); feel->setToolTip(QObject::tr("What Quantize goes by: the grid or the feel of another event, note ends, range")); feel->setFocusPolicy(Qt::NoFocus);
   auto* gm = new QMenu(feel);
   QObject::connect(gm, &QMenu::aboutToShow, gm, [s, gm] {
     gm->clear();
@@ -249,6 +253,16 @@ QWidget* createToolbar(ArrangeState* s, QWidget* parent) {
     for (const json& g : jx::arr(s->p(), "grooves")) pick(jx::q(g, "name"), jx::s(g, "id"), now && jx::s(*now, "id") == jx::s(g, "id"));
     gm->addSeparator();
     QObject::connect(gm->addAction(QObject::tr("Take from the selected events")), &QAction::triggered, gm, [s] { s->ctx->run("groove.take"); });
+    gm->addSection(QObject::tr("Quantize"));
+    QAction* ends = gm->addAction(QObject::tr("Note ends too"));
+    ends->setCheckable(true); ends->setChecked(s->ctx->quantEnds);
+    QObject::connect(ends, &QAction::triggered, gm, [s](bool on) { s->ctx->quantEnds = on; });
+    QMenu* far = gm->addMenu(QObject::tr("Range"));
+    for (int v : {0, 40, 30, 20, 10}) {
+      QAction* a = far->addAction(v ? QObject::tr("Up to %1 % of a step from the grid").arg(v) : QObject::tr("Everything"));
+      a->setCheckable(true); a->setChecked(qRound(s->ctx->quantRange * 100) == v);
+      QObject::connect(a, &QAction::triggered, gm, [s, v] { s->ctx->quantRange = v / 100.0; });
+    }
     if (now) QObject::connect(gm->addAction(QObject::tr("Delete this groove")), &QAction::triggered, gm, [s, id = jx::s(*now, "id")] {
       s->ctx->doc->edit(QObject::tr("Delete groove"), [&](json& p) { json& l = jx::arr(p, "grooves"); for (size_t i = l.size(); i-- > 0;) if (jx::s(l[i], "id") == id) l.erase(l.begin() + long(i)); jx::obj(p, "extra").erase("grooveId"); });
     });

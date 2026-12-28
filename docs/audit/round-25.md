@@ -159,7 +159,7 @@ card or MIDI devices. The tests of the six defects were also seen to fail withou
 | Item | What was done |
 |---|---|
 | D1 | Every change of port or channel is noticed, and what is held is let go. |
-| D2 | On narrow windows the output meter of the transport gives way, and after the engine readout the two boxes with the ends of the loop go too: the window goes down to 1120 points here. The first version of this fix still needed 1314 with the font of Windows, which its test there showed. |
+| D2 | On narrow windows the output meter of the transport gives way, and after the engine readout the two boxes with the ends of the loop go too. The first two versions of this fix still needed 1314 with the wider font of Windows, as the tests there showed. The toolbar now also drops the drawing shape and the names of its boxes, and the test tries a much wider font. |
 | D3 | Every pass of a looped event counts, for the groove and for going from attack to attack (one shared function). |
 | D4 | Both crossfades pair each event with the earlier one that reaches furthest; one inside another is left alone. |
 | D5 | Reversed events are pitched and stretched like the others, "Keep pitch" included. In Tape mode the pitch is that of the speed, so there the Pitch box is disabled and says why. |
