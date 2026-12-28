@@ -287,6 +287,13 @@ static void serves() {
   doc.reset(live::build(emptyProject(), songs, [&](const QString& f, QString*) { return files[f]; }, &bad));
   EngineBridge bridge(&doc);
   AppContext ctx(&doc, &bridge);
+  doc.edit("names", [](json& p) {  // of a session made to do harm
+    p["extra"]["setlist"]["songs"][1]["title"] = "<img src=x onerror='a()'>&lt;b&gt; R&B";
+    for (json& r : p["regions"]) if (r["kind"] == "SECTION") { r["name"] = "\"<script>"; break; }
+    json bad = p["regions"].back();
+    bad["id"] = "x')\"><b>"; bad["kind"] = "SECTION";
+    p["regions"].push_back(bad);
+  });
   live::Director d(&ctx, nullptr);
   live::Server s(&d, nullptr);
   QString e;
@@ -316,6 +323,7 @@ static void serves() {
   QByteArray got;
   auto until = [&](const char* x) { wait([&] { got += w.readAll(); return got.contains(x); }, 3000); return got.contains(x); };
   CHECK(until("\"playing\":") && got.contains("\"name\":\"One\"") && got.contains("\"sections\":[") && s.watching() == 1);
+  CHECK(!got.contains("<") && !got.contains("&lt;") && !got.contains("onerror='") && got.contains("onerror=") && !got.contains("x')"));
   got.clear();
   d.command({{"op", "set"}, {"id", d.songs()[0].id.toStdString()}, {"loop", true}});
   CHECK(until("\"loop\":true"));

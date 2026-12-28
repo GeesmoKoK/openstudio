@@ -1,4 +1,5 @@
 #include "setlist.h"
+#include <QRegularExpression>
 #include <QDir>
 #include <QFileInfo>
 #include <algorithm>
@@ -216,13 +217,14 @@ json build(json p, const json& songs, const Reader& read, QStringList* problems)
 }
 
 std::vector<Song> songsOf(const json& p) {
+  static const QRegularExpression safe("\\A[A-Za-z0-9_-]{1,80}\\z");  // they end up in the web page
   std::vector<Song> out;
   const json& regions = jx::arr(p, "regions");
   for (const json& s : jx::arr(jx::at(jx::at(p, "extra"), "setlist"), "songs")) for (const json& r : regions) {
-    if (jx::s(r, "kind") != "SONG" || jx::s(r, "id") != jx::s(s, "id")) continue;
+    if (jx::s(r, "kind") != "SONG" || jx::s(r, "id") != jx::s(s, "id") || !safe.match(jx::q(s, "id")).hasMatch()) continue;
     Song k;
     k.id = jx::q(s, "id"); k.name = jx::q(s, "title"); k.a = jx::d(r, "start"); k.b = jx::d(r, "end");
-    for (const json& x : regions) if (jx::s(x, "kind") == "SECTION" && jx::d(x, "start") >= k.a - 1e-6 && jx::d(x, "start") < k.b - 1e-6) k.sections.push_back({jx::q(x, "id"), jx::q(x, "name"), jx::d(x, "start"), std::min(jx::d(x, "end"), k.b), jx::argb(x)});
+    for (const json& x : regions) if (jx::s(x, "kind") == "SECTION" && safe.match(jx::q(x, "id")).hasMatch() && jx::d(x, "start") >= k.a - 1e-6 && jx::d(x, "start") < k.b - 1e-6) k.sections.push_back({jx::q(x, "id"), jx::q(x, "name"), jx::d(x, "start"), std::min(jx::d(x, "end"), k.b), jx::argb(x)});
     std::sort(k.sections.begin(), k.sections.end(), [](const Part& a, const Part& b) { return a.a < b.a; });
     out.push_back(std::move(k));
     break;

@@ -3,6 +3,7 @@
 #include <QHostAddress>
 #include <QNetworkInterface>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QSysInfo>
 #include <QTcpSocket>
@@ -29,6 +30,12 @@ bool ours(QByteArray host) {
   const QByteArray me = QSysInfo::machineHostName().toLower().toUtf8(), first = me.split('.')[0];
   return !QHostAddress(QString::fromLatin1(host)).isNull() || host == "localhost" || host == me || (!first.isEmpty() && (host == first || host == first + ".local" || host == first + ".lan" || host == first + ".home"));
 }
+// The page builds HTML out of names, and a session may come from anybody: what HTML would understand is written another way
+QString plain(QString t) {
+  t = t.simplified().replace('<', QChar(0x2039)).replace('>', QChar(0x203a)).replace('"', QChar(0x201d)).replace('\'', QChar(0x2019)).replace('`', QChar(0x2019));
+  static const QRegularExpression entity("&(?=[#A-Za-z])");
+  return t.replace(entity, QStringLiteral("&\u200b"));
+}
 QByteArray text(const json& j) { return QByteArray::fromStdString(j.dump(-1, ' ', false, json::error_handler_t::replace)); }
 }  // namespace
 
@@ -38,10 +45,10 @@ Server::Server(Director* d, QObject* parent) : QObject(parent), d_(d) {
   connect(&net_, &QTcpServer::newConnection, this, [this] {
     while (QTcpSocket* s = net_.nextPendingConnection()) {
       connect(s, &QTcpSocket::disconnected, this, [this, s] { asked_.remove(s); if (watching_.removeAll(s)) emit changed(); s->deleteLater(); });
-      if (asked_.size() + watching_.size() >= kMostClients) { s->abort(); continue; }
+      if (net_.findChildren<QTcpSocket*>().size() > kMostClients) {s->abort(); continue; }  // also those that are being closed
       asked_[s] = {};
       connect(s, &QTcpSocket::readyRead, this, [this, s] { read(s); });
-      QTimer::singleShot(10000, s, [this, s] { if (asked_.contains(s)) s->abort(); });  // whoever does not finish asking
+      QTimer::singleShot(20000, s, [this, s] { if (!watching_.contains(s)) s->abort(); });  // whoever does not finish asking, or taking the answer
     }
   });
   connect(d, &Director::listChanged, this, &Server::list);
@@ -61,7 +68,7 @@ void Server::stop() {
   if (!running()) return;
   net_.close();
   beat_.stop();
-  for (QTcpSocket* s : QList<QTcpSocket*>(watching_) + asked_.keys()) s->abort();
+  for (QTcpSocket* s : net_.findChildren<QTcpSocket*>()) s->abort();
   emit changed();
 }
 QStringList Server::addresses() const {
@@ -105,7 +112,7 @@ void Server::reply(QTcpSocket* s, int code, const char* type, const QByteArray& 
   asked_.remove(s);
   static const QHash<int, QByteArray> says{{200, "OK"}, {400, "Bad Request"}, {403, "Forbidden"}, {404, "Not Found"}, {405, "Method Not Allowed"}, {409, "Conflict"}, {413, "Content Too Large"}, {429, "Too Many Requests"}, {431, "Request Header Fields Too Large"}};
   s->write("HTTP/1.1 " + QByteArray::number(code) + ' ' + says[code] + "\r\nContent-Type: " + type + "\r\nContent-Length: " + QByteArray::number(body.size()) +
-           "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n");
+           "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n");
   if (!only) s->write(body);
   s->disconnectFromHost();  // once all is sent
 }
@@ -151,9 +158,9 @@ void Server::answer(QTcpSocket* s, const Request& r) {
 }
 
 json Server::listing() const {
-  json l = {{"name", name ? name().toStdString() : std::string()}, {"queue", d_->option("queue")}, {"autoStop", d_->option("autoStop")}, {"songs", json::array()}};
+  json l = {{"name", name ? plain(name()).toStdString() : std::string()}, {"queue", d_->option("queue")}, {"autoStop", d_->option("autoStop")}, {"songs", json::array()}};
   QSet<QString> names;  // the page goes by them
-  auto once = [&](QString n) { n = n.simplified(); while (names.contains(n)) n += QChar(0x200b); names << n; return n.toStdString(); };
+  auto once = [&](QString n) { n = plain(n); while (names.contains(n)) n += QChar(0x200b); names << n; return n.toStdString(); };
   for (int i = 0; i < int(d_->songs().size()); ++i) {
     const Song& k = d_->songs()[size_t(i)];
     const double a = d_->seconds(k.a), b = d_->seconds(k.b);
@@ -165,7 +172,7 @@ json Server::listing() const {
       const double from = d_->seconds(c.a);
       double to = d_->seconds(c.b);
       if (to - from >= b - a - .001) to = b - .002;  // as long as the song it would be taken for another
-      s["sections"].push_back({{"id", c.id.toStdString()}, {"name", c.name.simplified().toStdString()}, {"start", from}, {"end", to}, {"color", int(c.color & 0xffffff)}, {"skip", d_->flag(i, x, "skip")}, {"loop", d_->flag(i, x, "loop")}});
+      s["sections"].push_back({{"id", c.id.toStdString()}, {"name", plain(c.name).toStdString()}, {"start", from}, {"end", to}, {"color", int(c.color & 0xffffff)}, {"skip", d_->flag(i, x, "skip")}, {"loop", d_->flag(i, x, "loop")}});
     }
     l["songs"].push_back(std::move(s));
   }
