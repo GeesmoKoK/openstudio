@@ -441,6 +441,7 @@ QWidget* createTransport(ArrangeState* s, QWidget* parent) {
   tap->setFocusPolicy(Qt::NoFocus);
   QObject::connect(tap, &QPushButton::clicked, w, [s] { s->ctx->run("tempo.tap"); });
   h->addWidget(tap);
+  w->spare.insert(w->spare.begin(), tap);  // the last to go: it is also in the menu
   auto* click = cmd("transport.metronome", "metronome");
   click->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(click, &QWidget::customContextMenuRequested, w, [s] { s->ctx->run("transport.metronomeSetup"); });
