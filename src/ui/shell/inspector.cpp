@@ -160,7 +160,8 @@ class Inspector : public QScrollArea {
   void check(QFormLayout* f, const QString& name, std::function<bool()> get, std::function<void(bool)> set) {
     auto* b = new QCheckBox(name);
     b->setFocusPolicy(Qt::TabFocus);
-    f->addRow(QString(), b);
+    if (b->sizeHint().width() > 90) f->addRow(b); else f->addRow(QString(), b);  // a long text takes the whole row
+    b->setMinimumWidth(1); b->setToolTip(name);
     refresh_.push_back([b, get] { const QSignalBlocker k(b); b->setChecked(get()); });
     connect(b, &QCheckBox::toggled, this, std::move(set));
   }
@@ -186,6 +187,7 @@ class Inspector : public QScrollArea {
     f->setContentsMargins(0, 0, 0, 0);
     f->setVerticalSpacing(4);
     f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    f->setRowWrapPolicy(QFormLayout::WrapLongRows);  // long words of other languages go above their field
     v->addLayout(f);
     return f;
   }

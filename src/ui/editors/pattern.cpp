@@ -69,7 +69,7 @@ void applyPattern(json& m, double length) { m["notes"] = expandPattern(patternOf
 namespace {
 class PatternView : public View {
  public:
-  PatternView(Session* s, QWidget* p) : View(s, p) { setObjectName("patternView"); setMinimumSize(300, 160); setAccessibleName("Pattern editor"); }
+  PatternView(Session* s, QWidget* p) : View(s, p) { setObjectName("patternView"); setMinimumSize(300, 160); setAccessibleName(QObject::tr("Pattern editor")); }
   void opened() override { row_ = 0; top_ = 0; update(); }
   QPointF pointAt(double step, int row) const override { return {kHead + (step + .5) * cw(), kTop + (row - top_ + .5) * kH}; }
   QRectF laneArea(int) const override { return prop(); }
@@ -95,7 +95,7 @@ class PatternView : public View {
     QPainter g(this);
     g.setRenderHint(QPainter::Antialiasing);
     g.fillRect(rect(), theme::bg);
-    if (!pat()) { g.setPen(theme::dim); g.drawText(rect(), Qt::AlignCenter, s_->source() ? "No pattern in this event yet.\nUse New pattern, or From notes to turn its notes into steps." : "Open an event with notes to program a pattern"); return; }
+    if (!pat()) { g.setPen(theme::dim); g.drawText(rect(), Qt::AlignCenter, s_->source() ? QObject::tr("No pattern in this event yet.\nUse New pattern, or From notes to turn its notes into steps.") : QObject::tr("Open an event with notes to program a pattern")); return; }
     const json& p = *pat();
     // variation tabs; the chain says which one plays on each pass
     double x = 6;
@@ -111,7 +111,7 @@ class PatternView : public View {
     const json* c = s_->clipJson();
     const double L = steps() * jv(p, "stepQn", .25), clipL = clipLengthQn(s_->ctx, *c);
     QStringList ch; for (const auto& i : ja(p, "chain")) ch << jq(vars[size_t(std::clamp(i.get<int>(), 0, int(vars.size()) - 1))], "name");
-    g.setPen(theme::dim); g.drawText(QRectF(std::max(x + 8, double(kHead)), 5, width(), 20), Qt::AlignVCenter, QString("Plays %1    %2 passes in this event").arg(ch.join(" > ")).arg(std::ceil(clipL / L - 1e-9)));
+    g.setPen(theme::dim); g.drawText(QRectF(std::max(x + 8, double(kHead)), 5, width(), 20), Qt::AlignVCenter, QObject::tr("Plays %1    %2 passes in this event").arg(ch.join(" > ")).arg(std::ceil(clipL / L - 1e-9)));
 
     const QColor col = colorOf(*s_->track());
     const double w = cw();
@@ -149,7 +149,7 @@ class PatternView : public View {
     // property bars of the chosen row
     const QRectF pr = prop();
     g.fillRect(QRectF(0, height() - kProp, width(), kProp), theme::panel);
-    for (int i = 0; i < 4; ++i) { g.setPen(i == prop_ ? theme::accent : theme::dim); g.drawText(QRectF(10, pr.y() + i * 19, kHead - 16, 18), Qt::AlignVCenter, kNames[i]); }
+    for (int i = 0; i < 4; ++i) { g.setPen(i == prop_ ? theme::accent : theme::dim); g.drawText(QRectF(10, pr.y() + i * 19, kHead - 16, 18), Qt::AlignVCenter, tl(kNames[i])); }
     if (row_ < int(rows().size())) {
       const json& cells = ja(rows()[size_t(row_)], "cells");
       for (int k = 0; k < steps(); ++k) {
@@ -212,19 +212,19 @@ class PatternView : public View {
   void wheelEvent(QWheelEvent* e) override { if (pat()) { top_ = std::clamp(top_ - (e->angleDelta().y() > 0 ? 1 : -1), 0, std::max(0, int(rows().size()) - 3)); update(); } }
   void rowMenu(int r, QPoint at) {
     auto* m = new QMenu(this); m->setAttribute(Qt::WA_DeleteOnClose);
-    auto act = [&](const QString& n, std::function<void(json& rows, json& pattern)> fn) { connect(m->addAction(n), &QAction::triggered, this, [this, n, fn] { editPattern(n, [&](json& p) { fn(activeVariation(p)["rows"], p); }); }); };
+    auto act = [&](const QString& n, std::function<void(json& rows, json& pattern)> fn) { connect(m->addAction(tl(n)), &QAction::triggered, this, [this, n, fn] { editPattern(n, [&](json& p) { fn(activeVariation(p)["rows"], p); }); }); };
     act("Clear row", [r](json& x, json&) { for (auto& c : x[size_t(r)]["cells"]) c = nullptr; });
-    for (int d : {2, 4}) act(QString("Fill every %1 steps").arg(d), [r, d, v = s_->velocity](json& x, json& p) { json& c = x[size_t(r)]["cells"]; c = std::vector<json>(size_t(jv(p, "steps", 16)), nullptr); for (size_t k = 0; k < c.size(); k += size_t(d)) c[k] = {{"vel", v}, {"prob", 100}, {"rep", 1}, {"len", 1.0}}; });
+    for (int d : {2, 4}) act(QObject::tr("Fill every %1 steps").arg(d), [r, d, v = s_->velocity](json& x, json& p) { json& c = x[size_t(r)]["cells"]; c = std::vector<json>(size_t(jv(p, "steps", 16)), nullptr); for (size_t k = 0; k < c.size(); k += size_t(d)) c[k] = {{"vel", v}, {"prob", 100}, {"rep", 1}, {"len", 1.0}}; });
     act("Rotate right", [r](json& x, json&) { json& c = x[size_t(r)]["cells"]; if (!c.empty()) std::rotate(c.begin(), c.end() - 1, c.end()); });
     act("Rotate left", [r](json& x, json&) { json& c = x[size_t(r)]["cells"]; if (!c.empty()) std::rotate(c.begin(), c.begin() + 1, c.end()); });
     act("Remove row", [r](json&, json& p) { for (auto& v : p["variations"]) if (v["rows"].size() > 1 && size_t(r) < v["rows"].size()) v["rows"].erase(size_t(r)); });
     auto addRow = [](int pitch, const std::string& name) { return [pitch, name](json&, json& p) { for (auto& v : p["variations"]) { json& w = v["rows"]; size_t i = 0; while (i < w.size() && jv(w[i], "pitch", 0) > pitch) ++i; if (i < w.size() && jv(w[i], "pitch", 0) == pitch) continue; w.insert(w.begin() + long(i), {{"pitch", pitch}, {"name", name}, {"mute", false}, {"cells", std::vector<json>(size_t(jv(p, "steps", 16)), nullptr)}}); } }; };
-    QMenu* add = m->addMenu("Add row");
+    QMenu* add = m->addMenu(QObject::tr("Add row"));
     QMenu* main = m;
     m = add;
     for (const auto& en : drumMap("gm")["entries"]) act(jq(en, "name"), addRow(jv(en, "note", 36), js(en, "name")));
     add->addSeparator();
-    for (int o = 2; o < 7; ++o) { m = add->addMenu(QString("Octave %1").arg(o)); for (int k = 0; k < 12; ++k) act(noteName((o + 1) * 12 + k), addRow((o + 1) * 12 + k, s(noteName((o + 1) * 12 + k)))); }
+    for (int o = 2; o < 7; ++o) { m = add->addMenu(QObject::tr("Octave %1").arg(o)); for (int k = 0; k < 12; ++k) act(noteName((o + 1) * 12 + k), addRow((o + 1) * 12 + k, s(noteName((o + 1) * 12 + k)))); }
     main->popup(at);
   }
 

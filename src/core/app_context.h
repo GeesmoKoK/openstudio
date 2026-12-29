@@ -1,5 +1,6 @@
 // Shared UI state: selection, tool, snap, time conversion, command registry. One instance per session window.
 #pragma once
+#include <QCoreApplication>
 #include <QHash>
 #include <QKeySequence>
 #include <QMap>
@@ -12,6 +13,9 @@
 
 class QWidget;
 namespace tram {
+// A text of the program in the language of the user. For what reaches the screen through a helper; tr() elsewhere.
+inline QString tl(const QString& s) { return s.isEmpty() ? s : QCoreApplication::translate("", s.toUtf8().constData()); }
+
 struct Command { QString id, group, title; QKeySequence key; std::function<void()> run; };
 
 class AppContext : public QObject {
@@ -41,7 +45,7 @@ class AppContext : public QObject {
 
   // Every user-visible action is registered here; menus, shortcuts, macros and tests all go through it.
   QMap<QString, Command> commands;  // id "group.action", e.g. "transport.play"
-  void add(Command c) { const QString id = c.id; commands[id] = std::move(c); emit commandsChanged(); }
+  void add(Command c) { c.title = tl(c.title); c.group = tl(c.group); const QString id = c.id; commands[id] = std::move(c); emit commandsChanged(); }
   bool run(const QString& id) { auto it = commands.find(id); if (it == commands.end() || !it->run) return false; it->run(); return true; }
 
   void select(QSet<QString> t, QSet<QString> c) { tracks = std::move(t); clips = std::move(c); emit selectionChanged(); }

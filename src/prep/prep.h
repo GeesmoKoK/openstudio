@@ -17,7 +17,7 @@ QStringList buses();                                    // in the order they get
 
 // ---- click
 struct Phrase { double a = 0, b = 0; QString text; };    // something the guide says
-struct Pulses { std::vector<double> sec; std::vector<int> index; std::vector<float> loud, bright; double period = 0; double steady = 0; };  // steady: 0..1, share that is where it is due
+struct Pulses { std::vector<double> sec; std::vector<int> index; std::vector<float> loud, bright; double period = 0; double steady = 0; bool music = false; };  // steady: 0..1, share that is where it is due; music: found in it, so the file may start anywhere in a bar
 Pulses pulsesOf(const Audio& x, double sr);             // attacks of a click track; index counts the ones that are missing too
 Pulses pulsesIn(const Audio& mix, double sr, const std::vector<Phrase>& said, double roughBpm);  // of music with one tempo; none when it has not
 Pulses pulsesFrom(const std::vector<double>& beats);    // beats found by other means

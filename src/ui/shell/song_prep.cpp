@@ -24,6 +24,7 @@
 #include <QVBoxLayout>
 #include "audio_file.h"
 #include "prep/speech.h"
+#include "model_download.h"
 #include "ui/arrange/timemap.h"
 
 namespace tram::shell {
@@ -54,19 +55,41 @@ SongPrep::SongPrep(QWidget* parent) : QDialog(parent) {
   auto* ask = new QWidget;
   auto* av = new QVBoxLayout(ask);
   av->addStretch();
-  auto* what = new QLabel(tr("Drop here the folder with the separate tracks of a song"));
+  auto* what = new QLabel(tr("Drop here the folder with the separate tracks of a song, or a finished song"));
   what->setAlignment(Qt::AlignCenter);
   what->setWordWrap(true);
   av->addWidget(what);
   auto* pick = new QPushButton(tr("Choose a folder..."));
   pick->setObjectName("pick");
-  av->addWidget(pick, 0, Qt::AlignCenter);
-  speech_ = new QLabel;
-  speech_->setObjectName("dim");
-  speech_->setWordWrap(true);
-  speech_->setAlignment(Qt::AlignCenter);
-  connect(speech_, &QLabel::linkActivated, this, [this] { if (options) options(); });
-  av->addWidget(speech_);
+  auto* pickSong = new QPushButton(tr("Choose a song..."));
+  pickSong->setObjectName("pickSong");
+  auto* ph = new QHBoxLayout;
+  ph->addStretch();
+  ph->addWidget(pick);
+  ph->addWidget(pickSong);
+  ph->addStretch();
+  av->addLayout(ph);
+  apart_ = new QCheckBox(tr("Separate a finished song into drums, bass, voice and the rest"));
+  apart_->setObjectName("apart");
+  apart_->setChecked(modelsBuilt());
+  apart_->setEnabled(modelsBuilt());
+  av->addWidget(apart_, 0, Qt::AlignCenter);
+  problems_ = new QLabel;
+  problems_->setObjectName("problems");
+  problems_->setTextFormat(Qt::PlainText);
+  problems_->setWordWrap(true);
+  problems_->setAlignment(Qt::AlignCenter);
+  av->addWidget(problems_);
+  av->addSpacing(24);
+  if (modelsBuilt() && !(modelReady(stemModel()) && modelReady(beatModel()) && modelReady(speechModel()))) {
+    auto* extra = new QLabel(tr("Optional downloads, once each:"));
+    extra->setObjectName("dim");
+    av->addWidget(extra);
+  }
+  av->addWidget(modelRow(stemModel(), tr("Separate a finished song into drums, bass, voice and the rest"), "stems", true));
+  av->addWidget(modelRow(beatModel(), tr("Follow the beat of songs without a click track, also when the tempo changes"), "beats", true));
+  av->addWidget(modelRow(speechModel(), tr("Name the sections from what the guide track says"), "speech", true));
+  connect(&ModelDownload::of(stemModel()), &ModelDownload::changed, this, [this] { if (!waiting_.isEmpty() && modelReady(stemModel())) take(waiting_); });
   av->addStretch();
   pages_->addWidget(ask);
 
@@ -170,7 +193,7 @@ SongPrep::SongPrep(QWidget* parent) : QDialog(parent) {
   h->addWidget(other);
   h->addWidget(openIt_);
   v->addLayout(h);
-  for (QPushButton* b : {close, other, pick, stop}) b->setAutoDefault(false);
+  for (QPushButton* b : {close, other, pick, pickSong, stop}) b->setAutoDefault(false);
   openIt_->setDefault(true);
 
   connect(close, &QPushButton::clicked, this, &QDialog::reject);
@@ -178,6 +201,12 @@ SongPrep::SongPrep(QWidget* parent) : QDialog(parent) {
   connect(pick, &QPushButton::clicked, this, [this] {
     const QString d = QFileDialog::getExistingDirectory(this, tr("Folder with the tracks of a song"), QSettings().value("live/stems").toString());
     if (!d.isEmpty()) take({d});
+  });
+  connect(pickSong, &QPushButton::clicked, this, [this] {
+    const QString f = QFileDialog::getOpenFileName(this, tr("A finished song"), QSettings().value("live/songs").toString(), tr("Audio") + " (*.wav *.mp3 *.flac *.ogg *.aif *.aiff *.m4a *.aac *.w64)");
+    if (f.isEmpty()) return;
+    QSettings().setValue("live/songs", QFileInfo(f).absolutePath());
+    take({f});
   });
   connect(other, &QPushButton::clicked, this, [this] { finish(false); });
   connect(openIt_, &QPushButton::clicked, this, [this] { finish(true); });
@@ -216,18 +245,24 @@ void SongPrep::show(const QStringList& problems) {
   timer_.stop();
   pages_->setCurrentIndex(0);
   for (QPushButton* b : {save_, openIt_}) b->setVisible(false);
-  QString t = problems.join('\n').toHtmlEscaped().replace('\n', "<br>");
-  if (speechBuilt() && !speechReady()) t += (t.isEmpty() ? "" : "<br><br>") + tr("The sections can be found from what the guide track says. That needs a file which is downloaded once: <a href=\"options\">see the options</a>.");
-  speech_->setText(t);
+  problems_->setText(problems.join('\n'));
+  problems_->setVisible(!problems.isEmpty());
 }
 void SongPrep::take(const QStringList& paths) {
   QStringList files;
   QString title;
   for (const QString& p : paths) if (QFileInfo(p).isDir()) { files << audioFiles(p); if (title.isEmpty()) title = QDir(p).dirName(); } else files << p;
   if (files.isEmpty()) { show({tr("There are no audio files in that folder")}); return; }
-  if (title.isEmpty()) title = QFileInfo(files[0]).dir().dirName();
-  QSettings().setValue("live/stems", QFileInfo(files[0]).absolutePath());
-  start(files, cleanTitle(title));
+  waiting_.clear();
+  const bool apart = files.size() == 1 && apart_->isChecked();
+  if (apart && !modelReady(stemModel())) {
+    waiting_ = paths;
+    show({ModelDownload::of(stemModel()).busy() ? tr("%1 is separated as soon as the download ends").arg(QFileInfo(files[0]).fileName()) : tr("To separate %1, download the file below. It starts by itself after that.").arg(QFileInfo(files[0]).fileName())});
+    return;
+  }
+  if (title.isEmpty()) title = files.size() == 1 ? QFileInfo(files[0]).completeBaseName() : QFileInfo(files[0]).dir().dirName();
+  if (files.size() > 1) QSettings().setValue("live/stems", QFileInfo(files[0]).absolutePath());
+  start(files, cleanTitle(title), apart);
 }
 void SongPrep::dragEnterEvent(QDragEnterEvent* e) { if (e->mimeData()->hasUrls() && pages_->currentIndex() == 0) e->acceptProposedAction(); }
 void SongPrep::dropEvent(QDropEvent* e) {
@@ -236,7 +271,7 @@ void SongPrep::dropEvent(QDropEvent* e) {
   if (!l.isEmpty()) { e->acceptProposedAction(); take(l); }
 }
 
-void SongPrep::start(const QStringList& files, const QString& title) {
+void SongPrep::start(const QStringList& files, const QString& title, bool apart) {
   if (work_) return;
   auto w = std::make_shared<Work>();
   QDir().mkpath(library());
@@ -249,8 +284,8 @@ void SongPrep::start(const QStringList& files, const QString& title) {
   bar_->setValue(0);
   timer_.start();
   const int rate = std::clamp(QSettings().value("audio/sampleRate", 48000).toInt(), 44100, 96000);
-  QThreadPool::globalInstance()->start([w, files, title, rate, listen = speechReady() ? Listen(hear) : Listen()] {
-    try { w->out = prepare(files, title, w->dir->filePath("Media"), rate, listen, w->progress); }
+  QThreadPool::globalInstance()->start([w, files, title, rate, apart, listen = modelReady(speechModel()) ? Listen(hear) : Listen()] {
+    try { w->out = prepare(files, title, w->dir->filePath("Media"), rate, listen, w->progress, apart); }
     catch (const std::exception& e) { QMutexLocker l(&w->mx); w->text = QString::fromUtf8(e.what()); }  // most likely no memory
     w->over = true;
   });
@@ -298,9 +333,10 @@ void SongPrep::poll() {
   click_->setChecked(!result->clicked && result->pulses.sec.size() > 1);
   click_->setVisible(!result->clicked && result->pulses.sec.size() > 1);
   if (!result->clicked) bad << (result->pulses.sec.size() > 1 ? tr("There is no click track: the tempo comes from the music. Check it.") : tr("No tempo was found. The song is saved with 120 beats per minute."));
+  if (!result->clicked && modelsBuilt() && !modelReady(beatModel())) bad << tr("A tempo that changes can be followed with a download: Options > Live.");
   else if (result->pulses.steady < .97) bad << tr("The click is not regular everywhere: check the bars.");
   if (!guide) bad << tr("There is no guide track: add the sections by hand.");
-  else if (!speechReady()) bad << tr("What the guide says was not read (Options > Live): add the sections by hand.");
+  else if (!modelReady(speechModel())) bad << tr("What the guide says was not read (Options > Live): add the sections by hand.");
   else if (!result->speechError.isEmpty()) bad << tr("What the guide says could not be read: %1").arg(result->speechError);
   note_->setText(bad.join('\n'));
   note_->setVisible(!bad.isEmpty());

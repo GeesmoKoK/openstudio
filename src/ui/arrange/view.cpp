@@ -29,7 +29,7 @@ ArrangeView::ArrangeView(ArrangeState* st, QWidget* parent) : QWidget(parent), s
   globalHeads = new GlobalLanes(this, true);
   overview = new Overview(this);
 
-  auto* left = new QWidget;
+  auto* left = heads = new QWidget;
   auto* right = new QWidget;
   auto* lv = new QVBoxLayout(left);
   auto* rv = new QVBoxLayout(right);
@@ -65,7 +65,7 @@ ArrangeView::ArrangeView(ArrangeState* st, QWidget* parent) : QWidget(parent), s
   hh->addWidget(lanes);
   auto* foot = new QWidget;
   hbar->setFixedHeight(17);
-  foot->setFixedHeight(17);
+  foot->setFixedHeight(17);  // as tall as the scroll bar beside it
   foot->setStyleSheet("QPushButton { padding: 0 6px; border: none; background: transparent; }");
   auto* fh = new QHBoxLayout(foot);
   fh->setContentsMargins(4, 0, 4, 0);
@@ -78,13 +78,15 @@ ArrangeView::ArrangeView(ArrangeState* st, QWidget* parent) : QWidget(parent), s
   fx->setObjectName("allInserts");
   fx->setFixedHeight(foot->height());
   fx->setCheckable(true);
-  fx->setStyleSheet("QPushButton:!checked { color: palette(highlight); font-weight: bold; }");
+  fx->setStyleSheet("QPushButton { background: transparent; color: " + theme::text.name() + "; } QPushButton:!checked { color: " + theme::accent.name() + "; font-weight: bold; }");
   auto lit = [this, fx] { const bool on = !ops::insertsOff(s->p()); fx->setChecked(on); fx->setText(on ? tr("Inserts") : tr("Inserts off")); };
   connect(fx, &QPushButton::clicked, this, lit);
   connect(s->ctx->doc, &Doc::changed, this, lit);
   lit();
   fh->addWidget(fx);
   fh->addStretch();
+  lv->setContentsMargins(0, 3, 0, 3);
+  head->setFixedHeight(overview->height() - 3);
   lv->addWidget(head);
   lv->addWidget(globalHeads);
   lv->addWidget(list, 1);
@@ -97,10 +99,10 @@ ArrangeView::ArrangeView(ArrangeState* st, QWidget* parent) : QWidget(parent), s
   split->addWidget(left);
   split->addWidget(right);
   split->setStretchFactor(1, 1);
-  split->setSizes({268, 1000});
-  split->setHandleWidth(3);
+  split->setSizes({286, 1000});
+  split->setHandleWidth(6);
   split->setChildrenCollapsible(false);
-  left->setMinimumWidth(170);
+  left->setMinimumWidth(188);
   auto* h = new QHBoxLayout(this);
   h->setContentsMargins(0, 0, 0, 0);
   h->setSpacing(0);

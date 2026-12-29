@@ -23,7 +23,9 @@ namespace tram::shell {
 using namespace theme;
 
 CommandButton::CommandButton(ArrangeState* s, const QString& id, const QString& ic, QWidget* parent) : QToolButton(parent), s_(s), id_(id) {
-  setIcon(shell::icon(ic));
+  const bool tool = id.startsWith("tool.");
+  if (tool) setObjectName("tool");
+  setIcon(shell::icon(ic, id == "transport.play" ? Always : tool || id == "transport.record" ? Solid : Tint));
   setIconSize({20, 20});
   setFocusPolicy(Qt::NoFocus);
   setCheckable(s->checks.contains(id));
@@ -101,17 +103,15 @@ class Meter : public QWidget {  // peaks are held as the console is told to
   void mousePressEvent(QMouseEvent*) override { clip_ = false; hold_[0] = hold_[1] = 0; update(); }
   void paintEvent(QPaintEvent*) override {
     QPainter g(this);
-    g.fillRect(rect(), line);
     auto pos = [&](double v) { return v <= 1e-4 ? 0 : int(std::clamp(1 + 20 * std::log10(v) / 60, 0.0, 1.0) * (width() - 12)); };
     for (int c = 0; c < 2; ++c) {
       const int y = 2 + c * 10, w = pos(lv_[c]), hot = pos(.7);
+      g.fillRect(QRect(2, y, width() - 12, 8), well);
       g.fillRect(QRect(2, y, std::min(w, hot), 8), meter);
       if (w > hot) g.fillRect(QRect(2 + hot, y, w - hot, 8), solo);
       if (const int h = pos(hold_[c]); h > 1 && ui::peakHold()) g.fillRect(QRect(1 + h, y, 2, 8), text);
     }
-    g.setPen(raised);
-    for (double db : {-48., -36., -24., -12., -6.}) { const int x = 2 + pos(std::pow(10, db / 20)); g.drawLine(x, 2, x, 20); }
-    g.fillRect(width() - 8, 2, 6, 18, clip_ ? rec : raised);
+    g.fillRect(width() - 8, 2, 6, 18, clip_ ? rec : control);
   }
  private:
   ArrangeState* s_;
@@ -157,7 +157,7 @@ QLineEdit* loopEdge(ArrangeState* s, bool end) {
 class Position : public QWidget {
  public:
   explicit Position(ArrangeState* s) : s_(s) {
-    setFixedSize(186, 40);
+    setFixedSize(206, 42);
     setAccessibleName(QObject::tr("Position"));
     setToolTip(QObject::tr("Double-click to type a position: 12.3 or 1:05.5, or what the clock below shows"));
     connect(s, &ArrangeState::ticked, this, qOverload<>(&QWidget::update));
@@ -165,18 +165,21 @@ class Position : public QWidget {
  protected:
   void paintEvent(QPaintEvent*) override {
     QPainter g(this);
-    g.fillRect(rect(), line);
+    g.setRenderHint(QPainter::Antialiasing);
+    g.setPen(Qt::NoPen); g.setBrush(well); g.drawRoundedRect(rect(), 7, 7);
     QFont f = font();
-    f.setFamilies({"DejaVu Sans Mono", "Liberation Mono", "monospace"});
-    f.setPointSizeF(13);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    f.setFeature("tnum", 1);  // digits that do not dance
+#endif
+    f.setPointSizeF(17); f.setBold(true);
     g.setFont(f);
-    g.setPen(s_->recording ? rec.lighter(130) : text);
-    g.drawText(QRect(8, 2, width() - 16, 21), Qt::AlignVCenter | Qt::AlignRight, s_->tm().bars(std::max(0.0, s_->posQn)));
-    f.setPointSizeF(8.5);
+    g.setPen(s_->recording ? rec.lighter(130) : lit);
+    g.drawText(QRect(8, 1, width() - 18, 26), Qt::AlignVCenter | Qt::AlignRight, s_->tm().bars(std::max(0.0, s_->posQn)));
+    f.setPointSizeF(8.5); f.setBold(false);
     g.setFont(f);
     g.setPen(dim);
-    g.drawText(QRect(8, 22, width() - 16, 16), Qt::AlignVCenter | Qt::AlignRight, s_->clock(s_->posSec));
-    if (jx::b(jx::at(s_->last, "transport"), "countingIn")) { g.setPen(solo); g.drawText(QRect(8, 22, 80, 16), Qt::AlignVCenter, QObject::tr("count-in"));
+    g.drawText(QRect(8, 25, width() - 18, 15), Qt::AlignVCenter | Qt::AlignRight, s_->clock(s_->posSec));
+    if (jx::b(jx::at(s_->last, "transport"), "countingIn")) { g.setPen(solo); g.drawText(QRect(8, 25, 80, 15), Qt::AlignVCenter, QObject::tr("count-in"));
       f.setPointSizeF(15); f.setBold(true); g.setFont(f);
       g.drawText(QRect(8, 1, 60, 22), Qt::AlignVCenter, QString::number(jx::i(jx::at(s_->last, "transport"), "countInBeats")));  // beats left
     }
@@ -365,10 +368,10 @@ class MidiLight : public QWidget {
     QPainter g(this);
     g.setRenderHint(QPainter::Antialiasing);
     QColor c = theme::accent;
-    if (level_) c.setAlphaF(.45 + .55 * level_ / 127.0); else c = theme::line;
+    if (level_) c.setAlphaF(.45 + .55 * level_ / 127.0); else c = theme::hover;
     g.setPen(Qt::NoPen); g.setBrush(c); g.drawEllipse(QRectF(width() / 2.0 - 4, 1, 8, 8));
     QFont f = font(); f.setPixelSize(9); g.setFont(f); g.setPen(level_ ? theme::text : theme::dim);
-    g.drawText(QRect(0, 10, width(), 12), Qt::AlignCenter, "MIDI");
+    g.drawText(QRect(0, 10, width(), 12), Qt::AlignCenter, QObject::tr("MIDI"));
   }
 
  private:
@@ -395,6 +398,7 @@ QWidget* createTransport(ArrangeState* s, QWidget* parent) {
   cmd("transport.barBack", "back");
   cmd("transport.barForward", "forward");
   auto* halt = cmd("transport.stop", "stop", 30);
+  halt->setObjectName("halt");
   halt->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(halt, &QWidget::customContextMenuRequested, w, [s, halt](const QPoint& at) {
     QMenu m;
@@ -445,6 +449,13 @@ QWidget* createTransport(ArrangeState* s, QWidget* parent) {
   h->addStretch();
   h->addWidget(new MidiLight(s));
   h->addWidget(new Meter(s));
+  for (const auto& [id, t] : {std::pair{"tools.prepareSong", QObject::tr("Prepare a song")}, {"live.window", QObject::tr("Live")}}) {
+    auto* b = new QPushButton(t);
+    b->setFocusPolicy(Qt::NoFocus);
+    QObject::connect(b, &QPushButton::clicked, w, [s, id = id] { s->ctx->run(id); });
+    h->addWidget(b);
+    if (id != std::string("live.window")) w->spare.push_back(b);
+  }
   auto at = [s] { return s->playing ? s->posQn : s->ctx->cursorQn; };
   QObject::connect(tempo, &QDoubleSpinBox::valueChanged, w, [s, at](double v) { s->ctx->doc->edit(QObject::tr("Tempo"), [&](json& p) { ops::setTempoAt(p, at(), v); }); });
   QObject::connect(sig, &QPushButton::clicked, w, [s, sig, at] {

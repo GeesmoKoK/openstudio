@@ -14,11 +14,22 @@ const Model& speechModel() {
                        "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190085487};
   return m;
 }
-QString speechFile() {
-  if (const QString f = qEnvironmentVariable("OPENSTUDIO_SPEECH_MODEL"); !f.isEmpty()) return f;
-  return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Speech/" + speechModel().file;
+const Model& beatModel() {
+  static const Model m{"beat-this-f16.gguf", "https://huggingface.co/cstr/beat-this-GGUF/resolve/aa82ae3fc3a47fdf0457d3622aec4cae951704fb/beat-this-f16.gguf",
+                       "cfff4ce4a0c88e01330a8393547f11114d4391ebf522526c8dc08c2538782e49", 40831360};
+  return m;
 }
-bool speechBuilt() {
+const Model& stemModel() {
+  static const Model m{"htdemucs-f16.gguf", "https://huggingface.co/cstr/htdemucs-GGUF/resolve/e24b8c69380f69b5ad96d8fa5d0e01b1aa2867db/htdemucs-f16.gguf",
+                       "4e7c4dcb8ac6315115848ff642ff8465f56b96d0a8ac7450be82acfc3534f006", 84329376};
+  return m;
+}
+QString fileOf(const Model& m) {
+  QString dir = qEnvironmentVariable("OPENSTUDIO_MODELS");
+  if (dir.isEmpty()) dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Speech";
+  return dir + '/' + m.file;
+}
+bool modelsBuilt() {
 #if !defined(OPENSTUDIO_SPEECH)
   return false;
 #elif defined(__x86_64__) || defined(_M_X64)
@@ -35,17 +46,17 @@ bool speechBuilt() {
   return true;
 #endif
 }
-bool speechReady() { return speechBuilt() && QFileInfo::exists(speechFile()); }
+bool modelReady(const Model& m) { return modelsBuilt() && QFileInfo::exists(fileOf(m)); }
 
 #ifndef OPENSTUDIO_SPEECH
 QString hear(std::vector<Phrase>&, const Audio&, double, QString*, const std::function<void(double)>&, const std::atomic<bool>&) { return QStringLiteral("built without speech"); }
 #else
 QString hear(std::vector<Phrase>& said, const Audio& guide, double sr, QString* language, const std::function<void(double)>& progress, const std::atomic<bool>& stop) {
-  if (!speechReady()) return QStringLiteral("no speech model");
+  if (!modelReady(speechModel())) return QStringLiteral("no speech model");
   whisper_log_set([](ggml_log_level, const char*, void*) {}, nullptr);
   whisper_context_params cp = whisper_context_default_params();
   cp.use_gpu = false;
-  whisper_context* c = whisper_init_from_file_with_params(speechFile().toUtf8().constData(), cp);
+  whisper_context* c = whisper_init_from_file_with_params(fileOf(speechModel()).toUtf8().constData(), cp);
   if (!c) return QStringLiteral("the speech model cannot be read");
   struct Free { whisper_context* c; ~Free() { whisper_free(c); } } freed{c};
   const int threads = std::clamp(QThread::idealThreadCount() / 2, 1, 8);

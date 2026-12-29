@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QLabel>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
@@ -14,6 +15,7 @@
 #include <QTimer>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include "audio_file.h"
 #include "core/app_context.h"
 #include "core/engine_bridge.h"
@@ -21,7 +23,7 @@
 #include "ui/arrange/timemap.h"
 #include "ui/shell/main_window.h"
 #include "ui/shell/song_prep.h"
-#include "ui/shell/speech_download.h"
+#include "ui/shell/model_download.h"
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
 #define NEAR(a, b, e) do { const double a_ = (a), b_ = (b); if (!(std::fabs(a_ - b_) <= (e))) { std::fprintf(stderr, "FAIL %s:%d %s = %g, want %g\n", __FILE__, __LINE__, #a, a_, b_); std::exit(1); } } while (0)
 using namespace tram;
@@ -210,17 +212,82 @@ void window(const QString& dir) {
 }
 
 void download(const QString& dir) {  // what arrives is checked before it gets its name
-  qputenv("OPENSTUDIO_SPEECH_MODEL", (dir + "/speech/model.bin").toUtf8());
+  qputenv("OPENSTUDIO_MODELS", (dir + "/speech").toUtf8());
   QFile f(dir + "/fake.bin");
   CHECK(f.open(QIODevice::WriteOnly) && f.write("something else") > 0);
   f.close();
-  auto& d = shell::SpeechDownload::instance();
+  auto& d = shell::ModelDownload::of(speechModel());
   d.start(QUrl::fromLocalFile(f.fileName()));
   until([&] { return !d.busy(); });
-  CHECK(!d.error.isEmpty() && !speechReady() && QDir(dir + "/speech").entryList(QDir::Files | QDir::Hidden).isEmpty());
+  CHECK(!d.error.isEmpty() && !modelReady(speechModel()) && QDir(dir + "/speech").entryList(QDir::Files | QDir::Hidden).isEmpty());
   std::vector<Phrase> said{{0, 1, {}}};
   QString lang;
   CHECK(!hear(said, Audio(kRate), kRate, &lang, {}, false).isEmpty());
+}
+
+void beats() {  // what the network hears is not every beat and not only beats
+  auto heard = [](const std::function<double(int)>& at, int n) {
+    Beats b;
+    for (int i = 0; i < n; ++i) {
+      if (i % 23 == 7) continue;                                             // one is lost
+      b.sec.push_back(std::round(at(i) * 50) / 50); b.first.push_back(i % 4 == 2 && i % 5);
+      if (i % 31 == 9) { b.sec.push_back((at(i) + at(i + 1)) / 2); b.first.push_back(false); }  // one too many
+    }
+    return b;
+  };
+  auto check = [](const std::function<double(int)>& at, const Pulses& p, int n, double e) {
+    const Meter m = meterOf(p, {});
+    CHECK(m.num == 4 && m.pulses == 4);
+    const auto bars = barLines(p, m, at(n));
+    int right = 0;
+    for (int i = 2; i < n; i += 4) for (double b : bars) right += std::abs(b - at(i)) < e;
+    if (right < n / 4 - 2) std::fprintf(stderr, "%d of %d bars, first %g %g want %g %g, period %g steady %g\n", right, n / 4, bars[0], bars[1], at(2), at(6), p.period, p.steady);
+    CHECK(right >= n / 4 - 2);
+    return temposOf(bars, 4);
+  };
+  auto even = [](int i) { return 1.3 + i * 60 / 137.; };
+  const auto one = check(even, pulsesFrom(heard(even, 400)), 400, .01);
+  CHECK(one.size() == 1);
+  NEAR(one[0].second, 137, .05);
+  auto drift = [](int i) { return 1.3 + i * .5 + 3 * std::sin(i / 60.); };     // 109 to 133 bpm
+  const auto many = check(drift, pulsesFrom(heard(drift, 400)), 400, .05);
+  CHECK(many.size() > 4);
+  CHECK(pulsesFrom(Beats{}).sec.empty() && pulsesFrom(Beats{{1, 1.5}, {true, false}}).sec.empty());
+}
+
+void networks() {  // only where OPENSTUDIO_MODELS has them
+  if (!modelReady(beatModel()) || !modelReady(stemModel())) { std::puts("no networks here"); return; }
+  const int sr = kStemRate, n = sr * 12;
+  Stereo song(2, std::vector<float>(size_t(n))), low = song;
+  unsigned r = 1;
+  for (int i = 0; i < n; ++i) {
+    const double t = double(i) / sr, in = std::fmod(t, .5);
+    low[0][size_t(i)] = low[1][size_t(i)] = float(.25 * std::sin(2 * M_PI * 55 * t) * std::min(1., 40 * in));
+    r = r * 1664525 + 1013904223;
+    const double hit = std::fmod(t, 1) < .5 ? std::sin(2 * M_PI * 60 * in) * std::exp(-in * 18) : (double(r >> 16) / 32768 - 1) * std::exp(-in * 25);
+    song[0][size_t(i)] = song[1][size_t(i)] = low[0][size_t(i)] + float(.6 * hit);
+  }
+  std::vector<Stereo> parts;
+  double told = 0;
+  CHECK(separate(parts, song, [&](double x) { told = x; }, false).isEmpty() && parts.size() == 4 && parts[0][1].size() == size_t(n) && told == 1);
+  double left = 0, all = 0, bass = 0;
+  for (int i = 0; i < n; ++i) { double s = 0; for (const Stereo& p : parts) s += p[0][size_t(i)]; const double x = song[0][size_t(i)]; left += (x - s) * (x - s); all += x * x; const double d = x - low[0][size_t(i)] - parts[0][0][size_t(i)]; bass += d * d; }
+  CHECK(left < .02 * all);          // the parts are the song
+  CHECK(bass < .3 * all);           // and the drums the drums
+  std::atomic<bool> stop = true;
+  CHECK(!separate(parts, song, {}, stop).isEmpty());
+  Beats b;
+  CHECK(beatsIn(b, song[0], sr, {}, false).isEmpty() && b.sec.size() > 15);
+  const Pulses p = pulsesFrom(b);
+  NEAR(std::remainder(p.period, .5), 0, .01);
+  std::puts("networks ok");
+}
+
+void alone(const QString& dir) {  // a finished song without the file that separates it: asks for it and waits
+  if (!modelsBuilt()) return;
+  shell::SongPrep w(nullptr);
+  w.take({dir + "/fake.bin"});
+  CHECK(!w.result && w.findChild<QLabel*>("problems")->text().contains("fake.bin") && w.findChild<QPushButton*>("stems") && !w.findChild<QPushButton*>("stems")->isHidden());
 }
 }  // namespace
 
@@ -232,10 +299,13 @@ int main(int argc, char** argv) {
   QTemporaryDir t;
   names();
   bars();
+  beats();
+  networks();
   sections();
   session();
   listened(t.path());
   download(t.path());
+  alone(t.path());
   window(t.path());
   std::puts("song preparation ok");
 }

@@ -56,7 +56,6 @@ class Rack : public QWidget {
   void resizeEvent(QResizeEvent*) override { visible_ = std::clamp(height() / kRow - 1, 1, most_); scroll_ = std::clamp(scroll_, 0, std::max(0, int(rows_.size()) - visible_)); }
   void paintEvent(QPaintEvent*) override {
     QPainter g(this);
-    g.fillRect(rect(), theme::bg);
     g.setPen(theme::dim);
     QFont f = font(); f.setPixelSize(9); g.setFont(f);
     g.drawText(QRect(4, 0, width() - 20, kRow), Qt::AlignVCenter, title_);
@@ -65,11 +64,11 @@ class Rack : public QWidget {
     for (int v = 0; v < visible_; ++v) {
       const QRectF r(1, (v + 1) * kRow, width() - 2, kRow - 1);
       const int i = v + scroll_;
-      if (i >= int(rows_.size())) { g.fillRect(r, theme::panel.darker(112)); continue; }
+      if (i >= int(rows_.size())) { g.fillRect(r, QColor(0, 0, 0, 40)); continue; }
       const Row& w = rows_[i];
-      g.fillRect(r, w.id == current ? theme::raised.lighter(125) : theme::raised);
+      g.fillRect(r, w.id == current ? theme::hover : theme::control);
       if (w.level >= 0) { QColor c = theme::meter; c.setAlpha(w.on ? 110 : 50); g.fillRect(QRectF(r.x(), r.y(), r.width() * faderPos(toDb(w.level)), r.height()), c); }
-      g.fillRect(QRectF(r.x(), r.y(), 4, r.height()), w.on ? theme::play : theme::line);
+      g.fillRect(QRectF(r.x(), r.y(), 4, r.height()), w.on ? theme::accent : theme::well);
       g.setPen(w.on ? theme::text : theme::dim);
       const int tw = w.tag.isEmpty() || width() < 80 ? 0 : g.fontMetrics().horizontalAdvance(w.tag) + 5;
       g.drawText(r.adjusted(8, 0, -tw - 1, 0), Qt::AlignVCenter, g.fontMetrics().elidedText(w.text, Qt::ElideRight, int(r.width()) - 9 - tw));
@@ -143,7 +142,7 @@ class Tools : public QWidget {
  protected:
   void resizeEvent(QResizeEvent* e) override {
     QWidget::resizeEvent(e);
-    const bool small = width() < QWidget::minimumSizeHint().width() + (small_ ? spare() : 0);
+    const bool small = width() < QWidget::sizeHint().width() + (small_ ? spare() : 0);
     if (small == small_) return;
     small_ = small;
     for (auto* b : shrink) b->setToolButtonStyle(small ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
@@ -156,7 +155,7 @@ class Tools : public QWidget {
 
 class PanBox : public QWidget {
  public:
-  explicit PanBox(QWidget* p) : QWidget(p) { setFixedHeight(26); setAccessibleName("Pan"); setFocusPolicy(Qt::TabFocus); }
+  explicit PanBox(QWidget* p) : QWidget(p) { setFixedHeight(26); setAccessibleName(QObject::tr("Pan")); setFocusPolicy(Qt::TabFocus); }
   void set(const json& t) { mode_ = js(t, "panMode", "BALANCE"); pan_ = jv(t, "pan", 0.0); panR_ = jv(t, "panR", 0.0); width_ = jv(t, "width", 1.0); update(); }
   std::function<void(const char*, double)> changed;
   std::function<void()> pressed, done, mode, fine;
@@ -167,11 +166,11 @@ class PanBox : public QWidget {
   void paintEvent(QPaintEvent*) override {
     QPainter g(this);
     g.setRenderHint(QPainter::Antialiasing);
-    g.setPen(QPen(hasFocus() ? theme::solo : theme::line, 1));
-    g.setBrush(theme::bg);
+    g.setPen(hasFocus() ? QPen(theme::accent, 1) : QPen(Qt::NoPen));
+    g.setBrush(theme::well);
     g.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 3, 3);
     const double h = lower() ? height() / 2.0 : height();
-    g.setPen(QPen(theme::grid, 1));
+    g.setPen(QPen(theme::hover, 1));
     g.drawLine(QPointF(x(0), 2), QPointF(x(0), height() - 2));
     g.setPen(Qt::NoPen);
     auto mark = [&](double v, double y0, double hh, QColor c) {
@@ -179,7 +178,7 @@ class PanBox : public QWidget {
       g.fillRect(QRectF(std::min(x(0), x(v)), y0 + 3, std::fabs(x(v) - x(0)), hh - 6), soft);
       g.setBrush(c); g.drawPolygon(QPolygonF({{x(v), y0 + 2}, {x(v) + 3.5, y0 + hh / 2}, {x(v), y0 + hh - 2}, {x(v) - 3.5, y0 + hh / 2}}));
     };
-    if (mode_ == "MONO") { g.setPen(theme::dim); g.drawText(rect(), Qt::AlignCenter, "mono"); return; }
+    if (mode_ == "MONO") { g.setPen(theme::dim); g.drawText(rect(), Qt::AlignCenter, QObject::tr("mono")); return; }
     mark(pan_, 0, h, theme::accent);
     if (mode_ == "DUAL") mark(panR_, h, h, theme::meter);
     else if (lower()) { const double w = std::min(1.0, width_ / 2) * (width() - 8) / 2; g.fillRect(QRectF(x(0) - w, h + 4, 2 * w, h - 8), mode_ == "BINAURAL" ? theme::mute : theme::meter); }
@@ -431,14 +430,14 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
     auto* io = new QWidget(this);
     io->setFixedHeight(50);
     auto* b = new QVBoxLayout(io); b->setContentsMargins(0, 0, 0, 0); b->setSpacing(3);
-    in_ = tool("input"); in_->setAccessibleName("Input"); b->addWidget(in_);
+    in_ = tool("input"); in_->setAccessibleName(QObject::tr("Input")); b->addWidget(in_);
     connect(in_, &QToolButton::clicked, this, [=, this] { con_->inputMenu(id, below(in_)); });
     in_->setVisible(source || kind == "BUS" || kind == "FX" || kind == "CUE");
     auto* h = new QHBoxLayout; h->setSpacing(3);
-    trim_ = new Knob(-24, 24, 0, io); trim_->setFixedSize(28, 28); trim_->setBipolar(true); trim_->setObjectName("trim"); trim_->setAccessibleName("Input gain"); trim_->setColor(theme::meter);
-    trim_->changed = [this](double db) { trim_->setToolTip("Input gain " + dbText(db) + " dB"); con_->value(id, "trim", toGain(db)); };
+    trim_ = new Knob(-24, 24, 0, io); trim_->setFixedSize(28, 28); trim_->setBipolar(true); trim_->setObjectName("trim"); trim_->setAccessibleName(QObject::tr("Input gain")); trim_->setColor(theme::meter);
+    trim_->changed = [this](double db) { trim_->setToolTip(QObject::tr("Input gain ") + dbText(db) + " dB"); con_->value(id, "trim", toGain(db)); };
     trim_->done = [this] { con_->release(); };
-    pol_ = new Toggle(QString::fromUtf8("\u00d8"), theme::solo, io); pol_->setObjectName("polarity"); pol_->setAccessibleName("Polarity"); pol_->setToolTip("Reverse polarity");
+    pol_ = new Toggle(QString::fromUtf8("\u00d8"), theme::solo, io); pol_->setObjectName("polarity"); pol_->setAccessibleName(QObject::tr("Polarity")); pol_->setToolTip(QObject::tr("Reverse polarity"));
     connect(pol_, &QAbstractButton::clicked, this, [this] { con_->act(id, "mixer.polarity"); });
     h->addWidget(trim_); h->addWidget(pol_); h->addStretch();
     b->addLayout(h); b->addStretch();
@@ -447,7 +446,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   }
   auto rackWidth = [&](Rack* r) { v->addWidget(r); };
   if (sec.inserts) {
-    inserts = new Rack("Inserts", 6, this); inserts->setObjectName("inserts"); inserts->setProperty("track", q(id)); rackWidth(inserts);
+    inserts = new Rack(QObject::tr("Inserts"), 6, this); inserts->setObjectName("inserts"); inserts->setProperty("track", q(id)); rackWidth(inserts);
     if (vca) inserts->setEnabled(false);
     else {
       inserts->toggle = [this](std::string fx) { con_->focusInsert(id, fx); con_->ctx->run("mixer.insert.bypass"); };
@@ -459,7 +458,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
     }
   }
   auto sendRack = [&](Rack*& r, const char* title, int rows, bool cue) {
-    r = new Rack(title, rows, this); r->setObjectName(cue ? "cues" : "sends"); rackWidth(r);
+    r = new Rack(tl(title), rows, this); r->setObjectName(cue ? "cues" : "sends"); rackWidth(r);
     if (vca || kind == "MAIN" || (cue && kind == "CUE")) { r->setEnabled(false); return; }
     r->toggle = [this](std::string x) { con_->focusSend(id, x); con_->ctx->run("mixer.send.mute"); };
     r->pick = [this](std::string x) { con_->focusSend(id, x); };
@@ -471,7 +470,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   if (sec.sends) sendRack(sends, "Sends", 4, false);
   if (sec.cues) sendRack(cues, "Cue mixes", 2, true);
 
-  out_ = tool("output"); out_->setAccessibleName("Output"); v->addWidget(out_);
+  out_ = tool("output"); out_->setAccessibleName(QObject::tr("Output")); v->addWidget(out_);
   connect(out_, &QToolButton::clicked, this, [=, this] { con_->outputMenu(id, below(out_)); });
   if (vca) out_->setEnabled(false);
   pan_ = new PanBox(this); pan_->setObjectName("pan"); v->addWidget(pan_);
@@ -488,14 +487,14 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
     connect(t, &QAbstractButton::clicked, this, [this, cmd] { con_->act(id, cmd); });
     grid->addWidget(t, r, col);
   };
-  tog(mute_, "M", theme::mute, "mixer.mute", "Mute", 0, 0);
+  tog(mute_, "M", theme::mute, "mixer.mute", QObject::tr("Mute"), 0, 0);
   if (kind != "MAIN") {
-    tog(solo_, "S", theme::solo, "mixer.solo", "Solo (right-click: solo safe; Ctrl+click: clear the solos or bring them back)", 0, 1);
+    tog(solo_, "S", theme::solo, "mixer.solo", QObject::tr("Solo (right-click: solo safe; Ctrl+click: clear the solos or bring them back)"), 0, 1);
     solo_->ctrl = [this] { con_->ctx->run("track.flipSolo"); };
     solo_->alt = [this] { con_->act(id, "mixer.solo.safe"); };
   }
   const int cr = narrow ? 1 : 0, cc = narrow ? 0 : 2;
-  if (source) { tog(rec_, "R", theme::rec, "mixer.record", "Record arm", cr, cc); tog(mon_, "", theme::play, "mixer.monitor", "Input monitoring", cr, cc + 1); for (Toggle* t : {rec_, mon_}) { t->setToolTip(t->toolTip() + " (Alt+click: this channel only)"); t->only = [this, key = t == rec_ ? "recArm" : "monitor"] { con_->only(id, key); }; } mon_->setIconKind(Ico::Speaker); }
+  if (source) { tog(rec_, "R", theme::rec, "mixer.record", QObject::tr("Record arm"), cr, cc); tog(mon_, "", theme::play, "mixer.monitor", QObject::tr("Input monitoring"), cr, cc + 1); for (Toggle* t : {rec_, mon_}) { t->setToolTip(t->toolTip() + " (Alt+click: this channel only)"); t->only = [this, key = t == rec_ ? "recArm" : "monitor"] { con_->only(id, key); }; } mon_->setIconKind(Ico::Speaker); }
   v->addLayout(grid);
   if (narrow && !source) v->addSpacing(22);
 
@@ -511,8 +510,8 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   if (vca) meter->setVisible(false);
   if (!narrow) {
     auto* side = new QVBoxLayout; side->setSpacing(3);
-    auto_ = tool("automation"); auto_->setFixedWidth(38); auto_->setAccessibleName("Automation mode");
-    group_ = tool("group"); group_->setFixedWidth(38); group_->setAccessibleName("Group");
+    auto_ = tool("automation"); auto_->setFixedWidth(38); auto_->setAccessibleName(QObject::tr("Automation mode"));
+    group_ = tool("group"); group_->setFixedWidth(38); group_->setAccessibleName(QObject::tr("Group"));
     connect(auto_, &QToolButton::clicked, this, [=, this] { con_->autoMenu(id, below(auto_)); });
     connect(group_, &QToolButton::clicked, this, [=, this] { con_->groupMenu(id, below(group_)); });
     side->addWidget(auto_); side->addWidget(group_); side->addStretch();
@@ -520,7 +519,7 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   }
   v->addLayout(fr, 1);
   auto* rd = new QHBoxLayout; rd->setSpacing(2);
-  read_ = new QLineEdit(this); read_->setObjectName("readout"); read_->setAlignment(Qt::AlignCenter); read_->setStyleSheet("padding:0;min-height:14px;font-size:10px;background:" + theme::bg.name()); read_->setFixedHeight(16);
+  read_ = new QLineEdit(this); read_->setObjectName("readout"); read_->setAlignment(Qt::AlignCenter); read_->setStyleSheet("padding:0;min-height:14px;font-size:10px"); read_->setFixedHeight(16);
   read_->setFocusPolicy(Qt::ClickFocus);
   connect(read_, &QLineEdit::editingFinished, this, [this] {
     if (!read_->isModified()) return;
@@ -533,19 +532,19 @@ Strip::Strip(Console* c, const std::string& i, const std::string& k, bool narrow
   if (!narrow) { peak_ = new QLabel(this); peak_->setAlignment(Qt::AlignCenter); peak_->setStyleSheet("font-size:10px;color:" + theme::dim.name()); peak_->setFixedWidth(32); rd->addWidget(peak_); }
   v->addLayout(rd);
   if (id == "master") {
-    overs_ = new QToolButton(this); overs_->setObjectName("overs"); overs_->setAccessibleName("Clip counter"); overs_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); overs_->setFixedHeight(16);
-    overs_->setToolTip("Times that Main went over 0 dB. Click, or move the fader, to start again");
+    overs_ = new QToolButton(this); overs_->setObjectName("overs"); overs_->setAccessibleName(QObject::tr("Clip counter")); overs_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); overs_->setFixedHeight(16);
+    overs_->setToolTip(QObject::tr("Times that Main went over 0 dB. Click, or move the fader, to start again"));
     connect(overs_, &QToolButton::clicked, this, [this] { overs(con_->overs = 0); });
     v->addWidget(overs_);
     overs(con_->overs);
     auto* row = new QHBoxLayout; row->setSpacing(3);
-    click_ = new QToolButton(this); click_->setObjectName("click"); click_->setText("Click"); click_->setCheckable(true); click_->setFixedHeight(16); click_->setStyleSheet("padding:0;font-size:10px");
-    click_->setAccessibleName("Metronome"); click_->setToolTip("Metronome (right-click for its settings)"); click_->setContextMenuPolicy(Qt::CustomContextMenu);
+    click_ = new QToolButton(this); click_->setObjectName("click"); click_->setText(QObject::tr("Click")); click_->setCheckable(true); click_->setFixedHeight(16); click_->setStyleSheet("padding:0;font-size:10px");
+    click_->setAccessibleName(QObject::tr("Metronome")); click_->setToolTip(QObject::tr("Metronome (right-click for its settings)")); click_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(click_, &QToolButton::clicked, this, [this] { con_->ctx->run("transport.metronome"); });
     connect(click_, &QWidget::customContextMenuRequested, this, [this] { con_->ctx->run("transport.metronomeSetup"); });
     row->addWidget(click_, narrow ? 1 : 0);
     if (!narrow) {
-      loud_ = new QSlider(Qt::Horizontal, this); loud_->setObjectName("clickLevel"); loud_->setRange(-40, 6); loud_->setFixedHeight(16); loud_->setMinimumWidth(30); loud_->setAccessibleName("Metronome level");
+      loud_ = new QSlider(Qt::Horizontal, this); loud_->setObjectName("clickLevel"); loud_->setRange(-40, 6); loud_->setFixedHeight(16); loud_->setMinimumWidth(30); loud_->setAccessibleName(QObject::tr("Metronome level"));
       connect(loud_, &QSlider::valueChanged, this, [this](int db) {  // beat and accent together, as far apart as they are
         con_->edit("Metronome level", [&](json& j) {
           json& t = obj(j, "transport");
@@ -574,7 +573,7 @@ void Strip::sync(const json& p, bool force) {
   for (auto& [k, x] : t->items()) if (k != "clips" && k != "lanes" && k != "automation") key[k] = x;
   if (in_ && (kind == "BUS" || kind == "FX" || kind == "CUE")) {
     const int n = int(mix::feeders(p, id).size());
-    in_->setText(n == 1 ? QString("1 source") : QString("%1 sources").arg(n)); in_->setToolTip("Channels routed or sent to this one");
+    in_->setText(n == 1 ? QObject::tr("1 source") : QObject::tr("%1 sources").arg(n)); in_->setToolTip(QObject::tr("Channels routed or sent to this one"));
   }
   if (click_) {
     const json& t = jo(p, "transport");
@@ -582,7 +581,7 @@ void Strip::sync(const json& p, bool force) {
     if (loud_ && !loud_->isSliderDown()) {
       const QSignalBlocker b(loud_);
       const double db = toDb(std::max(jv(t, "clickGain", .5), jv(t, "clickAccentGain", 1.0)));
-      loud_->setValue(qRound(std::max(-40., db))); loud_->setToolTip(QString("Metronome level: %1 dB").arg(loud_->value()));
+      loud_->setValue(qRound(std::max(-40., db))); loud_->setToolTip(QObject::tr("Metronome level: %1 dB").arg(loud_->value()));
     }
   }
   int number = 0;
@@ -597,9 +596,9 @@ void Strip::sync(const json& p, bool force) {
     const json& in = jo(*t, "input");
     const std::string k = js(in, "kind", "NONE");
     const int s0 = jv(jo(in, "hw"), "start", 0), n = jv(jo(in, "hw"), "count", 2);
-    if (kind == "AUDIO" || kind == "INSTRUMENT") in_->setText(k == "AUDIO_HW" ? (n == 1 ? QString("In %1").arg(s0 + 1) : QString("In %1+%2").arg(s0 + 1).arg(s0 + 2)) : k == "MIDI_ALL" || k == "MIDI_DEVICE" ? (k == "MIDI_ALL" ? QString("All MIDI") : ops::midiPortName(jq(in, "midiDeviceId")).replace("&", "&&")) + (jv(in, "midiChannel", 0) ? QString(", ch %1").arg(jv(in, "midiChannel", 0)) : QString()) : k == "TRACK" ? "From " + (Doc::track(p, js(in, "sourceTrackId")) ? jq(*Doc::track(p, js(in, "sourceTrackId")), "name").replace("&", "&&") : QString("?")) : "No input");
+    if (kind == "AUDIO" || kind == "INSTRUMENT") in_->setText(k == "AUDIO_HW" ? (n == 1 ? QObject::tr("In %1").arg(s0 + 1) : QObject::tr("In %1+%2").arg(s0 + 1).arg(s0 + 2)) : k == "MIDI_ALL" || k == "MIDI_DEVICE" ? (k == "MIDI_ALL" ? QObject::tr("All MIDI") : ops::midiPortName(jq(in, "midiDeviceId")).replace("&", "&&")) + (jv(in, "midiChannel", 0) ? QObject::tr(", ch %1").arg(jv(in, "midiChannel", 0)) : QString()) : k == "TRACK" ? "From " + (Doc::track(p, js(in, "sourceTrackId")) ? jq(*Doc::track(p, js(in, "sourceTrackId")), "name").replace("&", "&&") : QString("?")) : QObject::tr("No input"));
     trim_->setValue(std::clamp(toDb(jv(*t, "trim", 1.0)), -24.0, 24.0));
-    trim_->setToolTip("Input gain " + dbText(trim_->value()) + " dB");
+    trim_->setToolTip(QObject::tr("Input gain ") + dbText(trim_->value()) + " dB");
     pol_->setState(jv(*t, "phaseInvert", false));
   }
   if (inserts) {
@@ -623,7 +622,7 @@ void Strip::sync(const json& p, bool force) {
   if (cues) cues->setRows(std::move(cr));
   out_->setText(kind == "VCA" ? "Control" : mix::outputName(p, *t));
   pan_->set(*t);
-  pan_->setToolTip("Pan mode: " + jq(*t, "panMode", "BALANCE").toLower() + " (right-click to change)\nDouble-click: larger, with numbers. Ctrl+click: centre");
+  pan_->setToolTip(QObject::tr("Pan mode: ") + jq(*t, "panMode", "BALANCE").toLower() + " (right-click to change)\nDouble-click: larger, with numbers. Ctrl+click: centre");
   mute_->setState(jv(*t, "mute", false));
   if (solo_) { solo_->setState(jv(*t, "solo", false)); solo_->setText(jv(*t, "soloSafe", false) ? "S*" : "S"); solo_->update(); }
   if (rec_) { rec_->setState(jv(*t, "recArm", false)); mon_->setState(js(*t, "monitor", "AUTO") == "ON"); }
@@ -631,12 +630,12 @@ void Strip::sync(const json& p, bool force) {
   if (!read_->hasFocus() || !read_->isModified()) read_->setText(dbText(toDb(fader->gain())));
   if (auto_) {
     const QString m = jq(*t, "automationMode", "READ");
-    auto_->setText(m.left(1) + m.mid(1).toLower());
+    auto_->setText(tl(m.left(1) + m.mid(1).toLower()));
     QStringList g;
     for (const auto& i : ja(*t, "groupIds")) for (const auto& x : ja(p, "groups")) if (x.value("id", json()) == i) g << jq(x, "name");
     for (const auto& i : ja(*t, "vcaIds")) if (i.is_string()) if (const json* x = Doc::track(p, i.get<std::string>())) g << jq(*x, "name");
-    group_->setText(g.isEmpty() ? QString("Group") : fontMetrics().elidedText(g.join(","), Qt::ElideRight, 32));
-    group_->setToolTip(g.isEmpty() ? "Groups and VCAs" : plain("Follows: " + g.join(", ")));
+    group_->setText(g.isEmpty() ? QObject::tr("Group") : fontMetrics().elidedText(g.join(","), Qt::ElideRight, 32));
+    group_->setToolTip(g.isEmpty() ? QObject::tr("Groups and VCAs") : plain("Follows: " + g.join(", ")));
   }
   update();
 }
@@ -655,10 +654,10 @@ void Strip::finePan() {
   big->pressed = pan_->pressed; big->changed = pan_->changed; big->done = pan_->done;
   std::vector<std::function<void(const json&)>> show{[big](const json& t) { big->set(t); }};
   auto number = [&](const char* name, const char* key, double lo, double hi, double def) {
-    auto* b = new Number(d); b->setObjectName(key); b->setAccessibleName(name); b->setRange(lo, hi); b->setDecimals(1); b->setKeyboardTracking(false);
+    auto* b = new Number(d); b->setObjectName(key); b->setAccessibleName(tl(name)); b->setRange(lo, hi); b->setDecimals(1); b->setKeyboardTracking(false);
     show.push_back([=](const json& t) { const QSignalBlocker q(b); b->setValue(jv(t, key, def) * 100); });
     connect(b, &QDoubleSpinBox::valueChanged, this, [=, this](double v) { pan_->pressed(); con_->value(id, key, v / 100); pan_->done(); });
-    f->addRow(name, b);
+    f->addRow(tl(name), b);
     return b;
   };
   auto* first = number(how == "DUAL" ? "Left" : "Pan", "pan", -100, 100, 0);
@@ -673,7 +672,7 @@ void Strip::finePan() {
 }
 void Strip::overs(int n) {
   over_ = n;
-  overs_->setText(n == 1 ? QString("1 clip") : QString("%1 clips").arg(n));
+  overs_->setText(n == 1 ? QObject::tr("1 clip") : QObject::tr("%1 clips").arg(n));
   overs_->setStyleSheet(QString("padding:0;font-size:10px;color:%1;background:%2").arg((n ? theme::text : theme::dim).name(), (n ? theme::rec : theme::bg).name()));
 }
 void Strip::feed(const json& meters) {
@@ -689,8 +688,8 @@ void Strip::paintEvent(QPaintEvent*) {
   QPainter g(this);
   g.setRenderHint(QPainter::Antialiasing);
   g.setPen(Qt::NoPen);
-  g.setBrush(selected_ ? theme::raised : kind == "MAIN" ? theme::panel.lighter(112) : theme::panel);
-  g.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 4, 4);
+  g.setBrush(selected_ ? QColor(255, 255, 255, 30) : kind == "MAIN" ? QColor(0xf2, 0x92, 0x2e, 24) : QColor(255, 255, 255, 9));
+  g.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 6, 6);
   // head: kind icon and a colour thread; foot: name plate
   drawIcon(g, QRectF(5, 4, 13, 13), kindIcon(shown_), col_);
   double from = 22;
@@ -704,7 +703,7 @@ void Strip::paintEvent(QPaintEvent*) {
   QColor plate = col_; plate.setAlpha(dimmed_ ? 70 : 220);
   g.setPen(Qt::NoPen);
   g.setBrush(plate);
-  g.drawRoundedRect(QRectF(3, height() - 22, width() - 6, 19), 3, 3);
+  g.drawRoundedRect(QRectF(3, height() - 22, width() - 6, 19), 5, 5);
   QFont f = font(); f.setBold(true); f.setPixelSize(11); g.setFont(f);
   g.setPen(dimmed_ ? theme::text : plate.lightness() > 120 ? theme::line : theme::text);
   g.drawText(QRect(6, height() - 22, width() - 12, 19), Qt::AlignCenter, g.fontMetrics().elidedText(name_, Qt::ElideRight, width() - 12));
@@ -719,7 +718,7 @@ ChannelList::ChannelList(Console* c, QWidget* p) : QWidget(p), con_(c) {
   setFixedWidth(150);
   search = new QLineEdit(this);
   search->setObjectName("channelSearch");
-  search->setPlaceholderText("Find a channel");
+  search->setPlaceholderText(QObject::tr("Find a channel"));
   search->setClearButtonEnabled(true);
   search->setGeometry(4, 3, 142, 22);
   connect(search, &QLineEdit::textChanged, this, [this] { con_->sync(); });
@@ -737,12 +736,11 @@ void ChannelList::sync(const json& p) {
 }
 void ChannelList::paintEvent(QPaintEvent*) {
   QPainter g(this);
-  g.fillRect(rect(), theme::panel);
   for (int i = scroll_; i < int(rows_.size()); ++i) {
     const Row& r = rows_[i];
     const int y = 30 + (i - scroll_) * 20;
     if (y > height()) break;
-    if (r.sel) g.fillRect(QRect(0, y, width(), 19), theme::raised.lighter(120));
+    if (r.sel) g.fillRect(QRect(0, y, width(), 19), theme::control);
     drawIcon(g, QRectF(4, y + 3, 14, 13), Ico::Eye, r.hidden ? theme::grid : theme::text);
     drawIcon(g, QRectF(24, y + 3, 13, 13), r.ico, r.col);
     g.setPen(r.hidden ? theme::dim : theme::text);
@@ -762,7 +760,7 @@ void ChannelList::mouseDoubleClickEvent(QMouseEvent* e) { if (const int i = at(e
 // ================================================================ Overview
 class Card : public QWidget {  // one stage of the path
  public:
-  Card(QString title, QColor c, bool on, QWidget* p) : QWidget(p), title_(std::move(title)), col_(c), on_(on) { body = new QVBoxLayout(this); body->setContentsMargins(8, 26, 8, 8); body->setSpacing(4); setFixedWidth(172); }
+  Card(QString title, QColor c, bool on, QWidget* p) : QWidget(p), title_(tl(title)), col_(c), on_(on) { body = new QVBoxLayout(this); body->setContentsMargins(8, 26, 8, 8); body->setSpacing(4); setFixedWidth(172); }
   QVBoxLayout* body;
   std::function<void()> power, open;
   std::function<void(QPoint)> menu;
@@ -771,8 +769,8 @@ class Card : public QWidget {  // one stage of the path
   void paintEvent(QPaintEvent*) override {
     QPainter g(this);
     g.setRenderHint(QPainter::Antialiasing);
-    g.setPen(QPen(theme::line, 1)); g.setBrush(theme::panel);
-    g.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 5, 5);
+    g.setPen(Qt::NoPen); g.setBrush(theme::control);
+    g.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 6, 6);
     g.setPen(Qt::NoPen); g.setBrush(on_ ? col_ : theme::grid);
     g.drawRoundedRect(QRectF(1, 1, width() - 2, 3), 1.5, 1.5);
     if (power) drawIcon(g, QRectF(7, 8, 13, 13), Ico::Power, on_ ? theme::play : theme::dim);
@@ -801,18 +799,18 @@ void Overview::show(const std::string& id, const json& p) {
   while (QLayoutItem* i = row_->takeAt(0)) { if (i->widget()) { i->widget()->hide(); i->widget()->deleteLater(); } delete i; }
   const QColor col = colorOf(*t);
   auto label = [&](Card* c, const QString& s) { auto* l = new QLabel(c); l->setTextFormat(Qt::PlainText); l->setText(s); l->setWordWrap(true); l->setStyleSheet("color:" + theme::dim.name()); c->body->addWidget(l); };
-  auto button = [&](Card* c, const QString& s, auto fn) { auto* b = new QToolButton(c); b->setText(s); b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); c->body->addWidget(b); connect(b, &QToolButton::clicked, c, [fn, b] { fn(b->mapToGlobal(QPoint(0, b->height()))); }); return b; };
+  auto button = [&](Card* c, const QString& s, auto fn) { auto* b = new QToolButton(c); b->setText(tl(s)); b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); c->body->addWidget(b); connect(b, &QToolButton::clicked, c, [fn, b] { fn(b->mapToGlobal(QPoint(0, b->height()))); }); return b; };
   Console* con = con_;
   const std::string kind = mix::kindOf(*t);
 
   auto* in = new Card("Input", col, true, this);
   label(in, jq(*t, "name") + " (" + q(kind).toLower() + ")");
   if (kind == "AUDIO" || kind == "INSTRUMENT") button(in, "Source...", [con, id](QPoint at) { con->inputMenu(id, at); });
-  auto* k = new Knob(-24, 24, 0, in); k->setLabel("Input gain"); k->setBipolar(true); k->format = [](double v) { return dbText(v) + " dB"; }; k->setValue(std::clamp(toDb(jv(*t, "trim", 1.0)), -24.0, 24.0));
+  auto* k = new Knob(-24, 24, 0, in); k->setLabel(QObject::tr("Input gain")); k->setBipolar(true); k->format = [](double v) { return dbText(v) + " dB"; }; k->setValue(std::clamp(toDb(jv(*t, "trim", 1.0)), -24.0, 24.0));
   k->changed = [con, id](double v) { con->value(id, "trim", toGain(v)); };
   k->done = [con] { con->release(); };
   in->body->addWidget(k, 0, Qt::AlignHCenter);
-  button(in, jv(*t, "phaseInvert", false) ? "Polarity: reversed" : "Polarity: normal", [con, id](QPoint) { con->act(id, "mixer.polarity"); });
+  button(in, jv(*t, "phaseInvert", false) ? QObject::tr("Polarity: reversed") : QObject::tr("Polarity: normal"), [con, id](QPoint) { con->act(id, "mixer.polarity"); });
   in->body->addStretch();
   row_->addWidget(in);
 
@@ -822,7 +820,7 @@ void Overview::show(const std::string& id, const json& p) {
       auto* f = new Fader(fd); f->setGain(jv(*t, "volume", 1.0)); f->setObjectName("overviewFader");
       f->pressed = [con, id] { con->grab(); con->touch(id, "volume", true); }; f->changed = [con, id](double g) { con->value(id, "volume", g); }; f->done = [con, id] { con->touch(id, "volume", false); con->release(); };
       fd->body->addWidget(f, 1, Qt::AlignHCenter);
-      label(fd, dbText(toDb(jv(*t, "volume", 1.0))) + " dB, pan " + QString::number(qRound(jv(*t, "pan", 0.0) * 100)));
+      label(fd, tr("%1 dB, pan %2").arg(dbText(toDb(jv(*t, "volume", 1.0)))).arg(qRound(jv(*t, "pan", 0.0) * 100)));
       row_->addWidget(fd);
     }
     for (const auto& x : ja(jo(*t, "fx"), "slots")) {
@@ -852,7 +850,7 @@ void Overview::show(const std::string& id, const json& p) {
       row_->addWidget(c);
     }
     if (!std::strcmp(pos, "PRE")) {
-      auto* add = new QToolButton(this); add->setIcon(icon(Ico::Plus)); add->setToolTip("Add an insert");
+      auto* add = new QToolButton(this); add->setIcon(icon(Ico::Plus)); add->setToolTip(QObject::tr("Add an insert"));
       connect(add, &QToolButton::clicked, this, [con, id, add] { con->insertMenu(id, "", add->mapToGlobal(QPoint(0, add->height()))); });
       row_->addWidget(add, 0, Qt::AlignVCenter);
     }
@@ -865,7 +863,7 @@ void Overview::show(const std::string& id, const json& p) {
       auto* h = new QHBoxLayout;
       auto* kn = new Knob(0, 1, faderPos(0), sd); kn->setLabel(d ? jq(*d, "name") : "Hardware"); kn->setValue(faderPos(toDb(jv(x, "level", 1.0)))); kn->format = [](double v) { return dbText(faderDb(v)); };
       kn->changed = [con, id, sid](double v) { con->edit("Send level", [&](json& j) { (*mix::send(*Doc::track(j, id), sid))["level"] = toGain(faderDb(v)); }, "mix.send." + q(sid)); };
-      const bool tied = jv(x, "followPan", false); auto* pn = new Knob(-1, 1, 0, sd); pn->setLabel(tied ? "Pan (channel)" : js(x, "point", "POST_FADER") == "POST_FADER" ? "Pan (post)" : "Pan (pre)"); pn->setBipolar(true); pn->setValue(jv(tied ? *t : x, "pan", 0.0));
+      const bool tied = jv(x, "followPan", false); auto* pn = new Knob(-1, 1, 0, sd); pn->setLabel(tied ? QObject::tr("Pan (channel)") : js(x, "point", "POST_FADER") == "POST_FADER" ? QObject::tr("Pan (post)") : QObject::tr("Pan (pre)")); pn->setBipolar(true); pn->setValue(jv(tied ? *t : x, "pan", 0.0));
       pn->changed = [con, id, sid](double v) { con->edit("Send pan", [&](json& j) { json& x = *mix::send(*Doc::track(j, id), sid); x["pan"] = v; x.erase("followPan"); }, "mix.sendpan." + q(sid)); };
       kn->done = pn->done = [con] { con->release(); };
       kn->menu = pn->menu = [con, id, sid](QPoint at) { con->sendMenu(id, sid, at, false); };
@@ -886,8 +884,7 @@ void Overview::show(const std::string& id, const json& p) {
 }
 void Overview::paintEvent(QPaintEvent*) {
   QPainter g(this);
-  g.fillRect(rect(), theme::bg);
-  g.setPen(QPen(theme::accent.darker(140), 2));
+  g.setPen(QPen(theme::accent, 2));
   g.drawLine(20, 22, std::max(20, childrenRect().right() - 20), 22);
 }
 
@@ -896,26 +893,25 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
   setObjectName("mixer");
   setStyleSheet(ui::styleSheet());
   setFocusPolicy(Qt::ClickFocus);
-  setAutoFillBackground(true);
-  QPalette pal = palette(); pal.setColor(QPalette::Window, theme::bg); setPalette(pal);
+  QPalette own = palette(); own.setColor(QPalette::Window, theme::panel); setPalette(own);  // shown when it has a window of its own
   commands();
 
   auto* v = new QVBoxLayout(this); v->setContentsMargins(0, 0, 0, 0); v->setSpacing(0);
   auto* tools = new Tools(this); tools->setObjectName("tools");
   auto* bar = new QHBoxLayout(tools); bar->setContentsMargins(4, 3, 4, 3); bar->setSpacing(3);
-  auto btn = [&](const char* id, int ico, const QString& txt, bool chk = false) { auto* b = static_cast<QToolButton*>(cmdButton(ctx, id, ico, txt, this, chk)); bar->addWidget(b); if (chk) flags_[id] = b; if (ico >= 0 && !txt.isEmpty()) tools->shrink.push_back(b); return b; };
+  auto btn = [&](const char* id, int ico, const QString& txt, bool chk = false) { auto* b = static_cast<QToolButton*>(cmdButton(ctx, id, ico, txt, this, chk)); bar->addWidget(b); if (chk) flags_[id] = b; if (ico >= 0 && !txt.isEmpty()) tools->shrink.push_back(b); if (ico < 0) b->setMinimumWidth(34); return b; };  // the rest shorten their text after that
   btn("mixer.show.list", int(Ico::Eye), "", true);
   btn("mixer.width.all", int(Ico::Narrow), "", true);
   btn("mixer.overview", int(Ico::Link), "Channel", true);
   bar->addSpacing(8);
   btn("mixer.show.io", -1, "I/O", true); btn("mixer.show.inserts", -1, "Inserts", true); btn("mixer.show.sends", -1, "Sends", true); btn("mixer.show.cues", -1, "Cues", true);
   bar->addSpacing(8);
-  btn("mixer.mono", -1, "Mono", true)->setToolTip("Hear the main output in mono; exports stay as they are");
-  auto* dim = btn("mixer.solo.dim", -1, "Dim solo", true); dim->setToolTip("Channels that are not soloed stay audible, turned down. Right-click for how much (Shift+D)");
+  btn("mixer.mono", -1, "Mono", true)->setToolTip(QObject::tr("Hear the main output in mono; exports stay as they are"));
+  auto* dim = btn("mixer.solo.dim", -1, "Dim solo", true); dim->setToolTip(QObject::tr("Channels that are not soloed stay audible, turned down. Right-click for how much (Shift+D)"));
   dim->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(dim, &QWidget::customContextMenuRequested, this, [this, dim](QPoint at) {
     QMenu* m = popup(); m->setObjectName("dimMenu");
-    for (int db : {-6, -12, -18, -24}) { auto* a = m->addAction(QString("%1 dB").arg(db)); a->setCheckable(true); a->setChecked(setting("dimSoloDb", -12).get<int>() == db); connect(a, &QAction::triggered, this, [this, db] { store("dimSoloDb", db); }); }
+    for (int db : {-6, -12, -18, -24}) { auto* a = m->addAction(QObject::tr("%1 dB").arg(db)); a->setCheckable(true); a->setChecked(setting("dimSoloDb", -12).get<int>() == db); connect(a, &QAction::triggered, this, [this, db] { store("dimSoloDb", db); }); }
     m->popup(dim->mapToGlobal(at));
   });
   btn("mixer.solo.clear", -1, "Clear S"); btn("mixer.mute.clear", -1, "Clear M");
@@ -928,9 +924,9 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
 
   auto* h = new QHBoxLayout; h->setSpacing(2);
   list_ = new ChannelList(this, this); list_->setObjectName("channelList");
-  groups_ = new QListWidget(this); groups_->setObjectName("groupList"); groups_->setAccessibleName("Groups");
+  groups_ = new QListWidget(this); groups_->setObjectName("groupList"); groups_->setAccessibleName(QObject::tr("Groups"));
   groups_->setFixedWidth(150); groups_->setContextMenuPolicy(Qt::CustomContextMenu);
-  groups_->setToolTip("Tick: the group links its channels. Double-click: rename. Right click: what it links");
+  groups_->setToolTip(QObject::tr("Tick: the group links its channels. Double-click: rename. Right click: what it links"));
   auto* side = new QVBoxLayout; side->setSpacing(2); side->addWidget(list_, 1); side->addWidget(groups_);
   h->addLayout(side);
   connect(groups_, &QListWidget::itemChanged, this, [this](QListWidgetItem* i) {
@@ -947,9 +943,9 @@ Console::Console(AppContext* c, QWidget* parent) : QWidget(parent), ctx(c), keys
     const std::string id = s(i->data(Qt::UserRole).toString());
     auto of = [this, id] { QSet<QString> v; for (const json& t : ja(p(), "tracks")) { const json& l = ja(t, "groupIds"); if (std::find(l.begin(), l.end(), json(id)) != l.end()) v.insert(jq(t, "id")); } return v; };
     QMenu* m = popup(); m->setObjectName("groupListMenu");
-    connect(m->addAction("Select its channels"), &QAction::triggered, this, [this, of] { ctx->select(of(), {}); });
-    connect(m->addAction("Rename..."), &QAction::triggered, this, [this, id] { for (int k = 0; k < groups_->count(); ++k) if (s(groups_->item(k)->data(Qt::UserRole).toString()) == id) groups_->editItem(groups_->item(k)); });
-    connect(m->addAction("Remove the group"), &QAction::triggered, this, [this, id] { edit("Remove group", [&](json& j) { mix::dropGroup(j, id); }); });
+    connect(m->addAction(QObject::tr("Select its channels")), &QAction::triggered, this, [this, of] { ctx->select(of(), {}); });
+    connect(m->addAction(QObject::tr("Rename...")), &QAction::triggered, this, [this, id] { for (int k = 0; k < groups_->count(); ++k) if (s(groups_->item(k)->data(Qt::UserRole).toString()) == id) groups_->editItem(groups_->item(k)); });
+    connect(m->addAction(QObject::tr("Remove the group")), &QAction::triggered, this, [this, id] { edit("Remove group", [&](json& j) { mix::dropGroup(j, id); }); });
     m->addSeparator();
     linkMenu(m, id, {});
     m->addSeparator();
@@ -1079,7 +1075,7 @@ void Console::rename(const std::string& id) {
   if (!t) return;
   auto* d = new QInputDialog(this);
   d->setAttribute(Qt::WA_DeleteOnClose);
-  d->setWindowTitle("Rename channel"); d->setLabelText("Name"); d->setTextValue(jq(*t, "name"));
+  d->setWindowTitle(QObject::tr("Rename channel")); d->setLabelText(QObject::tr("Name")); d->setTextValue(jq(*t, "name"));
   connect(d, &QInputDialog::textValueSelected, this, [this, id](const QString& n) { edit("Rename channel", [&](json& j) { if (json* x = Doc::track(j, id)) (*x)["name"] = n.toStdString(); }); });
   d->open();
 }
@@ -1110,7 +1106,7 @@ void Console::dropSend(const std::string& track, const std::string& snd, QPoint 
   for (Strip* x : strips_) {
     if (x->id == track || !x->visibleRegion().contains(x->mapFromGlobal(global))) continue;
     json now = p();
-    if ((take ? mix::moveSend(now, track, snd, x->id) : mix::copySend(now, track, snd, x->id)).empty()) { emit ctx->message("This send cannot go on that channel"); return; }
+    if ((take ? mix::moveSend(now, track, snd, x->id) : mix::copySend(now, track, snd, x->id)).empty()) { emit ctx->message(QObject::tr("This send cannot go on that channel")); return; }
     edit(take ? "Move send" : "Copy send", [&](json& j) { j = std::move(now); });  // may rebuild the strips
     return;
   }
@@ -1173,14 +1169,14 @@ void Console::insertMenu(const std::string& track, const std::string& fx, QPoint
   if (!t) return;
   if (fx.empty()) {
     if (mix::kindOf(*t) == "INSTRUMENT")
-      pluginMenu(m->addMenu("Instrument"), [this, track](const PluginInfo& i) {
+      pluginMenu(m->addMenu(QObject::tr("Instrument")), [this, track](const PluginInfo& i) {
         edit("Set instrument", [&](json& j) { mix::setInstrument(j, track, i.id, s(i.name)); });
       }, 1);
     pluginMenu(m, [this, track](const PluginInfo& i) { edit("Add " + i.name, [&](json& j) { focusInsert(track, mix::addInserts(j, track, i.id, s(i.name), false, -1, grouped())); }); }, -1);
     m->addSeparator();
-    auto* a = m->addAction("Paste insert"); a->setEnabled(!clip_.is_null());
+    auto* a = m->addAction(QObject::tr("Paste insert")); a->setEnabled(!clip_.is_null());
     connect(a, &QAction::triggered, this, [this, track] { focusInsert(track, insFx_); act(track, "mixer.insert.paste"); });
-    connect(m->addAction("Remove all inserts"), &QAction::triggered, this, [this, track] { clearRack(together(track), 0); });
+    connect(m->addAction(QObject::tr("Remove all inserts")), &QAction::triggered, this, [this, track] { clearRack(together(track), 0); });
   } else {
     focusInsert(track, fx);
     const json* x = mix::slot(*t, fx);
@@ -1192,46 +1188,46 @@ void Console::insertMenu(const std::string& track, const std::string& fx, QPoint
       if (!std::strcmp(id, "mixer.insert.paste")) a->setEnabled(!clip_.is_null());
       connect(a, &QAction::triggered, this, [this, track, fx, n = std::string(id)] { focusInsert(track, fx); act(track, n.c_str()); });
     }
-    connect(m->addAction("Remove all inserts"), &QAction::triggered, this, [this, track] { clearRack(together(track), 0); });
+    connect(m->addAction(QObject::tr("Remove all inserts")), &QAction::triggered, this, [this, track] { clearRack(together(track), 0); });
     const std::string plug = js(*x, "pluginId");
     m->addSeparator();
-    connect(m->addAction("Copy settings"), &QAction::triggered, this, [this, track, fx] { ctx->run("plugin.capture"); if (const json* t = Doc::track(p(), track)) if (const json* y = mix::slot(*t, fx)) copySettings(*y); });
-    auto* put = m->addAction("Paste settings"); put->setEnabled(canPasteSettings(plug));
+    connect(m->addAction(QObject::tr("Copy settings")), &QAction::triggered, this, [this, track, fx] { ctx->run("plugin.capture"); if (const json* t = Doc::track(p(), track)) if (const json* y = mix::slot(*t, fx)) copySettings(*y); });
+    auto* put = m->addAction(QObject::tr("Paste settings")); put->setEnabled(canPasteSettings(plug));
     connect(put, &QAction::triggered, this, [this, track, fx] { edit("Paste settings", [&](json& j) { if (json* t = Doc::track(j, track)) if (json* y = mix::slot(*t, fx)) pasteSettings(*y); }); });
-    connect(m->addAction("Set as default"), &QAction::triggered, this, [this, track, fx] {
+    connect(m->addAction(QObject::tr("Set as default")), &QAction::triggered, this, [this, track, fx] {
       ctx->run("plugin.capture");
       const json* t = Doc::track(p(), track); const json* y = t ? mix::slot(*t, fx) : nullptr;
-      if (QString e; y && !setDefaultPreset(js(*y, "pluginId"), *y, &e)) QMessageBox::warning(this, "Set as default", "The settings could not be stored: " + e);
+      if (QString e; y && !setDefaultPreset(js(*y, "pluginId"), *y, &e)) QMessageBox::warning(this, QObject::tr("Set as default"), "The settings could not be stored: " + e);
     });
-    auto* clear = m->addAction("Clear default"); clear->setEnabled(hasDefaultPreset(plug));
+    auto* clear = m->addAction(QObject::tr("Clear default")); clear->setEnabled(hasDefaultPreset(plug));
     connect(clear, &QAction::triggered, this, [plug] { setDefaultPreset(plug, json(), nullptr); });
     m->addSeparator();
     const auto* d = sonora::ProcessorRegistry::find(js(*x, "pluginId"));
-    pluginMenu(m->addMenu("Replace with"), [this, track, fx](const PluginInfo& i) { edit("Replace insert", [&](json& j) { mix::replaceInsert(j, track, fx, i.id, s(i.name)); }); }, d && d->isInstrument ? 1 : -1);
+    pluginMenu(m->addMenu(QObject::tr("Replace with")), [this, track, fx](const PluginInfo& i) { edit("Replace insert", [&](json& j) { mix::replaceInsert(j, track, fx, i.id, s(i.name)); }); }, d && d->isInstrument ? 1 : -1);
     if (js(*x, "format") == "VST3") {  // its own window has no room for our preset bar
-      QMenu* pm = m->addMenu("Presets");
+      QMenu* pm = m->addMenu(QObject::tr("Presets"));
       const std::string pid = js(*x, "pluginId");
       for (const json lib = presetLibrary(pid); const json& o : lib) {
         auto* a = pm->addAction(jq(o, "name")); a->setCheckable(true); a->setChecked(js(o, "name") == js(*x, "presetName"));
         connect(a, &QAction::triggered, this, [this, track, fx, o] { ctx->run("plugin.capture"); edit("Load preset " + jq(o, "name"), [&](json& j) { if (json* k = Doc::track(j, track)) if (json* y = mix::slot(*k, fx)) { (*y)["stateBase64"] = js(o, "state"); y->erase("params"); (*y)["presetName"] = js(o, "name"); } }); });
       }
       pm->addSeparator();
-      connect(pm->addAction("Save current settings..."), &QAction::triggered, this, [this, track, fx, pid] {
-        bool ok; const QString n = QInputDialog::getText(this, "Save preset", "Preset name", QLineEdit::Normal, {}, &ok).trimmed();
+      connect(pm->addAction(QObject::tr("Save current settings...")), &QAction::triggered, this, [this, track, fx, pid] {
+        bool ok; const QString n = QInputDialog::getText(this, QObject::tr("Save preset"), QObject::tr("Preset name"), QLineEdit::Normal, {}, &ok).trimmed();
         if (!ok || n.isEmpty()) return;
         ctx->run("plugin.capture");
         const json* k = Doc::track(p(), track); const json* y = k ? mix::slot(*k, fx) : nullptr;
         const std::string state = y ? js(*y, "stateBase64") : "";
-        if (state.empty()) { QMessageBox::warning(this, "Save preset", "The plug-in did not hand over its settings."); return; }
+        if (state.empty()) { QMessageBox::warning(this, QObject::tr("Save preset"), QObject::tr("The plug-in did not hand over its settings.")); return; }
         json l = presetLibrary(pid);
-        if (std::any_of(l.begin(), l.end(), [&](const json& o) { return jq(o, "name") == n; }) && QMessageBox::question(this, "Save preset", "There is already a preset called \"" + n + "\". Replace it in every session?") != QMessageBox::Yes) return;
+        if (std::any_of(l.begin(), l.end(), [&](const json& o) { return jq(o, "name") == n; }) && QMessageBox::question(this, QObject::tr("Save preset"), "There is already a preset called \"" + n + "\". Replace it in every session?") != QMessageBox::Yes) return;
         l.erase(std::remove_if(l.begin(), l.end(), [&](const json& o) { return jq(o, "name") == n; }), l.end());
         l.push_back({{"name", s(n)}, {"state", state}});
-        if (QString e; !storePresetLibrary(pid, l, &e)) QMessageBox::warning(this, "Save preset", "The preset could not be stored: " + e);
+        if (QString e; !storePresetLibrary(pid, l, &e)) QMessageBox::warning(this, QObject::tr("Save preset"), "The preset could not be stored: " + e);
       });
     }
     if (ctx->links) {
-      QMenu* ml = m->addMenu("Link parameter to MIDI");
+      QMenu* ml = m->addMenu(QObject::tr("Link parameter to MIDI"));
       connect(ml, &QMenu::aboutToShow, this, [this, ml, track, fx, pid = js(*x, "pluginId")] {
         if (!ml->isEmpty()) return;
         MidiLinks::addTo(ml, ctx, track, "fx:" + fx + ":wet", "dry / wet");
@@ -1239,7 +1235,7 @@ void Console::insertMenu(const std::string& track, const std::string& fx, QPoint
         for (const Param& p : pluginParams(pid)) { if (++n > 400) break; MidiLinks::addTo(ml->addMenu(p.name), ctx, track, "fx:" + fx + ":" + std::to_string(p.id), p.name); }
       });
     }
-    QMenu* sc = m->addMenu("Sidechain source");
+    QMenu* sc = m->addMenu(QObject::tr("Sidechain source"));
     auto src = [&](const QString& n, const std::string& id) {
       auto* a = sc->addAction(n); a->setCheckable(true); a->setChecked(js(*x, "sidechainSource") == id);
       if (!id.empty() && mix::feeds(p(), track, id)) a->setEnabled(false);
@@ -1251,9 +1247,9 @@ void Console::insertMenu(const std::string& track, const std::string& fx, QPoint
         });
       });
     };
-    src("None", "");
+    src(QObject::tr("None"), "");
     for (const auto& o : ja(p(), "tracks")) if (js(o, "id") != track && mix::isChannel(o) && js(o, "kind") != "VCA") src(jq(o, "name"), js(o, "id"));
-    QMenu* cp = m->addMenu("Copy to channel");
+    QMenu* cp = m->addMenu(QObject::tr("Copy to channel"));
     for (const auto& o : ja(p(), "tracks")) {
       if (js(o, "id") == track || !mix::isChannel(o) || js(o, "kind") == "VCA" || (d && d->isInstrument && js(o, "kind") != "INSTRUMENT")) continue;
       connect(cp->addAction(jq(o, "name")), &QAction::triggered, this, [this, track, fx, id = js(o, "id")] { edit("Copy insert", [&](json& j) { mix::copyInsert(j, track, fx, id); }); });
@@ -1274,9 +1270,9 @@ void Console::sendMenu(const std::string& track, const std::string& snd, QPoint 
       connect(a, &QAction::triggered, this, [this, track, id, cue] { edit("Add send", [&](json& j) { const auto sid = mix::addSends(j, track, id, cue ? "PRE_FADER" : "POST_FADER", grouped()); if (!sid.empty()) focusSend(track, sid); if (cue && !sid.empty()) (*mix::send(*Doc::track(j, track), sid))["extra"] = {{"cue", true}}; }); });
     }
     if (!m->isEmpty()) m->addSeparator();
-    connect(m->addAction("Remove all sends"), &QAction::triggered, this, [this, track, cue] { clearRack(together(track), 1 + cue); });
-    if (cue) connect(m->addAction("New cue mix"), &QAction::triggered, this, [this] { ctx->run("mixer.add.cue"); });
-    else connect(m->addAction("New effects channel"), &QAction::triggered, this, [this, track] { edit("Add effects channel", [&](json& j) { mix::addSends(j, track, mix::addChannel(j, "AUX", "Effects"), "POST_FADER", grouped()); }); });
+    connect(m->addAction(QObject::tr("Remove all sends")), &QAction::triggered, this, [this, track, cue] { clearRack(together(track), 1 + cue); });
+    if (cue) connect(m->addAction(QObject::tr("New cue mix")), &QAction::triggered, this, [this] { ctx->run("mixer.add.cue"); });
+    else connect(m->addAction(QObject::tr("New effects channel")), &QAction::triggered, this, [this, track] { edit("Add effects channel", [&](json& j) { mix::addSends(j, track, mix::addChannel(j, "AUX", "Effects"), "POST_FADER", grouped()); }); });
   } else {
     focusSend(track, snd);
     for (const char* id : {"mixer.send.mute", "mixer.send.point", "mixer.send.sidechain", "mixer.send.polarity", "mixer.send.lock", "mixer.send.remove"}) {
@@ -1284,11 +1280,11 @@ void Console::sendMenu(const std::string& track, const std::string& snd, QPoint 
       auto* a = m->addAction(c.title); a->setShortcut(c.key);
       connect(a, &QAction::triggered, this, [this, track, snd, i = QString(id)] { focusSend(track, snd); ctx->run(i); });
     }
-    connect(m->addAction("Remove all sends"), &QAction::triggered, this, [this, track, cue] { clearRack(together(track), 1 + cue); });
+    connect(m->addAction(QObject::tr("Remove all sends")), &QAction::triggered, this, [this, track, cue] { clearRack(together(track), 1 + cue); });
     MidiLinks::addTo(m, ctx, track, "send:" + snd + ":level", "send level");
-    QMenu* pan = m->addMenu("Pan");
-    for (int v : {-100, -50, 0, 50, 100}) connect(pan->addAction(v ? QString("%1 %2").arg(v < 0 ? "Left" : "Right").arg(std::abs(v)) : "Centre"), &QAction::triggered, this, [this, track, snd, v] { edit("Send pan", [&](json& j) { mix::onTwins(j, track, snd, true, grouped(), [&](json& x) { x["pan"] = v / 100.0; x.erase("followPan"); }); }); });
-    { const json* x = nullptr; for (const auto& o : ja(*t, "sends")) if (js(o, "id") == snd) x = &o; QAction* tie = new QAction("Follow the channel", pan); tie->setCheckable(true); tie->setChecked(x && jv(*x, "followPan", false)); pan->insertAction(pan->actions().first(), tie); connect(tie, &QAction::triggered, this, [this, track, snd] { focusSend(track, snd); ctx->run("mixer.send.followPan"); }); }
+    QMenu* pan = m->addMenu(QObject::tr("Pan"));
+    for (int v : {-100, -50, 0, 50, 100}) connect(pan->addAction(v ? QString("%1 %2").arg(v < 0 ? QObject::tr("Left") : QObject::tr("Right")).arg(std::abs(v)) : QObject::tr("Centre")), &QAction::triggered, this, [this, track, snd, v] { edit("Send pan", [&](json& j) { mix::onTwins(j, track, snd, true, grouped(), [&](json& x) { x["pan"] = v / 100.0; x.erase("followPan"); }); }); });
+    { const json* x = nullptr; for (const auto& o : ja(*t, "sends")) if (js(o, "id") == snd) x = &o; QAction* tie = new QAction(QObject::tr("Follow the channel"), pan); tie->setCheckable(true); tie->setChecked(x && jv(*x, "followPan", false)); pan->insertAction(pan->actions().first(), tie); connect(tie, &QAction::triggered, this, [this, track, snd] { focusSend(track, snd); ctx->run("mixer.send.followPan"); }); }
   }
   m->popup(at);
 }
@@ -1296,9 +1292,9 @@ void Console::inputMenu(const std::string& id, QPoint at) {
   QMenu* m = popup();
   if (const json* t = Doc::track(p(), id); t && mix::kindOf(*t) != "AUDIO" && mix::kindOf(*t) != "INSTRUMENT") {  // what feeds a bus
     const auto from = mix::feeders(p(), id);
-    if (from.empty()) m->addAction("Nothing is routed or sent here")->setEnabled(false);
+    if (from.empty()) m->addAction(QObject::tr("Nothing is routed or sent here"))->setEnabled(false);
     for (const auto& f : from) connect(m->addAction(jq(*Doc::track(p(), f), "name")), &QAction::triggered, this, [this, f] { select(f, {}); reveal(f); });
-    if (from.size() > 1) { m->addSeparator(); connect(m->addAction("Select all"), &QAction::triggered, this, [this, from] { QSet<QString> k; for (const auto& f : from) k.insert(q(f)); insFx_.clear(); ctx->select(k, ctx->clips); }); }
+    if (from.size() > 1) { m->addSeparator(); connect(m->addAction(QObject::tr("Select all")), &QAction::triggered, this, [this, from] { QSet<QString> k; for (const auto& f : from) k.insert(q(f)); insFx_.clear(); ctx->select(k, ctx->clips); }); }
     m->popup(at);
     return;
   }
@@ -1306,19 +1302,19 @@ void Console::inputMenu(const std::string& id, QPoint at) {
     const std::string kind = mix::kindOf(*Doc::track(j, id)), from = js(in, "sourceTrackId");
     for (const auto& i : together(id)) if (json* t = Doc::track(j, i); t && mix::kindOf(*t) == kind && (from.empty() || !mix::feeds(j, i, from))) { (*t)["input"] = in; if (!from.empty()) (*t)["channels"] = 2; }
   }); }); };
-  set(m, "No input", {{"kind", "NONE"}});
+  set(m, QObject::tr("No input"), {{"kind", "NONE"}});
   const json* t = Doc::track(p(), id);
   if (t && js(*t, "kind") == "INSTRUMENT") {
     auto midi = [this, id](QMenu* to, const QString& n, bool on, std::function<void(json&)> fn) { auto* a = to->addAction(n); a->setCheckable(true); a->setChecked(on); connect(a, &QAction::triggered, this, [this, id, fn] { edit("Input", [&](json& j) { for (const auto& i : together(id)) if (json* t = Doc::track(j, i); t && mix::kindOf(*t) == "INSTRUMENT") fn(*t); }); }); };
     const QString now = ops::inputCode(*t);
-    midi(m, "All MIDI inputs", now == "MIDI_ALL", [](json& k) { ops::setInput(k, "MIDI_ALL"); });
+    midi(m, QObject::tr("All MIDI inputs"), now == "MIDI_ALL", [](json& k) { ops::setInput(k, "MIDI_ALL"); });
     if (ctx->links) { ctx->links->refreshInputs(); for (const auto& [name, port] : ctx->links->inputs) midi(m, QString(name).replace("&", "&&"), now == "midi:" + port, [port](json& k) { ops::setInput(k, "midi:" + port); }); }
-    if (now != "NONE") { QMenu* c = m->addMenu("MIDI channel"); for (int i = 0; i <= 16; ++i) midi(c, i ? QString::number(i) : QString("All"), jv(jo(*t, "input"), "midiChannel", 0) == i, [i](json& k) { ops::setMidiChannel(k, i); }); }
+    if (now != "NONE") { QMenu* c = m->addMenu(QObject::tr("MIDI channel")); for (int i = 0; i <= 16; ++i) midi(c, i ? QString::number(i) : QObject::tr("All"), jv(jo(*t, "input"), "midiChannel", 0) == i, [i](json& k) { ops::setMidiChannel(k, i); }); }
   }
   // ponytail: first 8 hardware inputs; the engine does not publish the device channel count.
-  QMenu *st = m->addMenu("Stereo"), *mo = m->addMenu("Mono"), *ch = t && mix::kindOf(*t) == "AUDIO" ? m->addMenu("From channel") : nullptr;
-  for (int i = 0; i < 8; i += 2) set(st, QString("Input %1+%2").arg(i + 1).arg(i + 2), {{"kind", "AUDIO_HW"}, {"hw", {{"start", i}, {"count", 2}}}});
-  for (int i = 0; i < 8; ++i) set(mo, QString("Input %1").arg(i + 1), {{"kind", "AUDIO_HW"}, {"hw", {{"start", i}, {"count", 1}}}});
+  QMenu *st = m->addMenu(QObject::tr("Stereo")), *mo = m->addMenu(QObject::tr("Mono")), *ch = t && mix::kindOf(*t) == "AUDIO" ? m->addMenu(QObject::tr("From channel")) : nullptr;
+  for (int i = 0; i < 8; i += 2) set(st, QObject::tr("Input %1+%2").arg(i + 1).arg(i + 2), {{"kind", "AUDIO_HW"}, {"hw", {{"start", i}, {"count", 2}}}});
+  for (int i = 0; i < 8; ++i) set(mo, QObject::tr("Input %1").arg(i + 1), {{"kind", "AUDIO_HW"}, {"hw", {{"start", i}, {"count", 1}}}});
   if (ch) for (const auto& o : ja(p(), "tracks")) if (js(o, "id") != id && mix::isChannel(o) && js(o, "kind") != "VCA" && !mix::feeds(p(), id, js(o, "id"))) set(ch, jq(o, "name"), {{"kind", "TRACK"}, {"sourceTrackId", js(o, "id")}});
   m->popup(at);
 }
@@ -1326,20 +1322,20 @@ void Console::outputMenu(const std::string& id, QPoint at) {
   QMenu* m = popup();
   auto set = [this, id](QMenu* to, const QString& n, const char* k, const std::string& tg, int hw) { auto* a = to->addAction(n); connect(a, &QAction::triggered, this, [this, id, k, tg, hw] { edit("Output", [&](json& j) { for (const auto& i : together(id)) if (const json* t = Doc::track(j, i); t && mix::kindOf(*t) != "VCA" && (i != "master" || !std::strcmp(k, "HARDWARE"))) mix::setOutput(j, i, k, tg, hw); }); }); return a; };
   if (id != "master") {
-    set(m, "Main", "MASTER", "", 0);
+    set(m, QObject::tr("Main"), "MASTER", "", 0);
     for (const auto& o : ja(p(), "tracks")) { const auto k = mix::kindOf(o); if (js(o, "id") != id && (k == "BUS" || k == "FX")) set(m, jq(o, "name"), "TRACK", js(o, "id"), 0)->setEnabled(!mix::feeds(p(), js(o, "id"), id)); }
     m->addSeparator();
   }
-  QMenu* hw = m->addMenu("Hardware");
-  for (int i = 0; i < 8; i += 2) set(hw, QString("Output %1+%2").arg(i + 1).arg(i + 2), "HARDWARE", "", i);
-  if (id != "master") set(m, "No output", "NONE", "", 0);
+  QMenu* hw = m->addMenu(QObject::tr("Hardware"));
+  for (int i = 0; i < 8; i += 2) set(hw, QObject::tr("Output %1+%2").arg(i + 1).arg(i + 2), "HARDWARE", "", i);
+  if (id != "master") set(m, QObject::tr("No output"), "NONE", "", 0);
   m->popup(at);
 }
 void Console::autoMenu(const std::string& id, QPoint at) {
   QMenu* m = popup();
   const json* t = Doc::track(p(), id);
   for (const char* k : {"OFF", "READ", "TOUCH", "LATCH", "WRITE", "TRIM"}) {
-    auto* a = m->addAction(QString(k).left(1) + QString(k).mid(1).toLower()); a->setCheckable(true); a->setChecked(t && js(*t, "automationMode", "READ") == k);
+    auto* a = m->addAction(tl(QString(k).left(1) + QString(k).mid(1).toLower())); a->setCheckable(true); a->setChecked(t && js(*t, "automationMode", "READ") == k);
     connect(a, &QAction::triggered, this, [this, id, k] { edit("Automation mode", [&](json& j) { (*Doc::track(j, id))["automationMode"] = k; }); });
   }
   m->popup(at);
@@ -1350,7 +1346,7 @@ void Console::linkMenu(QMenu* o, const std::string& gid, const QString& prefix) 
   if (g == all.end()) return;
   auto on = [](const json& l, const std::string& k) { return std::find(l.begin(), l.end(), json(k)) != l.end(); };
   for (auto [n, k] : {std::pair{"Active", ""}, {"Level", "VOLUME"}, {"Pan", "PAN"}, {"Mute", "MUTE"}, {"Solo", "SOLO"}, {"Record arm", "REC_ARM"}, {"Monitoring", "MONITOR"}, {"Polarity", "POLARITY"}, {"Inserts", "INSERTS"}, {"Sends", "SENDS"}, {"Selection", "SELECTION"}, {"Editing", "EDIT"}}) {
-    auto* a = o->addAction(prefix + n); a->setCheckable(true);
+    auto* a = o->addAction(prefix + tl(n)); a->setCheckable(true);
     a->setChecked(*k ? on(ja(*g, "params"), k) : jv(*g, "active", true));
     connect(a, &QAction::triggered, this, [this, gid, key = std::string(k)](bool now) {
       edit("Group options", [&](json& j) { for (auto& x : arr(j, "groups")) if (js(x, "id") == gid) { if (key.empty()) { x["active"] = now; continue; } json& l = arr(x, "params"); const auto f = std::find(l.begin(), l.end(), json(key)); if (now && f == l.end()) l.push_back(key); else if (!now && f != l.end()) l.erase(f); } });
@@ -1369,14 +1365,14 @@ void Console::groupMenu(const std::string& id, QPoint at) {
     connect(a, &QAction::triggered, this, [this, id, gid, in] { edit("Group membership", [&](json& j) { json& l = arr(*Doc::track(j, id), "groupIds"); if (in) l.erase(std::find(l.begin(), l.end(), json(gid))); else l.push_back(gid); }); });
   }
   if (!ja(p(), "groups").empty()) {
-    QMenu* o = m->addMenu("Linked controls");
+    QMenu* o = m->addMenu(QObject::tr("Linked controls"));
     for (const auto& g : ja(p(), "groups")) if (has(ja(*t, "groupIds"), js(g, "id"))) linkMenu(o, js(g, "id"), jq(g, "name") + ": ");
   }
   m->addSeparator();
   bool any = false;
   for (const auto& o : ja(p(), "tracks")) if (js(o, "kind") == "VCA" && js(o, "id") != id) {
     const std::string vid = js(o, "id"); const bool in = has(ja(*t, "vcaIds"), vid); any = true;
-    auto* a = m->addAction("VCA: " + jq(o, "name")); a->setCheckable(true); a->setChecked(in);
+    auto* a = m->addAction(QObject::tr("VCA: ") + jq(o, "name")); a->setCheckable(true); a->setChecked(in);
     connect(a, &QAction::triggered, this, [this, id, vid, in] { const auto ids = ctx->tracks.contains(q(id)) ? targets(false) : mix::Ids{id}; edit("VCA assignment", [&](json& j) { mix::assignVca(j, ids, vid, !in); }); });
   }
   if (any) m->addSeparator();
@@ -1393,7 +1389,7 @@ void Console::channelMenu(const std::string& id, QPoint at) {
     connect(a, &QAction::triggered, this, [this, id, c] { act(id, c); });
   }
   if (ctx->links) {
-    QMenu* midi = m->addMenu("MIDI control");
+    QMenu* midi = m->addMenu(QObject::tr("MIDI control"));
     for (auto [t, n] : {std::pair{"volume", "volume"}, {"pan", "pan"}, {"mute", "mute"}}) MidiLinks::addTo(midi, ctx, id, t, n);
   }
   m->popup(at);
@@ -1401,26 +1397,26 @@ void Console::channelMenu(const std::string& id, QPoint at) {
 void Console::recall(const std::string& id, int parts, const mix::Ids& only) {
   int dropped = 0;
   edit("Recall scene", [&](json& j) { mix::recallScene(j, id, parts, only, &dropped); });
-  if (dropped) emit ctx->message(QString("%1 sends or sidechains of the scene were left out: with the routing of now they would close a loop").arg(dropped));
+  if (dropped) emit ctx->message(QObject::tr("%1 sends or sidechains of the scene were left out: with the routing of now they would close a loop").arg(dropped));
 }
 void Console::sceneMenu(QPoint at) {
   QMenu* m = popup();
   const json& list = ja(jo(p(), "extra"), "mixerScenes");
-  connect(m->addAction("Store as new scene"), &QAction::triggered, this, [this] { ctx->run("mixer.scene.store"); });
+  connect(m->addAction(QObject::tr("Store as new scene")), &QAction::triggered, this, [this] { ctx->run("mixer.scene.store"); });
   if (!list.empty()) m->addSeparator();
   for (const auto& x : list) {
     const std::string id = js(x, "id");
     QMenu* o = m->addMenu(jq(x, "name").replace("&", "&&"));
     for (auto [n, part] : {std::pair{"Recall everything", int(mix::Everything)}, {"Recall levels and pan", int(mix::Levels)}, {"Recall mute and solo", int(mix::Switches)}, {"Recall sends", int(mix::Sends)}, {"Recall inserts", int(mix::Inserts)}, {"Recall visibility", int(mix::Visibility)}})
       connect(o->addAction(n), &QAction::triggered, this, [this, id, part] { recall(id, part); });
-    connect(o->addAction("Recall on selected channels"), &QAction::triggered, this, [this, id] { const auto ids = targets(); if (!ids.empty()) recall(id, mix::Everything, ids); });
+    connect(o->addAction(QObject::tr("Recall on selected channels")), &QAction::triggered, this, [this, id] { const auto ids = targets(); if (!ids.empty()) recall(id, mix::Everything, ids); });
     o->addSeparator();
-    connect(o->addAction("Rename..."), &QAction::triggered, this, [this, id, was = jq(x, "name")] {
-      bool ok; const QString n = QInputDialog::getText(this, "Rename scene", "Name", QLineEdit::Normal, was, &ok).trimmed();
+    connect(o->addAction(QObject::tr("Rename...")), &QAction::triggered, this, [this, id, was = jq(x, "name")] {
+      bool ok; const QString n = QInputDialog::getText(this, QObject::tr("Rename scene"), QObject::tr("Name"), QLineEdit::Normal, was, &ok).trimmed();
       if (ok && !n.isEmpty()) edit("Rename scene", [&](json& j) { for (auto& x : arr(obj(j, "extra"), "mixerScenes")) if (js(x, "id") == id) x["name"] = s(n); });
     });
-    connect(o->addAction("Update from console"), &QAction::triggered, this, [this, id] { edit("Update scene", [&](json& j) { mix::storeScene(j, "", id); }); });
-    connect(o->addAction("Delete"), &QAction::triggered, this, [this, id] { edit("Delete scene", [&](json& j) { mix::removeScene(j, id); }); });
+    connect(o->addAction(QObject::tr("Update from console")), &QAction::triggered, this, [this, id] { edit("Update scene", [&](json& j) { mix::storeScene(j, "", id); }); });
+    connect(o->addAction(QObject::tr("Delete")), &QAction::triggered, this, [this, id] { edit("Delete scene", [&](json& j) { mix::removeScene(j, id); }); });
   }
   m->popup(at);
 }
@@ -1435,21 +1431,21 @@ void Console::instrumentMenu(QPoint at) {
       const bool used = mix::played(p(), t);
       idle += !used;
       QMenu* o = m->addMenu(QString("%1  -  %2%3").arg(name, jq(t, "name"), used ? "" : "  (unused)").replace("&", "&&"));
-      connect(o->addAction("Open"), &QAction::triggered, this, [=, this] { openInsert(id, fx); });
-      auto* on = o->addAction("Bypass"); on->setCheckable(true); on->setChecked(jv(x, "bypass", false));
+      connect(o->addAction(QObject::tr("Open")), &QAction::triggered, this, [=, this] { openInsert(id, fx); });
+      auto* on = o->addAction(QObject::tr("Bypass")); on->setCheckable(true); on->setChecked(jv(x, "bypass", false));
       connect(on, &QAction::triggered, this, [=, this] { focusInsert(id, fx); ctx->run("mixer.insert.bypass"); });
-      connect(o->addAction("Select its channel"), &QAction::triggered, this, [=, this] { ctx->select({q(id)}, {}); });
-      connect(o->addAction("Rename..."), &QAction::triggered, this, [=, this] {
-        bool ok; const QString n = QInputDialog::getText(this, "Rename instrument", "Name", QLineEdit::Normal, name, &ok).trimmed();
+      connect(o->addAction(QObject::tr("Select its channel")), &QAction::triggered, this, [=, this] { ctx->select({q(id)}, {}); });
+      connect(o->addAction(QObject::tr("Rename...")), &QAction::triggered, this, [=, this] {
+        bool ok; const QString n = QInputDialog::getText(this, QObject::tr("Rename instrument"), QObject::tr("Name"), QLineEdit::Normal, name, &ok).trimmed();
         if (ok && !n.isEmpty()) edit("Rename instrument", [&](json& j) { if (json* k = Doc::track(j, id)) for (auto& y : arr(obj(*k, "fx"), "slots")) if (js(y, "id") == fx) y["name"] = s(n); });
       });
-      connect(o->addAction("Remove"), &QAction::triggered, this, [=, this] { edit("Remove instrument", [&](json& j) { mix::removeInsert(j, id, fx); }); });
+      connect(o->addAction(QObject::tr("Remove")), &QAction::triggered, this, [=, this] { edit("Remove instrument", [&](json& j) { mix::removeInsert(j, id, fx); }); });
     }
   }
-  if (m->isEmpty()) m->addAction("No instruments in this session")->setEnabled(false);
+  if (m->isEmpty()) m->addAction(QObject::tr("No instruments in this session"))->setEnabled(false);
   m->addSeparator();
-  auto* rid = m->addAction(QString("Remove unused (%1)").arg(idle)); rid->setEnabled(idle > 0);
-  rid->setToolTip("Those whose track has no parts, takes no notes from another one and is neither armed nor monitored");
+  auto* rid = m->addAction(QObject::tr("Remove unused (%1)").arg(idle)); rid->setEnabled(idle > 0);
+  rid->setToolTip(QObject::tr("Those whose track has no parts, takes no notes from another one and is neither armed nor monitored"));
   connect(rid, &QAction::triggered, this, [this] { edit("Remove unused instruments", [](json& j) { mix::removeUnusedInstruments(j); }); });
   m->setToolTipsVisible(true);
   m->popup(at);
@@ -1467,15 +1463,15 @@ void Console::setMeter(Meter::Mode m, bool pre) {
   meterPre = pre;
   ctx->engine->command({{"op", "setMeterTap"}, {"preFader", pre}});
   if (auto* b = findChild<QToolButton*>("meterMode")) {
-    b->setText(QString(m == Meter::Peak ? "Peak" : m == Meter::Rms ? "RMS" : m == Meter::PeakRms ? "Pk/RMS" : "LUFS") + (pre ? " pre" : ""));
-    b->setToolTip(pre ? "Meters read before the fader" : "Meters read after the fader");
+    b->setText(tl(m == Meter::Peak ? "Peak" : m == Meter::Rms ? "RMS" : m == Meter::PeakRms ? "Pk/RMS" : "LUFS") + (pre ? QObject::tr(" pre") : QString()));
+    b->setToolTip(pre ? QObject::tr("Meters read before the fader") : QObject::tr("Meters read after the fader"));
   }
 }
 void Console::meterMenu(QPoint at, bool main) {
   auto* m = popup();
   m->setObjectName("meterMenu");
   for (auto [mode, name] : {std::pair{Meter::Peak, "Peak"}, {Meter::Rms, "RMS"}, {Meter::PeakRms, "Peak/RMS"}, {Meter::Lufs, "LUFS"}}) {
-    QAction* a = m->addAction(name);
+    QAction* a = m->addAction(tl(name));
     a->setCheckable(true); a->setChecked(meterMode == mode && !(main && kScale));
     connect(a, &QAction::triggered, this, [this, main, mode = mode] { if (main) setK(0); setMeter(mode, meterPre); });
   }
@@ -1486,12 +1482,12 @@ void Console::meterMenu(QPoint at, bool main) {
   }
   m->addSeparator();
   for (auto [s, name] : {std::pair{0, "No peak hold"}, {2, "Hold peaks for 2 seconds"}, {5, "Hold peaks for 5 seconds"}, {-1, "Hold peaks until clicked"}}) {
-    QAction* a = m->addAction(name);
+    QAction* a = m->addAction(tl(name));
     a->setCheckable(true); a->setChecked(peakHold() == s);
     connect(a, &QAction::triggered, this, [s = s] { setPeakHold(s); });
   }
   m->addSeparator();
-  QAction* a = m->addAction("Pre-fader metering");
+  QAction* a = m->addAction(QObject::tr("Pre-fader metering"));
   a->setCheckable(true); a->setChecked(meterPre);
   connect(a, &QAction::triggered, this, [this] { ctx->run("mixer.meter.pre"); });
   m->popup(at);
@@ -1597,7 +1593,7 @@ void Console::commands() {
   add("mixer.scene.menu", "Scenes...", "Shift+C", [this, cursor] { sceneMenu(cursor()); });
   add("mixer.scene.store", "Store scene", "Ctrl+M, S", [this] { edit("Store scene", [&](json& j) { mix::storeScene(j, "Scene " + std::to_string(ja(jo(j, "extra"), "mixerScenes").size() + 1)); }); });
   for (int i = 1; i <= 9; ++i)
-    add(qPrintable(QString("mixer.scene.recall.%1").arg(i)), QString("Recall scene %1").arg(i), qPrintable(QString("Ctrl+M, %1").arg(i)), [this, i] { const json& l = ja(jo(p(), "extra"), "mixerScenes"); if (i <= int(l.size())) { const std::string id = js(l[i - 1], "id"); recall(id); } });
+    add(qPrintable(QString("mixer.scene.recall.%1").arg(i)), QObject::tr("Recall scene %1").arg(i), qPrintable(QString("Ctrl+M, %1").arg(i)), [this, i] { const json& l = ja(jo(p(), "extra"), "mixerScenes"); if (i <= int(l.size())) { const std::string id = js(l[i - 1], "id"); recall(id); } });
 }
 }  // namespace
 

@@ -408,10 +408,10 @@ QString outputName(const json& p, const json& t) {
   const json& o = jo(t, "output");
   const std::string k = js(o, "kind", "PARENT");
   std::string target = k == "TRACK" ? js(o, "targetTrackId") : k == "PARENT" ? js(t, "parentId") : "";
-  if (k == "NONE") return "No output";
-  if (k == "HARDWARE") { const int n = jv(jo(o, "hw"), "start", 0); return QString("Out %1+%2").arg(n + 1).arg(n + 2); }
+  if (k == "NONE") return QObject::tr("No output");
+  if (k == "HARDWARE") { const int n = jv(jo(o, "hw"), "start", 0); return QObject::tr("Out %1+%2").arg(n + 1).arg(n + 2); }
   const json* d = Doc::track(p, target.empty() ? "master" : target);
-  return d ? jq(*d, "name", "Main") : QString("Main");
+  return d ? jq(*d, "name", "Main") : QObject::tr("Main");
 }
 
 // ---------------------------------------------------------------- channels

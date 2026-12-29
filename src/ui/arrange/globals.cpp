@@ -72,7 +72,7 @@ std::vector<GlobalLanes::Item> GlobalLanes::items(const QString& key) const {
 
 void GlobalLanes::paintEvent(QPaintEvent*) {
   QPainter g(this);
-  g.fillRect(rect(), panel);
+  if (!heads_) g.fillRect(rect(), panel);
   const TimeMap& m = s->tm();
   if (heads_) {
     static const QHash<QString, QString> names{{"markers", tr("Markers")}, {"arranger", tr("Arranger")}, {"chords", tr("Chords")}, {"key", tr("Key")}, {"tempo", tr("Tempo")}, {"signature", tr("Signature")}, {"lyrics", tr("Lyrics")}};
@@ -80,16 +80,15 @@ void GlobalLanes::paintEvent(QPaintEvent*) {
     g.drawText(QRect(8, 0, width() - 40, kRuler), Qt::AlignVCenter, s->ruler == ArrangeState::Seconds ? tr("Seconds") : s->ruler == ArrangeState::Frames ? tr("Time code, %1 fps").arg(s->fps) : s->ruler == ArrangeState::Samples ? tr("Samples") : tr("Bars"));
     for (const QString& k : keys()) {
       const int y = laneY(k);
-      g.setPen(line); g.drawLine(0, y, width(), y);
+      g.setPen(hair); g.drawLine(0, y, width(), y);
       g.setPen(text); g.drawText(QRect(8, y, width() - 40, laneH(k)), Qt::AlignVCenter, names[k]);
       g.setPen(dim); g.drawText(QRect(width() - 26, y, 18, laneH(k)), Qt::AlignCenter, "+");
     }
-    g.fillRect(width() - 1, 0, 1, height(), line);
     return;
   }
   const double qa = std::max(0.0, s->x0), qb = s->qAt(width());
   // ruler
-  g.fillRect(0, 0, width(), kRuler, QColor(0x25, 0x29, 0x27));
+  g.fillRect(0, 0, width(), kRuler, QColor(0x1b, 0x1d, 0x20));
   QFont small = font(); small.setPointSizeF(small.pointSizeF() * .85); g.setFont(small);
   if (s->ruler) {
     const bool secs = s->ruler == ArrangeState::Seconds;
@@ -133,12 +132,12 @@ void GlobalLanes::paintEvent(QPaintEvent*) {
     g.setBrush(Qt::NoBrush);
   };
   g.setRenderHint(QPainter::Antialiasing);
-  span("loop", play, 1, 7);
+  span("loop", accent, 1, 7);
   span("punch", rec, 11, 3);
   // lanes
   for (const QString& k : keys()) {
     const int y = laneY(k), h = laneH(k);
-    g.fillRect(0, y, width(), h, QColor(0x21, 0x25, 0x23));
+    g.fillRect(0, y, width(), h, QColor(0x17, 0x18, 0x1b));
     g.setPen(line); g.drawLine(0, y, width(), y);
     const auto it = items(k);
     if (k == "tempo") {
@@ -193,7 +192,7 @@ void GlobalLanes::paintEvent(QPaintEvent*) {
   g.setRenderHint(QPainter::Antialiasing);
   g.setPen(Qt::NoPen); g.setBrush(s->recording ? rec : accent);
   g.drawPolygon(QPolygonF{{px - 6, kRuler - 13.0}, {px + 6, kRuler - 13.0}, {px + 6, kRuler - 7.0}, {px, kRuler - 1.0}, {px - 6, kRuler - 7.0}});
-  g.setPen(QPen(s->recording ? rec : accent, 1)); g.drawLine(QPointF(px, kRuler - 2), QPointF(px, height()));
+  g.setPen(QPen(s->recording ? rec : text, 1)); g.drawLine(QPointF(px, kRuler - 2), QPointF(px, height()));
 }
 
 const GlobalLanes::Item* GlobalLanes::itemAt(const std::vector<Item>& l, const QString& key, double x) const {

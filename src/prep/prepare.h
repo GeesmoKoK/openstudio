@@ -30,6 +30,6 @@ struct Progress { std::function<void(double, const QString&)> tell; std::atomic<
 // What a voice says: `hear` of speech.h, or none
 using Listen = std::function<QString(std::vector<Phrase>&, const Audio&, double rate, QString* language, const std::function<void(double)>&, const std::atomic<bool>& stop)>;
 QStringList audioFiles(const QString& folder);
-std::shared_ptr<Prepared> prepare(const QStringList& files, const QString& title, const QString& mediaDir, int rate, const Listen& listen, Progress& progress);
+std::shared_ptr<Prepared> prepare(const QStringList& files, const QString& title, const QString& mediaDir, int rate, const Listen& listen, Progress& progress, bool apart = false);  // apart: the only file is a finished song, to be separated
 Song songOf(const Prepared& p, const Meter& meter, bool spanish);   // again after a correction: takes no time
 }  // namespace tram::prep

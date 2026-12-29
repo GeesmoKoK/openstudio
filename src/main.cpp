@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QDialog>
 #include <QCommandLineParser>
 #include <QElapsedTimer>
 #include <QSettings>
@@ -6,7 +7,9 @@
 #include <cstdio>
 #include <cstring>
 #include "ui/shell/icons.h"
+#include "ui/shell/language.h"
 #include "ui/shell/main_window.h"
+#include "ui/theme.h"
 
 int main(int argc, char** argv) {
 #if !defined(_WIN32) && !defined(__APPLE__)  // those two always have a display, and their packages carry only its own plug-in
@@ -18,6 +21,9 @@ int main(int argc, char** argv) {
   QApplication::setApplicationVersion(OPENSTUDIO_VERSION);
   QGuiApplication::setDesktopFileName("openstudio");
   QApplication::setStyle(QStyleFactory::create("Fusion"));
+  QPalette dark(tram::theme::panel);
+  dark.setColor(QPalette::Highlight, tram::theme::accent);
+  QApplication::setPalette(dark);  // windows of their own, such as a detached mixer
   app.setStyleSheet(tram::shell::styleSheet());
 
   QCommandLineParser cli;
@@ -30,6 +36,7 @@ int main(int argc, char** argv) {
   cli.addOptions({shot, size, run});
   cli.process(app);
   const bool headless = cli.isSet(shot);
+  tram::shell::useLanguage();
 
   tram::shell::MainWindow w({headless});
   bool ok = true;
@@ -46,6 +53,8 @@ int main(int argc, char** argv) {
   for (const QString& id : cli.value(run).split(',', Qt::SkipEmptyParts)) if (!w.context()->run(id.trimmed())) { std::fprintf(stderr, "unknown command: %s\n", qPrintable(id)); ok = false; }
   if (!cli.positionalArguments().isEmpty()) w.context()->run("view.zoomFit");
   settle(250);
-  if (!w.grab().save(cli.value(shot), "PNG")) { std::fprintf(stderr, "cannot write %s\n", qPrintable(cli.value(shot))); return 1; }
+  QWidget* shown = &w;  // or the dialog that a command opened over it
+  for (QWidget* t : QApplication::topLevelWidgets()) if (t->isVisible() && qobject_cast<QDialog*>(t)) shown = t;
+  if (!shown->grab().save(cli.value(shot), "PNG")) { std::fprintf(stderr, "cannot write %s\n", qPrintable(cli.value(shot))); return 1; }
   return ok ? 0 : 1;
 }

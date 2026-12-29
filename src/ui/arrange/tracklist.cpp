@@ -15,10 +15,12 @@
 namespace tram::arrange {
 using namespace theme;
 namespace {
+constexpr int kBlock = 22;  // the colour of the track, with its number
+int headX(const Row& r) { return kBlock + 7 + r.depth * 12; }
 QString targetName(const json& t, const std::string& g) {
   static const QHash<QString, QString> fixed{{"volume", "Volume"}, {"pan", "Pan"}, {"panR", "Pan right"}, {"width", "Width"}, {"trim", "Trim"}, {"mute", "Mute"}};
   const QString q = QString::fromStdString(g);
-  if (fixed.contains(q)) return fixed[q];
+  if (fixed.contains(q)) return tl(fixed[q]);
   const QStringList f = q.split(':');
   if (f.size() >= 3 && f[0] == "send") return QObject::tr("Send %1").arg(f[2]);
   if (f.size() >= 3 && f[0] == "fx")
@@ -59,7 +61,7 @@ QStringList TrackList::buttons(const json& t) const {
 }
 QRect TrackList::button(const Row& r, const QString& name) const {
   const json* t = Doc::track(s->p(), r.track);
-  const int left = 12 + r.depth * 12, y = r.y - s->y0;
+  const int left = headX(r), y = r.y - s->y0;
   if (name == "fold") return {left - 1, y + 5, 14, 14};
   const int i = t ? int(buttons(*t).indexOf(name)) : -1;
   if (i < 0) return {};
@@ -70,7 +72,7 @@ QRect TrackList::input(const Row& r) const {
   const json* t = r.kind == Row::Track && r.h >= 76 ? Doc::track(s->p(), r.track) : nullptr;
   const std::string k = t ? jx::s(*t, "kind", "AUDIO") : "";
   if ((k != "AUDIO" && k != "INSTRUMENT" && k != "MIDI") || jx::at(jx::at(*t, "extra"), "frozen").is_object()) return {};  // a frozen track plays a file, it takes no input
-  const int left = 14 + r.depth * 12;
+  const int left = headX(r) + 2;
   return {left, r.y - s->y0 + 58, std::min(110, std::max(40, width() - left - 70)), 15};
 }
 QRect TrackList::instrument(const Row& r) const {
@@ -80,7 +82,7 @@ QRect TrackList::instrument(const Row& r) const {
 }
 QRect TrackList::fader(const Row& r) const {
   if (r.kind != Row::Track || r.h < 62) return {};
-  const int left = 14 + r.depth * 12;
+  const int left = headX(r) + 2;
   const int w = width() - left - 74;
   return {left, r.y - s->y0 + 47, w >= 110 ? w - 42 : std::max(40, w), 10};
 }
@@ -93,7 +95,6 @@ QRect TrackList::pan(const Row& r) const {  // right of the level, where there i
 
 void TrackList::paintEvent(QPaintEvent* e) {
   QPainter g(this);
-  g.fillRect(e->rect(), bg);
   const json& p = s->p();
   const json& meters = jx::at(s->last, "meters");
   int number = 0;
@@ -111,9 +112,12 @@ void TrackList::paintEvent(QPaintEvent* e) {
     const json& t = *tp;
     const bool sel = s->ctx->tracks.contains(QString::fromStdString(r.track));
     const QColor k = jx::argb(t) ? QColor::fromRgb(jx::argb(t)) : meter;
-    const int left = 12 + r.depth * 12;
-    g.fillRect(rr, r.kind != Row::Track ? QColor(0x22, 0x25, 0x24) : sel ? raised : panel);
-    g.fillRect(QRect(left - 12, rr.top(), 5, r.h - 1), k);
+    const int left = headX(r);
+    if (r.kind != Row::Track) g.fillRect(rr, QColor(0, 0, 0, 46));
+    else if (sel) g.fillRect(rr, QColor(255, 255, 255, 24));
+    g.fillRect(QRect(0, rr.bottom() + 1, width(), 1), hair);
+    const QRect block(left - kBlock - 7, rr.top(), kBlock, r.h - 1);
+    g.fillRect(block, k);
     if (r.kind != Row::Track) {
       g.setFont(small);
       g.setPen(dim);
@@ -124,10 +128,10 @@ void TrackList::paintEvent(QPaintEvent* e) {
         g.drawText(rr.adjusted(left + 51, 0, -70, 0), Qt::AlignVCenter, jx::q(l, "name"));
         const QRect alone(left + 27, rr.center().y() - 8, 18, 16);
         const bool solo_ = jx::b(l, "solo");
-        g.setPen(Qt::NoPen); g.setBrush(solo_ ? solo : raised); g.drawRoundedRect(alone, radius, radius); g.setBrush(Qt::NoBrush);
+        g.setPen(Qt::NoPen); g.setBrush(solo_ ? solo : control); g.drawRoundedRect(alone, radius, radius); g.setBrush(Qt::NoBrush);
         g.setPen(solo_ ? line : dim); g.drawText(alone, Qt::AlignCenter, "S");
         const QRect b(left + 6, rr.center().y() - 8, 18, 16);
-        g.setPen(Qt::NoPen); g.setBrush(on ? play : raised); g.drawRoundedRect(b, radius, radius); g.setBrush(Qt::NoBrush);
+        g.setPen(Qt::NoPen); g.setBrush(on ? play : control); g.drawRoundedRect(b, radius, radius); g.setBrush(Qt::NoBrush);
         g.setPen(on ? line : dim); g.drawText(b, Qt::AlignCenter, "o");
         g.setPen(dim); g.drawText(rr.adjusted(0, 0, -12, 0), Qt::AlignVCenter | Qt::AlignRight, tr("use all"));
       } else if (const json& a = jx::arr(t, "automation"); r.index < int(a.size())) {
@@ -156,13 +160,8 @@ void TrackList::paintEvent(QPaintEvent* e) {
       else g.drawPolygon(QPolygonF{{c.x() - 5, c.y() - 3}, {c.x() + 5, c.y() - 3}, {c.x(), c.y() + 4}});
       g.setBrush(Qt::NoBrush);
       tx += 16;
-    } else {
-      g.setFont(small); g.setPen(dim);
-      const QString n = QString::number(nums[r.track]);
-      g.drawText(QRect(tx, rr.top() + 3, 24, 18), Qt::AlignVCenter, n);
-      tx += g.fontMetrics().horizontalAdvance(n) + 6;
-      g.setFont(font());
     }
+    { QFont b = small; b.setBold(true); g.setFont(b); g.setPen(k.lightness() > 100 ? line : text); g.drawText(block, Qt::AlignCenter, QString::number(nums[r.track])); g.setFont(font()); }
     const QStringList bs = buttons(t);
     const int nameW = (compact ? button(r, bs.first()).left() - 4 : width() - 14) - tx;
     QFont nf = font(); nf.setBold(sel); g.setFont(nf);
@@ -188,27 +187,27 @@ void TrackList::paintEvent(QPaintEvent* e) {
       else if (b == "auto") { for (const json& l : jx::arr(t, "automation")) on |= jx::b(l, "visible"); c = accent; glyph = "A"; }
       else { on = jx::b(jx::at(t, "extra"), "layersOpen"); c = meter; glyph = "L"; }
       g.setPen(Qt::NoPen);
-      g.setBrush(on ? c : bg);
+      g.setBrush(on ? c : control);
       g.drawRoundedRect(q, radius, radius);
       g.setBrush(Qt::NoBrush);
-      g.setPen(on ? line : dim);
+      g.setPen(on ? line : text);
       if (!glyph.isEmpty()) g.drawText(q, Qt::AlignCenter, glyph);
-      else if (b == "arm") { g.setPen(Qt::NoPen); g.setBrush(on ? text : rec.darker(130)); g.drawEllipse(QRectF(q).center() + QPointF(.5, .5), 4, 4); g.setBrush(Qt::NoBrush); }
-      else { const QPointF o = QRectF(q).center(); g.setPen(QPen(on ? line : dim, 1.3)); g.drawArc(QRectF(o.x() - 6, o.y() - 5, 12, 12), 0, 180 * 16); g.drawLine(QPointF(o.x() - 6, o.y() + 1), QPointF(o.x() - 6, o.y() + 4)); g.drawLine(QPointF(o.x() + 6, o.y() + 1), QPointF(o.x() + 6, o.y() + 4)); }
+      else if (b == "arm") { g.setPen(Qt::NoPen); g.setBrush(on ? text : rec); g.drawEllipse(QRectF(q).center() + QPointF(.5, .5), 4, 4); g.setBrush(Qt::NoBrush); }
+      else { const QPointF o = QRectF(q).center(); g.setPen(QPen(on ? line : text, 1.3)); g.drawArc(QRectF(o.x() - 6, o.y() - 5, 12, 12), 0, 180 * 16); g.drawLine(QPointF(o.x() - 6, o.y() + 1), QPointF(o.x() - 6, o.y() + 4)); g.drawLine(QPointF(o.x() + 6, o.y() + 1), QPointF(o.x() + 6, o.y() + 4)); }
     }
     if (const QRect f = fader(r); !f.isEmpty()) {
       const double vol = jx::d(t, "volume", 1), n = std::cbrt(std::clamp(vol / 2, 0.0, 1.0));
       const double y = f.center().y() + .5;
-      g.setPen(QPen(line, 3)); g.drawLine(QPointF(f.left(), y), QPointF(f.right(), y));
-      g.setPen(QPen(k, 3)); g.drawLine(QPointF(f.left(), y), QPointF(f.left() + n * f.width(), y));
-      g.setPen(Qt::NoPen); g.setBrush(text); g.drawRect(QRectF(f.left() + n * f.width() - 2, f.top(), 4, f.height())); g.setBrush(Qt::NoBrush);
+      g.setPen(QPen(well, 4, Qt::SolidLine, Qt::RoundCap)); g.drawLine(QPointF(f.left(), y), QPointF(f.right(), y));
+      g.setPen(QPen(k, 4, Qt::SolidLine, Qt::RoundCap)); g.drawLine(QPointF(f.left(), y), QPointF(f.left() + n * f.width(), y));
+      g.setPen(Qt::NoPen); g.setBrush(text); g.drawEllipse(QPointF(f.left() + n * f.width(), y), 5, 5); g.setBrush(Qt::NoBrush);
       g.setPen(dim);
       const QRect at = pan(r);
       if (!at.isEmpty()) {
         const double v = std::clamp(jx::d(t, "pan"), -1.0, 1.0), mid = at.center().x() + .5, x = mid + v * (at.width() / 2 - 2);
-        g.setPen(QPen(line, 3)); g.drawLine(QPointF(at.left(), y), QPointF(at.right(), y));
-        g.setPen(QPen(k, 3)); g.drawLine(QPointF(mid, y), QPointF(x, y));
-        g.setPen(Qt::NoPen); g.setBrush(text); g.drawRect(QRectF(x - 1.5, at.top(), 3, at.height())); g.setBrush(Qt::NoBrush);
+        g.setPen(QPen(well, 4, Qt::SolidLine, Qt::RoundCap)); g.drawLine(QPointF(at.left(), y), QPointF(at.right(), y));
+        g.setPen(QPen(k, 4, Qt::SolidLine, Qt::RoundCap)); g.drawLine(QPointF(mid, y), QPointF(x, y));
+        g.setPen(Qt::NoPen); g.setBrush(text); g.drawEllipse(QPointF(x, y), 4, 4); g.setBrush(Qt::NoBrush);
         g.setPen(dim);
       }
       g.drawText(QRect((at.isEmpty() ? f : at).right() + 6, f.top() - 4, 56, 18), Qt::AlignVCenter, vol <= 1e-5 ? QStringLiteral("-inf") : QString::number(20 * std::log10(vol), 'f', 1) + " dB");
@@ -216,24 +215,24 @@ void TrackList::paintEvent(QPaintEvent* e) {
     if (r.h >= 76) {
       QString info;
       if (kind == "INSTRUMENT") { info = tr("No instrument"); const std::string own = mix::instrumentOf(t); for (const json& f : jx::arr(jx::at(t, "fx"), "slots")) if (jx::s(f, "id") == own) { info = jx::q(f, "name"); if (info.isEmpty()) info = jx::q(f, "pluginId"); } }
-      else if (kind != "AUDIO") info = QString::fromStdString(kind).toLower();
-      const QString mode = jx::q(t, "automationMode", "READ").toLower();
+      else if (kind != "AUDIO") info = kind == "FOLDER" || kind == "BUS" ? tl(kind == "BUS" ? "Bus" : "Folder").toLower() : QString::fromStdString(kind).toLower();
+      const QString code = jx::q(t, "automationMode", "READ"), mode = tl(code.left(1) + code.mid(1).toLower()).toLower();
       int x = left + 2;
       if (const QRect in = input(r); !in.isEmpty()) {
         const QString code = ops::inputCode(t);
         QString now = tr("No input");
         if (code != "NONE") { now = code; for (const auto& [n, c] : s->inputChoices(kind, r.track)) if (c == code) now = n; }
         if (const int ch = jx::i(jx::at(t, "input"), "midiChannel")) now += tr(", ch %1").arg(ch);
-        g.setPen(Qt::NoPen); g.setBrush(bg); g.drawRoundedRect(in, radius, radius);
+        g.setPen(Qt::NoPen); g.setBrush(well); g.drawRoundedRect(in, radius, radius);
         g.setBrush(dim); const QPointF c(in.right() - 7, in.center().y() + .5); g.drawPolygon(QPolygonF{{c.x() - 3, c.y() - 1.5}, {c.x() + 3, c.y() - 1.5}, {c.x(), c.y() + 2.5}}); g.setBrush(Qt::NoBrush);
         g.setPen(code == "NONE" ? dim : text);
         g.drawText(in.adjusted(5, 0, -14, 0), Qt::AlignVCenter, g.fontMetrics().elidedText(now, Qt::ElideRight, in.width() - 19));
         x = in.right() + 7;
       }
       if (const QRect i = instrument(r); !i.isEmpty()) {
-        g.setPen(Qt::NoPen); g.setBrush(bg); g.drawRoundedRect(i, radius, radius);
+        g.setPen(Qt::NoPen); g.setBrush(well); g.drawRoundedRect(i, radius, radius);
         g.setBrush(dim); const QPointF c(i.right() - 7, i.center().y() + .5); g.drawPolygon(QPolygonF{{c.x() - 3, c.y() - 1.5}, {c.x() + 3, c.y() - 1.5}, {c.x(), c.y() + 2.5}}); g.setBrush(Qt::NoBrush);
-        g.setPen(text); g.drawText(i.adjusted(5, 0, -14, 0), Qt::AlignVCenter, g.fontMetrics().elidedText(mode == "read" ? info : info + "   " + mode, Qt::ElideRight, i.width() - 19));
+        g.setPen(text); g.drawText(i.adjusted(5, 0, -14, 0), Qt::AlignVCenter, g.fontMetrics().elidedText(code == "READ" ? info : info + "   " + mode, Qt::ElideRight, i.width() - 19));
       } else {
       g.setPen(dim);
       g.drawText(QRect(x, rr.top() + 58, width() - x - 14, 15), Qt::AlignVCenter, g.fontMetrics().elidedText(info.isEmpty() ? mode : info + "   " + mode, Qt::ElideRight, width() - x - 14));
@@ -242,7 +241,7 @@ void TrackList::paintEvent(QPaintEvent* e) {
     // meter
     const json& pk = jx::arr(jx::at(meters, r.track.c_str()), "peak");
     const QRect mr(width() - 9, rr.top() + 2, 6, r.h - 5);
-    g.fillRect(mr, line);
+    g.fillRect(mr, well);
     for (size_t c = 0; c < std::min<size_t>(2, pk.size()); ++c) {
       const double lv = pk[c].is_number() ? pk[c].get<double>() : 0, n = lv > 0 ? std::clamp(1 + 20 * std::log10(lv) / 60, 0.0, 1.0) : 0;
       const int h = int(n * mr.height());
@@ -252,7 +251,6 @@ void TrackList::paintEvent(QPaintEvent* e) {
     g.setFont(font());
   }
   if (dropY_ >= 0) { g.setPen(QPen(accent, 2)); if (dropParent_.empty()) g.drawLine(0, dropY_, width(), dropY_); else g.drawLine(24, dropY_, width(), dropY_); }
-  g.fillRect(width() - 1, 0, 1, height(), line);
 }
 
 void TrackList::mousePressEvent(QMouseEvent* e) {
@@ -270,8 +268,8 @@ void TrackList::mousePressEvent(QMouseEvent* e) {
   const json* t = Doc::track(s->p(), r.track);
   if (!t) return;
   if (r.kind == Row::Layer) {
-    if (pos.x() < 12 + r.depth * 12 + 26) c->doc->edit(tr("Audition layer"), [&](json& p) { json& l = Doc::track(p, r.track)->at("lanes")[r.index]; l["muted"] = !jx::b(l, "muted"); });
-    else if (pos.x() < 12 + r.depth * 12 + 47) c->doc->edit(tr("Solo layer"), [&](json& p) { ops::soloLayer(*Doc::track(p, r.track), r.index); });
+    if (pos.x() < headX(r) + 26) c->doc->edit(tr("Audition layer"), [&](json& p) { json& l = Doc::track(p, r.track)->at("lanes")[r.index]; l["muted"] = !jx::b(l, "muted"); });
+    else if (pos.x() < headX(r) + 47) c->doc->edit(tr("Solo layer"), [&](json& p) { ops::soloLayer(*Doc::track(p, r.track), r.index); });
     else if (pos.x() > width() - 64) { const double end = projectEnd(s->p(), s->tm()) + 1; c->doc->edit(tr("Comp"), [&](json& p) { ops::useLayer(*Doc::track(p, r.track), r.index, end, s->tm()); }); }
     else c->select({id}, c->clips);
     return;

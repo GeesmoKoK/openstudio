@@ -143,7 +143,7 @@ Score engrave(const json& p, const json& m, double origin, double start, double 
 namespace {
 class ScoreView : public View {
  public:
-  ScoreView(Session* s, QWidget* p) : View(s, p) { setObjectName("scoreView"); setMinimumSize(300, 160); setAccessibleName("Score editor"); }
+  ScoreView(Session* s, QWidget* p) : View(s, p) { setObjectName("scoreView"); setMinimumSize(300, 160); setAccessibleName(QObject::tr("Score editor")); }
   void opened() override { scroll_ = 0; update(); }
   void zoom(double f) override { sp_ = std::clamp(sp_ * f, 5.0, 16.0); update(); }
   QPointF pointAt(double qn, int pitch) const override { for (const auto& h : heads_) if (h.pitch == pitch && std::fabs(h.qn - qn) < 1e-3) return h.r.center(); return {}; }
@@ -206,7 +206,7 @@ class ScoreView : public View {
     g.fillRect(rect(), QColor(0xe9, 0xe1, 0xd0));
     heads_.clear(); slots_.clear();
     const json *m = s_->source(), *c = s_->clipJson();
-    if (!m || !c) { g.setPen(ink()); g.drawText(rect(), Qt::AlignCenter, "Open an event with notes to see its score"); return; }
+    if (!m || !c) { g.setPen(ink()); g.drawText(rect(), Qt::AlignCenter, QObject::tr("Open an event with notes to see its score")); return; }
     total_ = draw(g, width(), 5 * sp_ - scroll_, {}) + scroll_;
   }
   // Draws the part in lines as wide as `wide`, the first staff at y; `place` may move a line, given its place and height, to another page.
@@ -288,7 +288,7 @@ class ScoreView : public View {
     return y;
   }
   QString savePdf(const QString& file) override {
-    if (!s_->source() || !s_->clipJson()) return "Open an event with notes first";
+    if (!s_->source() || !s_->clipJson()) return QObject::tr("Open an event with notes first");
     QByteArray bytes;
     QBuffer out(&bytes);
     out.open(QIODevice::WriteOnly);
@@ -300,7 +300,7 @@ class ScoreView : public View {
     pdf.setTitle(name);
     pdf.setCreator("OpenStudio");
     QPainter g;
-    if (!g.begin(&pdf)) return "The page could not be drawn";
+    if (!g.begin(&pdf)) return QObject::tr("The page could not be drawn");
     g.setRenderHint(QPainter::Antialiasing);
     const double was = std::exchange(sp_, 10.0), w = pdf.width(), h = pdf.height();
     print_ = true;

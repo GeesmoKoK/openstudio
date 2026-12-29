@@ -1,4 +1,5 @@
 // Start page, options, key commands, macros, undo history and export.
+#include "language.h"
 #include "ui/mixer/plugin_editor.h"
 #include "ui/midi_links.h"
 #include <cmath>
@@ -41,7 +42,7 @@
 #include "live/server.h"
 #include "prep/speech.h"
 #include "song_prep.h"
-#include "speech_download.h"
+#include "model_download.h"
 #include "session.h"
 #if __has_include("audio/plugin_scanner.h")
 #include "audio/plugin_scanner.h"
@@ -482,7 +483,7 @@ QDialog* createHistory(ArrangeState* s, QWidget* parent) {
     const QSignalBlocker b(l);
     l->clear();
     l->addItem(QObject::tr("Session opened"));
-    l->addItems(*known);
+    for (const QString& n : *known) l->addItem(tl(n));
     for (int i = int(u.size()) + 1; i < l->count(); ++i) l->item(i)->setForeground(QColor(0x7a, 0x78, 0x6c));
     l->setCurrentRow(int(u.size()));
     l->scrollToItem(l->currentItem());
@@ -577,11 +578,19 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
 
   auto* g = page(QObject::tr("General"));
   combo(g, QObject::tr("When the program opens"), "start", {{QObject::tr("Show the start page"), "page"}, {QObject::tr("Open the last session"), "last"}, {QObject::tr("Start with an empty session"), "none"}}, st.value("startPage", true).toBool() ? "page" : "none")->setObjectName("start");
+  QList<std::pair<QString, QVariant>> spoken{{QObject::tr("As the system"), ""}};
+  for (const QString& c : languages()) { QString n = c == "en" ? QStringLiteral("English") : QLocale(c).nativeLanguageName(); if (!n.isEmpty()) n[0] = n[0].toUpper(); spoken.push_back({n, c}); }
+  combo(g, QObject::tr("Language (after a restart)"), "view/language", spoken, "");
   spin(g, QObject::tr("Autosave every"), "autosave", 0, 3600, 60, QObject::tr(" s   (0 = never)"));
   auto* n = new QLabel(QObject::tr("Autosave keeps a separate recovery copy. It never writes to your session file."));
   n->setObjectName("dim");
   n->setWordWrap(true);
   g->addRow(QString(), n);
+  check(g, QObject::tr("Liquid glass panels"), "view/glass", true);
+  auto* glass = new QLabel(QObject::tr("The colours of the song show through the panels. Without it the panels are plain, which is easier on a slow computer."));
+  glass->setObjectName("dim");
+  glass->setWordWrap(true);
+  g->addRow(QString(), glass);
 
   auto* e = page(QObject::tr("Editing"));
   check(e, QObject::tr("Follow the playhead"), "edit/follow", true);
@@ -613,30 +622,13 @@ QDialog* createOptions(ArrangeState* s, QWidget* parent) {
   pin->setPlaceholderText(QObject::tr("None: anyone on the network can control it"));
   li->addRow(QObject::tr("Web page: PIN to control"), pin);
   save->push_back([pin](QSettings&) { live::Server::setPin(pin->text().trimmed()); });
-  auto* about = new QLabel(QObject::tr("When a song is prepared, the names of its sections can be taken from what the guide track says. This is done on this computer and needs a file of %1 MB, downloaded once from huggingface.co.").arg(prep::speechModel().size / 1000000));
+  auto* about = new QLabel(QObject::tr("To prepare songs, this computer can do some things by itself with files that are downloaded once. Nothing of your songs is sent anywhere."));
   about->setObjectName("dim");
   about->setWordWrap(true);
-  li->addRow(QObject::tr("Guide tracks"), about);
-  auto* get = new QPushButton;
-  get->setObjectName("speech");
-  get->setAutoDefault(false);
-  auto* how = new QLabel;
-  how->setObjectName("speechState");
-  how->setWordWrap(true);
-  auto* gh = new QHBoxLayout;
-  gh->addWidget(get);
-  gh->addWidget(how, 1);
-  li->addRow(QString(), gh);
-  auto* fetch = &SpeechDownload::instance();
-  auto state = [=] {
-    const bool there = QFileInfo::exists(prep::speechFile());
-    get->setEnabled(prep::speechBuilt() || there);
-    get->setText(fetch->busy() ? QObject::tr("Stop") : there ? QObject::tr("Remove") : QObject::tr("Download"));
-    how->setText(fetch->busy() ? QObject::tr("%1 %").arg(int(fetch->done * 100)) : !prep::speechBuilt() ? QObject::tr("Not possible with this processor, or not in this build") : there ? QObject::tr("Ready") : fetch->error);
-  };
-  state();
-  QObject::connect(fetch, &SpeechDownload::changed, d, state);
-  QObject::connect(get, &QPushButton::clicked, d, [=] { if (fetch->busy()) fetch->cancel(); else if (QFileInfo::exists(prep::speechFile())) fetch->remove(); else fetch->start(); });
+  li->addRow(about);
+  li->addRow(QObject::tr("Finished songs"), modelRow(prep::stemModel(), QObject::tr("Separate a finished song into drums, bass, voice and the rest"), "stems", false));
+  li->addRow(QObject::tr("Tempo"), modelRow(prep::beatModel(), QObject::tr("Follow the beat of songs without a click track, also when the tempo changes"), "beats", false));
+  li->addRow(QObject::tr("Guide tracks"), modelRow(prep::speechModel(), QObject::tr("Name the sections from what the guide track says"), "speech", false));
 
   auto* lw = new QWidget;
   auto* lv = new QVBoxLayout(lw);
@@ -748,7 +740,7 @@ QDialog* createExport(ArrangeState* s, QWidget* parent, const QString& suggested
   auto* bare = new QCheckBox(QObject::tr("Without the effects on Main")); bare->setObjectName("bypassMain"); bare->setToolTip(QObject::tr("For a limiter or compressor that is only there to listen with")); f->addRow(QString(), bare);
   auto* norm = new QCheckBox(QObject::tr("Match loudness")); f->addRow(QString(), norm);
   auto* lufs = new QDoubleSpinBox; lufs->setRange(-40, -5); lufs->setValue(-14); lufs->setSuffix(" LUFS"); f->addRow(QObject::tr("Target"), lufs);
-  auto* peak = new QDoubleSpinBox; peak->setRange(-12, 0); peak->setValue(-1); peak->setSuffix(" dB"); f->addRow(QObject::tr("Peak ceiling"), peak);
+  auto* peak = new QDoubleSpinBox; peak->setRange(-12, 0); peak->setValue(-1); peak->setSuffix(QObject::tr(" dB")); f->addRow(QObject::tr("Peak ceiling"), peak);
   for (QWidget* w : {static_cast<QWidget*>(lufs), static_cast<QWidget*>(peak)}) { w->setEnabled(false); QObject::connect(norm, &QCheckBox::toggled, w, &QWidget::setEnabled); }
   auto* back = new QCheckBox(QObject::tr("Bring the mix into the session, on a muted track"));
   back->setObjectName("importMix");
@@ -1100,7 +1092,7 @@ QDialog* createMetronome(ArrangeState* s, QWidget* parent) {
   auto follow = [=](QObject* o, std::function<void(const json&)> f) { QObject::connect(s->ctx->doc, &Doc::changed, o, [=] { const QSignalBlocker b(o); f(jx::at(s->p(), "transport")); }); };
   auto level = [&](const QString& n, const char* key, double def) {
     auto* b = new QDoubleSpinBox;
-    b->setObjectName(key); b->setRange(-60, 6); b->setDecimals(1); b->setSuffix(" dB"); b->setKeyboardTracking(false);
+    b->setObjectName(key); b->setRange(-60, 6); b->setDecimals(1); b->setSuffix(QObject::tr(" dB")); b->setKeyboardTracking(false);
     auto show = [=](const json& t) { const double x = 20 * std::log10(std::max(1e-3, jx::d(t, key, def))); if (std::abs(x - b->value()) > .05) b->setValue(x); };
     show(now);
     follow(b, show);

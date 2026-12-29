@@ -4,6 +4,7 @@
 #include <QString>
 
 namespace tram::shell {
-QIcon icon(const QString& name);
+enum Lit { Solid, Tint, Always };  // checked: dark on orange, orange on a tint of it, or dark at all times
+QIcon icon(const QString& name, Lit how = Solid);
 QString styleSheet();
 }  // namespace tram::shell

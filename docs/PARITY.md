@@ -102,6 +102,6 @@ written as the events in them. File tempo and tempo mode are kept in an entry of
 Reading: fades are linear, event normalisation and pitch-editor data stay in the file but are not applied.
 
 ## Out of scope
-Vendor cloud services and licensed third-party technology: stem separation, Melodyne/ARA vocal tools, Dolby Atmos
+Vendor cloud services and licensed third-party technology: Melodyne/ARA vocal tools, Dolby Atmos
 renderer, the vendor's store, content and hardware remote apps. The reference's own effects, instruments, presets, sounds
 and artwork are not reproduced: OpenStudio has its own.

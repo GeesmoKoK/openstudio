@@ -14,12 +14,12 @@ class SongPrep : public QDialog {
  public:
   explicit SongPrep(QWidget* parent);
   ~SongPrep() override;
-  void start(const QStringList& files, const QString& title);
+  void start(const QStringList& files, const QString& title, bool apart = false);  // apart: the only file is a finished song
+  void take(const QStringList& paths);          // folders or files, as they are dropped
   QString save(QString* error);            // the session file; empty when it could not be written
   static QString fileName(QString title);  // what a file system takes
   static QString library();                // folder of the songs
   std::function<void(const QString&)> open;     // the session, in the program
-  std::function<void()> options;               // where the speech reading is downloaded
   std::shared_ptr<prep::Prepared> result;      // null until read
   prep::Song song() const;                     // as the tables stand
  signals:
@@ -29,7 +29,6 @@ class SongPrep : public QDialog {
   void dropEvent(QDropEvent* e) override;
  private:
   struct Work { prep::Progress progress; std::atomic<double> at = 0; std::atomic<bool> over = false; QMutex mx; QString text; std::shared_ptr<prep::Prepared> out; std::unique_ptr<QTemporaryDir> dir; };
-  void take(const QStringList& paths);
   void poll();
   void show(const QStringList& problems);
   void again();                               // after another meter: bars and sections anew
@@ -40,16 +39,17 @@ class SongPrep : public QDialog {
   void finish(bool open);
   std::shared_ptr<Work> work_;
   prep::Song song_;
+  QStringList waiting_;                        // a finished song, until the download is there
   QTimer timer_;
   bool filling_ = false;
   QStackedWidget* pages_;
-  QLabel *status_, *speech_, *tempo_, *note_;
+  QLabel *status_, *problems_, *tempo_, *note_;
   QProgressBar* bar_;
   QLineEdit* title_;
   QComboBox *meter_, *names_;
   QSpinBox* first_;
   QTableWidget *sections_, *tracks_;
-  QCheckBox* click_;
+  QCheckBox *click_, *apart_;
   QPushButton *save_, *openIt_;
 };
 }  // namespace tram::shell

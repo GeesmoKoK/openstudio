@@ -30,8 +30,8 @@ class Panel : public QWidget {
  public:
   Panel(AppContext* c, QWidget* parent) : QWidget(parent), ctx_(c), s_(c), keys_(c, {"editor.", "note.", "audio."}) {
     setObjectName("editorPanel");
-    setAttribute(Qt::WA_StyledBackground);
-    setStyleSheet(ui::styleSheet() + QString("#editorPanel{background:%1}").arg(theme::panel.name()));
+    setStyleSheet(ui::styleSheet());
+    QPalette own = palette(); own.setColor(QPalette::Window, theme::panel); setPalette(own);  // shown when it has a window of its own
     commands();
     auto* v = new QVBoxLayout(this); v->setContentsMargins(0, 0, 0, 0); v->setSpacing(0);
     auto* bar = new QHBoxLayout; bar->setContentsMargins(theme::pad, 3, theme::pad, 3); bar->setSpacing(3);
@@ -44,18 +44,18 @@ class Panel : public QWidget {
       tools_.push_back(cmdButton(c, t.id, int(t.i), t.text, this, true));
     for (auto* w : tools_) bar->addWidget(w);
     bar->addSpacing(14);
-    bar->addWidget(new QLabel("Scale", this));
-    root_ = new QComboBox(this); root_->setObjectName("scaleRoot"); root_->setAccessibleName("Scale root");
+    bar->addWidget(new QLabel(QObject::tr("Scale"), this));
+    root_ = new QComboBox(this); root_->setObjectName("scaleRoot"); root_->setAccessibleName(QObject::tr("Scale root"));
     for (const char* n : {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}) root_->addItem(n);
-    scale_ = new QComboBox(this); scale_->setObjectName("scaleName"); scale_->setAccessibleName("Scale");
-    scale_->addItem("off"); for (const auto& x : scales()) scale_->addItem(x.name);
+    scale_ = new QComboBox(this); scale_->setObjectName("scaleName"); scale_->setAccessibleName(QObject::tr("Scale"));
+    scale_->addItem(QObject::tr("off")); for (const auto& x : scales()) scale_->addItem(tl(x.name));
     bar->addWidget(root_); bar->addWidget(scale_);
     for (auto* b : {root_, scale_}) connect(b, &QComboBox::activated, this, [this] { setScale(); });
     stepBtn_ = cmdButton(c, "editor.step", int(Ico::Step), "Step", this, true); bar->addWidget(stepBtn_);
     stepBar_ = new QWidget(this); stepBar_->setObjectName("stepBar");
     auto* sb = new QHBoxLayout(stepBar_); sb->setContentsMargins(0, 0, 0, 0); sb->setSpacing(3);
-    stepLen_ = new QComboBox(stepBar_); stepLen_->setObjectName("stepLength"); stepLen_->setAccessibleName("Step length"); stepLen_->setToolTip("Length of a step");
-    for (const auto& [n, qn] : {std::pair{"Grid", 0.0}, {"1/1", 4.0}, {"1/2", 2.0}, {"1/4", 1.0}, {"1/8", .5}, {"1/8T", 1 / 3.0}, {"1/16", .25}, {"1/16T", 1 / 6.0}, {"1/32", .125}}) stepLen_->addItem(n, qn);
+    stepLen_ = new QComboBox(stepBar_); stepLen_->setObjectName("stepLength"); stepLen_->setAccessibleName(QObject::tr("Step length")); stepLen_->setToolTip(QObject::tr("Length of a step"));
+    for (const auto& [n, qn] : {std::pair{"Grid", 0.0}, {"1/1", 4.0}, {"1/2", 2.0}, {"1/4", 1.0}, {"1/8", .5}, {"1/8T", 1 / 3.0}, {"1/16", .25}, {"1/16T", 1 / 6.0}, {"1/32", .125}}) stepLen_->addItem(tl(n), qn);
     connect(stepLen_, &QComboBox::activated, this, [this] { s_.noteLen = stepLen_->currentData().toDouble(); refresh(); });
     sb->addWidget(stepLen_);
     sb->addWidget(cmdButton(c, "editor.step.back", int(Ico::Undo), "Back", this));
@@ -198,7 +198,7 @@ class Panel : public QWidget {
     settle_.setSingleShot(true); settle_.setInterval(500);
     connect(&settle_, &QTimer::timeout, this, [this] { ctx_->doc->endMerge("note.field."); });
     which_ = new QLabel(noteBar_); which_->setMinimumWidth(78); h->addWidget(which_);
-    auto add = [&](QWidget* w, const char* id, const char* text, int width) { w->setObjectName(id); w->setAccessibleName(QString("Note ") + QString(text).toLower()); w->setFixedWidth(width); w->setFocusPolicy(Qt::ClickFocus); h->addWidget(new QLabel(text, noteBar_)); h->addWidget(w); };
+    auto add = [&](QWidget* w, const char* id, const char* text, int width) { w->setObjectName(id); w->setAccessibleName(tl(text)); w->setFixedWidth(width); w->setFocusPolicy(Qt::ClickFocus); h->addWidget(new QLabel(tl(text), noteBar_)); h->addWidget(w); };
     auto place = [&](QLineEdit*& e, const char* id, const char* text, bool end) {
       e = new QLineEdit(noteBar_); add(e, id, text, 88);
       connect(e, &QLineEdit::editingFinished, this, [this, e, end] {
@@ -214,7 +214,7 @@ class Panel : public QWidget {
     };
     place(start_, "noteStart", "Start", false);
     place(end_, "noteEnd", "End", true);
-    length_ = new QDoubleSpinBox(noteBar_); length_->setRange(0, 1024); length_->setDecimals(3); length_->setSingleStep(.25); length_->setSuffix(" beats"); length_->setKeyboardTracking(false); add(length_, "noteLength", "Length", 104);
+    length_ = new QDoubleSpinBox(noteBar_); length_->setRange(0, 1024); length_->setDecimals(3); length_->setSingleStep(.25); length_->setSuffix(QObject::tr(" beats")); length_->setKeyboardTracking(false); add(length_, "noteLength", "Length", 104);
     connect(length_, &QDoubleSpinBox::valueChanged, this, [this](double d) {
       if (!picked().n) { s_.noteLen = d; refresh(); return; }
       if (d > 0) editPicked("Note length", [&](json& n) { n["lengthQn"] = d; }); else refresh();
@@ -239,7 +239,7 @@ class Panel : public QWidget {
     connect(pitch_, &QSpinBox::valueChanged, this, [this](int v) { const Picked k = picked(); if (k.n) editPicked("Note pitch", [&](json& n) { n["pitch"] = std::clamp(jv(n, "pitch", 60) + v - k.pitch, 0, 127); }); });
     velocity_ = new QSpinBox(noteBar_); velocity_->setRange(1, 127); velocity_->setKeyboardTracking(false); add(velocity_, "noteVelocity", "Velocity", 58);
     connect(velocity_, &QSpinBox::valueChanged, this, [this](int v) { if (picked().n) editPicked("Note velocity", [&](json& n) { n["velocity"] = v; }); else s_.velocity = v; });
-    mute_ = new QCheckBox("Muted", noteBar_); mute_->setObjectName("noteMuted"); mute_->setFocusPolicy(Qt::TabFocus); h->addWidget(mute_);
+    mute_ = new QCheckBox(QObject::tr("Muted"), noteBar_); mute_->setObjectName("noteMuted"); mute_->setFocusPolicy(Qt::TabFocus); h->addWidget(mute_);
     connect(mute_, &QCheckBox::toggled, this, [this](bool on) { editPicked("Mute notes", [&](json& n) { n["muted"] = on; }); ctx_->doc->endMerge(); });
     h->addStretch(1);
     return noteBar_;
@@ -247,13 +247,13 @@ class Panel : public QWidget {
   void showPicked() {
     noteBar_->setVisible(s_.source() && stack_->currentIndex() != Audio);
     const Picked k = picked();
-    which_->setText(k.n == 0 ? "New notes" : k.n == 1 ? "1 note" : QString("%1 notes").arg(k.n));
+    which_->setText(k.n == 0 ? QObject::tr("New notes") : k.n == 1 ? QObject::tr("1 note") : QObject::tr("%1 notes").arg(k.n));
     for (QWidget* w : std::initializer_list<QWidget*>{start_, end_, pitch_, mute_}) w->setEnabled(k.n > 0);
     const TimeMap t(s_.p());
     if (!start_->hasFocus() || !start_->isModified()) start_->setText(k.n ? t.bars(s_.origin() + k.start) : QString());
     if (!end_->hasFocus() || !end_->isModified()) end_->setText(k.n ? t.bars(s_.origin() + k.end) : QString());
     const QSignalBlocker b1(length_), b2(pitch_), b3(velocity_), b4(mute_);
-    length_->setSpecialValueText(k.n ? QString() : QString("Grid"));
+    length_->setSpecialValueText(k.n ? QString() : QObject::tr("Grid"));
     length_->setValue(k.n ? k.len : s_.noteLen);
     pitch_->setValue(k.pitch);
     velocity_->setValue(k.n ? k.vel : s_.velocity);
@@ -294,7 +294,7 @@ class Panel : public QWidget {
     auto add = [this](const char* id, const QString& title, const char* key, std::function<void()> fn) { reg(ctx_, this, id, QString(id).startsWith("note.") ? "Note" : "Editor", title, key, !QString(id).startsWith("note.") ? std::move(fn) : [this, id, fn = std::move(fn)] {
       if (isVisible()) { fn(); return; }
       for (const char* k : {"copy", "cut", "paste"}) if (id == QString("note.") + k) { ctx_->run(QString("edit.") + k); return; }
-      emit ctx_->message("Open the note editor first");  // the notes would change out of sight
+      emit ctx_->message(QObject::tr("Open the note editor first"));  // the notes would change out of sight
     }); };
     auto notes = [this, add](const char* id, const QString& title, const char* key, std::function<void(json&)> fn) { add(id, title, key, [this, title, fn] { s_.edit(title, fn); }); };
     struct V { const char *id, *t; }; int i = 0;
@@ -306,11 +306,11 @@ class Panel : public QWidget {
     add("editor.zoom.out", "Zoom out", "Ctrl+-", [this] { view()->zoom(.8); });
     add("editor.score.pdf", "Save the score as PDF...", "", [this] {
       const json* c = s_.clipJson();
-      if (!c || !s_.source()) { emit ctx_->message("Open an event with notes first"); return; }
-      auto* d = new QFileDialog(this, "Save the score as PDF", QDir::homePath(), "PDF (*.pdf)");
+      if (!c || !s_.source()) { emit ctx_->message(QObject::tr("Open an event with notes first")); return; }
+      auto* d = new QFileDialog(this, QObject::tr("Save the score as PDF"), QDir::homePath(), "PDF (*.pdf)");
       d->setAttribute(Qt::WA_DeleteOnClose); d->setAcceptMode(QFileDialog::AcceptSave); d->setDefaultSuffix("pdf");
       d->selectFile(jq(*c, "name", "Score").replace('/', '-') + ".pdf");
-      connect(d, &QFileDialog::fileSelected, this, [this](const QString& f) { const QString e = views_[Staff]->savePdf(f); emit ctx_->message(e.isEmpty() ? "Saved " + QFileInfo(f).fileName() : "The score could not be saved: " + e); });
+      connect(d, &QFileDialog::fileSelected, this, [this](const QString& f) { const QString e = views_[Staff]->savePdf(f); emit ctx_->message(e.isEmpty() ? QObject::tr("Saved %1").arg(QFileInfo(f).fileName()) : QObject::tr("The score could not be saved: ") + e); });
       d->open();
     });
     add("editor.fold", "Show used rows only", "", [this] { s_.fold = !s_.fold; refresh(); });

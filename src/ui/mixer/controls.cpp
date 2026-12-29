@@ -51,17 +51,19 @@ QString noteName(int p) {
   return QString(n[((p % 12) + 12) % 12]) + QString::number(int(std::floor(p / 12.0)) - 1);
 }
 QString styleSheet() {
-  auto h = [](const QColor& c) { return c.name(); };
+  auto h = [](const QColor& c) { return c.alpha() == 255 ? c.name() : QString("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alpha()); };
   return QString(
-             "QWidget{color:%1;font-size:11px} QScrollArea,QAbstractScrollArea{background:%2;border:0}"
-             "QPushButton,QToolButton,QComboBox,QLineEdit,QSpinBox,QDoubleSpinBox{background:%3;border:1px solid %4;border-radius:3px;padding:2px 6px;min-height:16px}"
-             "QPushButton:hover,QToolButton:hover,QComboBox:hover{border-color:%5} QPushButton:checked,QToolButton:checked{background:%5;color:%4}"
+             "QWidget{color:%1;font-size:11px} QScrollArea,QAbstractScrollArea,QScrollArea > QWidget > QWidget{background:transparent;border:0}"
+             "QPushButton,QToolButton,QComboBox,QLineEdit,QSpinBox,QDoubleSpinBox{background:%3;border:1px solid transparent;border-radius:5px;padding:2px 6px;min-height:16px}"
+             "QComboBox,QLineEdit,QSpinBox,QDoubleSpinBox{background:%2} QPushButton:focus,QToolButton:focus,QComboBox:focus,QLineEdit:focus{border-color:%5}"
+             "QToolButton{padding:2px 4px} QPushButton:hover,QToolButton:hover{background:%8} QPushButton:checked,QToolButton:checked{background:%9;color:%10}"
              "QPushButton:disabled,QToolButton:disabled,QComboBox:disabled{color:%6}"
-             "QComboBox::drop-down{border:0;width:12px} QComboBox QAbstractItemView,QListWidget,QMenu{background:%7;color:%1;border:1px solid %4;selection-background-color:%5;selection-color:%4}"
-             "QMenu::item{padding:4px 22px 4px 14px} QMenu::item:selected{background:%5;color:%4} QMenu::item:disabled{color:%6} QMenu::separator{height:1px;background:%4;margin:3px}"
-             "QScrollBar{background:%2;border:0} QScrollBar:horizontal{height:9px} QScrollBar:vertical{width:9px} QScrollBar::handle{background:%3;border-radius:4px;min-width:24px;min-height:24px}"
-             "QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0} QLabel{background:transparent} QToolTip{background:%7;color:%1;border:1px solid %4}")
-      .arg(h(theme::text), h(theme::bg), h(theme::raised), h(theme::line), h(theme::accent), h(theme::dim), h(theme::panel));
+             "QComboBox::drop-down{border:0;width:12px} QComboBox QAbstractItemView,QListWidget,QMenu{background:%7;color:%1;border:1px solid %11;selection-background-color:%5;selection-color:%4}"
+             "QMenu::item{padding:4px 22px 4px 14px} QMenu::item:selected{background:%5;color:%4} QMenu::item:disabled{color:%6} QMenu::separator{height:1px;background:%11;margin:3px}"
+             "QScrollBar{background:transparent;border:0} QScrollBar:horizontal{height:9px} QScrollBar:vertical{width:9px} QScrollBar::handle{background:%3;border-radius:4px;min-width:24px;min-height:24px}"
+             "QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0} QLabel{background:transparent} QToolTip{background:%7;color:%1;border:1px solid %11}")
+      .arg(h(theme::text), h(theme::well), h(theme::control), h(theme::line), h(theme::accent), h(theme::dim), h(theme::panel), h(theme::hover), h(theme::tint))
+      .arg(h(theme::lit), h(theme::raised));
 }
 
 // ---------------------------------------------------------------- icons (unit square, stroked or filled)
@@ -119,7 +121,7 @@ QIcon icon(Ico i, const QColor& c) {
   QIcon ic;
   auto pm = [&](QColor col) { QPixmap p(32, 32); p.fill(Qt::transparent); QPainter g(&p); drawIcon(g, QRectF(2, 2, 28, 28), i, col); return p; };
   ic.addPixmap(pm(c), QIcon::Normal, QIcon::Off);
-  ic.addPixmap(pm(theme::line), QIcon::Normal, QIcon::On);
+  ic.addPixmap(pm(theme::lit), QIcon::Normal, QIcon::On);
   ic.addPixmap(pm(theme::dim), QIcon::Disabled, QIcon::Off);
   return ic;
 }
@@ -181,7 +183,7 @@ QWidget* cmdButton(AppContext* ctx, const char* id, int ico, const QString& text
   const QString cid = id;
   b->setObjectName(cid);
   if (ico >= 0) b->setIcon(icon(Ico(ico)));
-  b->setText(text);
+  b->setText(tl(text));
   b->setToolButtonStyle(ico < 0 ? Qt::ToolButtonTextOnly : text.isEmpty() ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
   b->setCheckable(checkable);
   b->setFocusPolicy(Qt::TabFocus);
@@ -210,8 +212,8 @@ void Toggle::paintEvent(QPaintEvent*) {
   g.setRenderHint(QPainter::Antialiasing);
   const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
   const bool on = isChecked();
-  g.setPen(QPen(hasFocus() || underMouse() ? theme::dim : theme::line, 1));
-  g.setBrush(on ? on_ : theme::raised);
+  g.setPen(hasFocus() ? QPen(theme::text, 1) : QPen(Qt::NoPen));
+  g.setBrush(on ? on_ : underMouse() ? theme::hover : theme::control);
   g.drawRoundedRect(r, theme::radius, theme::radius);
   const QColor ink = on ? theme::line : isEnabled() ? theme::text : theme::dim;
   if (ico_ >= 0) drawIcon(g, r.adjusted(3, 3, -3, -3), Ico(ico_), ink);
@@ -256,10 +258,10 @@ void Knob::paintEvent(QPaintEvent*) {
   const double dia = lab ? std::min(30, width() - 4) : std::min(width(), height()) - 4;
   const QRectF r((width() - dia) / 2, lab ? 15 : (height() - dia) / 2, dia, dia);
   const double n = norm(v_), a0 = 225, sweep = 270;
-  g.setPen(QPen(theme::line, 3.2, Qt::SolidLine, Qt::FlatCap));
+  g.setPen(QPen(theme::hover, 3.2, Qt::SolidLine, Qt::RoundCap));
   g.drawArc(r, int((a0 - sweep) * 16), int(sweep * 16));
   const double z = bipolar_ ? norm(std::clamp(0.0, lo_, hi_)) : 0;
-  g.setPen(QPen(isEnabled() ? col_ : theme::dim, 3.2, Qt::SolidLine, Qt::FlatCap));
+  g.setPen(QPen(isEnabled() ? col_ : theme::dim, 3.2, Qt::SolidLine, Qt::RoundCap));
   g.drawArc(r, int((a0 - sweep * z) * 16), int(-sweep * (n - z) * 16));
   const double an = (a0 - sweep * n) * M_PI / 180;
   const QPointF dir(std::cos(an), -std::sin(an)), c = r.center();
@@ -273,7 +275,7 @@ void Knob::paintEvent(QPaintEvent*) {
 }
 
 // ---------------------------------------------------------------- Fader
-Fader::Fader(QWidget* p) : QWidget(p) { setFocusPolicy(Qt::TabFocus); setMinimumHeight(90); setAccessibleName("Level"); }
+Fader::Fader(QWidget* p) : QWidget(p) { setFocusPolicy(Qt::TabFocus); setMinimumHeight(90); setAccessibleName(QObject::tr("Level")); }
 double Fader::yOf(double db) const { return 9 + (1 - faderPos(db)) * (height() - 18); }
 void Fader::push(double db) { const double g = toGain(std::min(db, kTopDb)); if (g == g_) return; g_ = g; update(); if (changed) changed(g); }
 void Fader::mousePressEvent(QMouseEvent* e) {
@@ -307,24 +309,20 @@ void Fader::paintEvent(QPaintEvent*) {
   QFont f = font(); f.setPixelSize(8); g.setFont(f);
   for (int db : {10, 5, 0, -5, -10, -20, -30, -40, -60}) {
     const double y = yOf(db);
-    g.setPen(QPen(db ? theme::grid : theme::dim, 1));
+    g.setPen(QPen(db ? theme::hover : theme::dim, 1));
     g.drawLine(QPointF(cx - 9, y), QPointF(cx - 4, y));
     g.drawLine(QPointF(cx + 4, y), QPointF(cx + 9, y));
   }
   g.setPen(Qt::NoPen);
-  g.setBrush(theme::line);
+  g.setBrush(theme::well);
   g.drawRoundedRect(QRectF(cx - 2, 6, 4, height() - 12), 2, 2);
   const double y = yOf(toDb(g_));
-  g.setBrush(theme::accent.darker(130));
+  g.setBrush(theme::accent);
   if (g_ > 0) g.drawRoundedRect(QRectF(cx - 1.5, y, 3, height() - 6 - y), 1.5, 1.5);
-  // cap: a flat hexagonal pebble with one terracotta line
-  const double w = std::min(13.0, cx - 1), h = 7.5;
-  QPolygonF cap({{cx - w, y}, {cx - w + 4, y - h}, {cx + w - 4, y - h}, {cx + w, y}, {cx + w - 4, y + h}, {cx - w + 4, y + h}});
-  g.setPen(QPen(hasFocus() ? theme::solo : theme::line, 1));
-  g.setBrush(drag_ ? theme::text : theme::text.darker(125));
-  g.drawPolygon(cap);
-  g.setPen(QPen(theme::accent, 2));
-  g.drawLine(QPointF(cx - w + 4, y), QPointF(cx + w - 4, y));
+  const double w = std::min(12.0, cx - 1), h = 6.5;
+  g.setPen(hasFocus() ? QPen(theme::accent, 1.5) : QPen(Qt::NoPen));
+  g.setBrush(drag_ ? theme::text : theme::text.darker(108));
+  g.drawRoundedRect(QRectF(cx - w, y - h, 2 * w, 2 * h), 4, 4);
 }
 
 // ---------------------------------------------------------------- Meter
@@ -337,7 +335,7 @@ void Meter::setK(int k) {
   setToolTip(k ? tr("K-%1: 0 is at -%1 dBFS. Bar: average. Line: peak").arg(k) : QString());
   update();
 }
-Meter::Meter(QWidget* p) : QWidget(p) { setAccessibleName("Meter"); }
+Meter::Meter(QWidget* p) : QWidget(p) { setAccessibleName(QObject::tr("Meter")); }
 void Meter::feed(const json& m) {
   const char* key = mode_ == Rms || mode_ == PeakRms || k_ ? "rms" : "peak";
   const json& v = ja(m, key);
@@ -368,10 +366,10 @@ void Meter::paintEvent(QPaintEvent*) {
   const double top = 9, hgt = height() - 18, w = (width() - 2.0) / nch_;
   auto y = [&](double db) { return top + (1 - faderPos(db)) * hgt; };
   const double warm = k_ ? -k_ : -9, hot = k_ ? 4 - k_ : 0;
-  g.fillRect(QRectF(0, 0, width(), 5), clip_ ? theme::rec : theme::line);
+  g.fillRect(QRectF(0, 0, width(), 5), clip_ ? theme::rec : theme::well);
   for (int c = 0; c < nch_; ++c) {
     const QRectF col(1 + c * w, top, w - 1, hgt);
-    g.fillRect(col, theme::line);
+    g.fillRect(col, theme::well);
     const bool both = mode_ == PeakRms && !k_;
     for (int back = both; back >= 0; --back) if (const double db = std::min(back ? pk_[c] : lvl_[c], kTopDb); db > kFloorDb) {
       g.setOpacity(back ? .45 : 1);

@@ -12,6 +12,9 @@
 | [JSON for Modern C++](https://github.com/nlohmann/json) 3.11.3 | MIT (`third_party/json/LICENSE.MIT`) | Sessions |
 | [dr_libs](https://github.com/mackron/dr_libs), [stb_vorbis](https://github.com/nothings/stb) | Public domain or MIT-0 / MIT | Reading WAV, FLAC, MP3 and Ogg Vorbis (`engine/core/third_party`) |
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 1.9.6, with ggml | MIT, Copyright (c) 2023-2026 The ggml authors | Reading guide tracks; fetched while building. The [Whisper](https://github.com/openai/whisper) *small* model (MIT, Copyright (c) 2022 OpenAI) is downloaded only on request |
+| [HTDemucs](https://github.com/facebookresearch/demucs) | MIT, Copyright (c) Meta Platforms, Inc. and affiliates | Separating finished songs. The code here is our own; the [weights](https://huggingface.co/cstr/htdemucs-GGUF) are downloaded only on request |
+| [Beat This!](https://github.com/CPJKU/beat_this) | MIT, Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria | Following the beat. The code here is our own; the [weights](https://huggingface.co/cstr/beat-this-GGUF) are downloaded only on request |
+| [CrispASR](https://github.com/CrispStrobe/CrispASR) | MIT | Read to learn how both networks are computed with ggml; the two files of weights come from its author |
 | [zlib](https://zlib.net) | zlib | Compressed session files |
 | [OpenSSL](https://www.openssl.org), libxcb, libxkbcommon | Apache-2.0, MIT | Libraries that Qt needs (Linux packages) |
 | `ccprobe.song` ([studio-one-mcp](https://github.com/NeanderthalMan/studio-one-mcp)), `canon.dawproject` ([dawproject](https://github.com/bkbkb-net/dawproject)) | MIT; Apache-2.0 or MIT | Test files (`tests/data/SOURCES.md`) |

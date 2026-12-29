@@ -84,7 +84,7 @@ void Canvas::paintEvent(QPaintEvent* e) {
     const QRect rr(0, r.y - s->y0, width(), r.h);
     if (!rr.intersects(ex)) continue;
     const bool sel = c->tracks.contains(QString::fromStdString(r.track));
-    QColor k = r.kind == Row::Track ? (stripe % 2 ? QColor(0x24, 0x28, 0x26) : QColor(0x22, 0x25, 0x24)) : QColor(0x1c, 0x1f, 0x1e);
+    QColor k = r.kind == Row::Track ? (stripe % 2 ? QColor(0x18, 0x19, 0x1c) : QColor(0x15, 0x16, 0x18)) : QColor(0x10, 0x11, 0x13);
     if (sel) k = mix(k, panel, .7);
     g.fillRect(rr & ex, k);
     g.fillRect(QRect(0, rr.bottom(), width(), 1) & ex, line);
@@ -98,17 +98,17 @@ void Canvas::paintEvent(QPaintEvent* e) {
       const double q0 = m.barQn(b), beat = m.sig(q0).beatLen(), q1 = m.barQn(b + 1);
       if (step == 1) {
         const double sub = c->gridQn > 0 && c->gridQn < beat ? c->gridQn : beat;
-        if (sub * s->pxQn >= 9) { g.setPen(QColor(0x2a, 0x2e, 0x2c)); for (double q = q0 + sub; q < q1 - 1e-6; q += sub) g.drawLine(QPointF(s->x(q), ex.top()), QPointF(s->x(q), ex.bottom())); }
+        if (sub * s->pxQn >= 9) { g.setPen(QColor(0x1e, 0x20, 0x23)); for (double q = q0 + sub; q < q1 - 1e-6; q += sub) g.drawLine(QPointF(s->x(q), ex.top()), QPointF(s->x(q), ex.bottom())); }
         if (beat * s->pxQn >= 7) { g.setPen(grid); for (double q = q0 + beat; q < q1 - 1e-6; q += beat) g.drawLine(QPointF(s->x(q), ex.top()), QPointF(s->x(q), ex.bottom())); }
       }
-      g.setPen(QColor(0x45, 0x4b, 0x47));
+      g.setPen(QColor(0x33, 0x36, 0x3b));
       g.drawLine(QPointF(s->x(q0), ex.top()), QPointF(s->x(q0), ex.bottom()));
     }
   }
   if (const json& l = jx::at(p, "loop"); l.is_object() && jx::b(l, "enabled", true)) {
     const bool q = jx::s(l, "timeBase", "TIME") == "BEATS";
     const double a = s->x(q ? jx::d(l, "start") : m.qn(jx::d(l, "start"))), b = s->x(q ? jx::d(l, "end") : m.qn(jx::d(l, "end")));
-    QColor k = play; k.setAlpha(14);
+    QColor k = accent; k.setAlpha(14);
     g.fillRect(QRectF(a, 0, b - a, height()), k);
   }
   g.setRenderHint(QPainter::Antialiasing);
@@ -187,7 +187,7 @@ void Canvas::paintEvent(QPaintEvent* e) {
   g.setRenderHint(QPainter::Antialiasing, false);
   g.setPen(QPen(dim, 1, Qt::DotLine));
   g.drawLine(int(s->x(c->cursorQn)), ex.top(), int(s->x(c->cursorQn)), ex.bottom());
-  g.setPen(QPen(s->recording ? rec : accent, 1));
+  g.setPen(QPen(s->recording ? rec : text, 1));
   g.drawLine(int(s->x(s->posQn)), ex.top(), int(s->x(s->posQn)), ex.bottom());
   if (v->rows.empty()) {
     g.setPen(dim);
@@ -211,14 +211,9 @@ void Canvas::drawClip(QPainter& g, const json& t, const json& k, const QRectF& r
   if (muted) base = QColor::fromHsv(base.hue(), base.saturation() / 5, base.value() * 2 / 3);
   const QColor body = mix(base, bg, sel ? .38 : layer ? .72 : .58), ink = mix(base, text, .45);
   const double w = r.width();
-  QPainterPath shape;  // one cut corner: our event outline
-  const double cut = std::min(7.0, w / 3);
-  shape.moveTo(r.left(), r.top());
-  shape.lineTo(r.right() - cut, r.top());
-  shape.lineTo(r.right(), r.top() + cut);
-  shape.lineTo(r.right(), r.bottom());
-  shape.lineTo(r.left(), r.bottom());
-  shape.closeSubpath();
+  QPainterPath shape;
+  const double round = std::min(4.0, w / 3);
+  shape.addRoundedRect(r, round, round);
   g.fillPath(shape, body);
   const bool head = r.height() > 34;
   const QRectF in = head ? r.adjusted(0, kHead, 0, -1) : r.adjusted(0, 1, 0, -1);

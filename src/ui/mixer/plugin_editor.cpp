@@ -196,7 +196,7 @@ class Graph : public QWidget {
     setMouseTracking(true);
     connect(c->doc, &Doc::changed, this, [this] { update(); });
     if (const json* x = slot()) pid_ = js(*x, "pluginId");
-    setAccessibleName(pid_ == "sonora.eq8" ? "Equalizer curve" : pid_ == "sonora.reverb" ? "Reverb decay" : "Level curve");
+    setAccessibleName(pid_ == "sonora.eq8" ? QObject::tr("Equalizer curve") : pid_ == "sonora.reverb" ? QObject::tr("Reverb decay") : QObject::tr("Level curve"));
   }
   std::function<void(int)> bandPicked;
 
@@ -271,7 +271,7 @@ class Graph : public QWidget {
       const double tap[6] = {.0113, .0173, .0237, .0307, .0391, .0457}, lv[6] = {.8, .7, .6, .5, .45, .4};
       for (int i = 0; i < 6; ++i) { const double y = Y(std::clamp(er + toDb(lv[i]), -66.0, 0.0)); g.drawLine(QPointF(X(pre + tap[i] * sz), height()), QPointF(X(pre + tap[i] * sz), y)); }
       g.setPen(QPen(theme::text, 1)); g.drawLine(QPointF(X(pre), 0), QPointF(X(pre), height()));
-      if (!small()) { g.setPen(theme::text); g.drawText(QRectF(0, 4, width() - 6, 14), Qt::AlignRight, QString("RT60 %1 s   low %2 s   predelay %3 ms").arg(named(*x, "sonora.reverb", "Decay"), 0, 'f', 2).arg(named(*x, "sonora.reverb", "Decay") * named(*x, "sonora.reverb", "Bass Decay x"), 0, 'f', 2).arg(pre * 1000, 0, 'f', 0)); }
+      if (!small()) { g.setPen(theme::text); g.drawText(QRectF(0, 4, width() - 6, 14), Qt::AlignRight, tr("RT60 %1 s   low %2 s   predelay %3 ms").arg(named(*x, "sonora.reverb", "Decay"), 0, 'f', 2).arg(named(*x, "sonora.reverb", "Decay") * named(*x, "sonora.reverb", "Bass Decay x"), 0, 'f', 2).arg(pre * 1000, 0, 'f', 0)); }
     } else {
       for (int d = -50; d < 0; d += 10) { g.setPen(theme::grid); g.drawLine(QPointF(xd(d), 0), QPointF(xd(d), height())); g.drawLine(QPointF(0, yd(d)), QPointF(width(), yd(d))); if (!small()) { g.setPen(theme::dim); g.drawText(QPointF(xd(d) + 2, height() - 3), QString::number(d)); } }
       g.setPen(QPen(theme::dim, 1, Qt::DashLine)); g.drawLine(QPointF(0, height()), QPointF(width(), 0));
@@ -397,12 +397,12 @@ class PluginEditor : public QWidget {
   void bypass() { edit("Bypass insert", [](json& x) { x["bypass"] = !jv(x, "bypass", false); }); }
   void resetAll() { edit("Reset parameters", [&](json& x) { json m = json::object(); for (const Param& p : pluginParams(pid_)) m[std::to_string(p.id)] = p.def; x["params"] = m; x.erase("presetName"); }); }
   void copy() { if (slot()) copySettings(*slot()); }
-  void paste() { if (canPasteSettings(pid_)) edit("Paste settings", [](json& x) { pasteSettings(x); }); else emit ctx_->message("Copy the settings of another insert of this plug-in first"); }
-  void setDefault(bool on) { if (QString e; slot() && !setDefaultPreset(pid_, on ? *slot() : json(), &e)) QMessageBox::warning(this, "Presets", "The settings could not be stored: " + e); }
+  void paste() { if (canPasteSettings(pid_)) edit("Paste settings", [](json& x) { pasteSettings(x); }); else emit ctx_->message(QObject::tr("Copy the settings of another insert of this plug-in first")); }
+  void setDefault(bool on) { if (QString e; slot() && !setDefaultPreset(pid_, on ? *slot() : json(), &e)) QMessageBox::warning(this, QObject::tr("Presets"), "The settings could not be stored: " + e); }
   void stepPreset(int d) { if (preset_->count() < 2) return; const int i = std::clamp(preset_->currentIndex() + d, 1, preset_->count() - 1); preset_->setCurrentIndex(i); loadPreset(i); }
   void savePreset() {
     auto* d = new QInputDialog(this);
-    d->setAttribute(Qt::WA_DeleteOnClose); d->setWindowTitle("Save preset"); d->setLabelText("Preset name"); d->setTextValue(slot() ? jq(*slot(), "presetName") : "");
+    d->setAttribute(Qt::WA_DeleteOnClose); d->setWindowTitle(QObject::tr("Save preset")); d->setLabelText(QObject::tr("Preset name")); d->setTextValue(slot() ? jq(*slot(), "presetName") : "");
     connect(d, &QInputDialog::textValueSelected, this, [this](const QString& n) { if (!n.trimmed().isEmpty()) savePresetAs(n.trimmed()); });
     d->open();
   }
@@ -411,7 +411,7 @@ class PluginEditor : public QWidget {
   bool storeLibrary(const json& l) {
     QString e;
     if (storePresetLibrary(pid_, l, &e)) return true;
-    QMessageBox::warning(this, "Presets", "The preset could not be stored: " + e);
+    QMessageBox::warning(this, QObject::tr("Presets"), "The preset could not be stored: " + e);
     return false;
   }
   json allPresets() const {  // library first; a session preset only when its name is free
@@ -423,7 +423,7 @@ class PluginEditor : public QWidget {
     const QString name = preset_->currentText();
     json l = library();
     const auto at = std::find_if(l.begin(), l.end(), [&](const json& o) { return jq(o, "name") == name; });
-    if (at == l.end() || QMessageBox::question(this, "Delete preset", "Delete the preset \"" + name + "\"? This cannot be undone.") != QMessageBox::Yes) return;
+    if (at == l.end() || QMessageBox::question(this, QObject::tr("Delete preset"), "Delete the preset \"" + name + "\"? This cannot be undone.") != QMessageBox::Yes) return;
     l.erase(at);
     if (storeLibrary(l)) fillPresets();
   }
@@ -433,7 +433,7 @@ class PluginEditor : public QWidget {
     const json m = fullParams(*x);
     json l = library();
     if (std::any_of(l.begin(), l.end(), [&](const json& o) { return jq(o, "name") == name; }) &&
-        QMessageBox::question(this, "Save preset", "There is already a preset called \"" + name + "\". Replace it in every session?") != QMessageBox::Yes) return;
+        QMessageBox::question(this, QObject::tr("Save preset"), "There is already a preset called \"" + name + "\". Replace it in every session?") != QMessageBox::Yes) return;
     l.erase(std::remove_if(l.begin(), l.end(), [&](const json& o) { return jq(o, "name") == name; }), l.end());
     l.push_back({{"name", s(name)}, {"params", m}});
     if (!storeLibrary(l)) return;
@@ -476,7 +476,7 @@ class PluginEditor : public QWidget {
     });
   }
   void fillPresets() {
-    QStringList want{"No preset"};
+    QStringList want{QObject::tr("No preset")};
     std::vector<int> data{-2};
     for (int i = 0; i < int(factory().size()); ++i) if (factory()[i].pid == pid_) { want << factory()[i].name; data.push_back(i); }
     for (const json all = allPresets(); const auto& o : all) { want << jq(o, "name"); data.push_back(-1); }
@@ -493,7 +493,7 @@ class PluginEditor : public QWidget {
   void build() {
     const json* x = slot();
     auto* v = new QVBoxLayout(this); v->setContentsMargins(8, 8, 8, 8); v->setSpacing(8);
-    if (!x) { v->addWidget(new QLabel("This insert no longer exists.")); return; }
+    if (!x) { v->addWidget(new QLabel(QObject::tr("This insert no longer exists."))); return; }
     pid_ = js(*x, "pluginId");
     auto* chain = new QHBoxLayout; chain->setSpacing(2);  // the inserts of the channel, when there are more
     v->addLayout(chain);
@@ -513,16 +513,16 @@ class PluginEditor : public QWidget {
       chain->addStretch();
     });
     auto* bar = new QHBoxLayout; bar->setSpacing(4);
-    power_ = new Toggle("", theme::play, this); power_->setIconKind(Ico::Power); power_->setObjectName("power"); power_->setAccessibleName("Active"); power_->setFixedSize(26, 22);
+    power_ = new Toggle("", theme::play, this); power_->setIconKind(Ico::Power); power_->setObjectName("power"); power_->setAccessibleName(QObject::tr("Active")); power_->setFixedSize(26, 22);
     connect(power_, &QAbstractButton::clicked, this, [this] { bypass(); });
     title_ = new QLabel; title_->setTextFormat(Qt::PlainText); title_->setStyleSheet("font-weight:bold;font-size:13px");
-    preset_ = new QComboBox; preset_->setObjectName("preset"); preset_->setMinimumWidth(140); preset_->setAccessibleName("Preset");
+    preset_ = new QComboBox; preset_->setObjectName("preset"); preset_->setMinimumWidth(140); preset_->setAccessibleName(QObject::tr("Preset"));
     connect(preset_, &QComboBox::activated, this, [this](int i) { loadPreset(i); });
     bar->addWidget(power_); bar->addWidget(title_); bar->addSpacing(8); bar->addWidget(preset_);
     auto btn = [&](const char* id, int ico, const QString& t) { auto* b = cmdButton(ctx_, id, ico, t, this); bar->addWidget(b); connect(static_cast<QToolButton*>(b), &QToolButton::pressed, this, [this] { activeEditor() = this; }); return static_cast<QToolButton*>(b); };
     btn("plugin.preset.save", int(Ico::Plus), "");
     btn("plugin.preset.delete", int(Ico::Trash), "");
-    auto* more = new QToolButton(this); more->setText("..."); more->setObjectName("more"); more->setAccessibleName("Settings menu"); more->setToolTip("Copy, paste, default"); more->setPopupMode(QToolButton::InstantPopup);
+    auto* more = new QToolButton(this); more->setText("..."); more->setObjectName("more"); more->setAccessibleName(QObject::tr("Settings menu")); more->setToolTip(QObject::tr("Copy, paste, default")); more->setPopupMode(QToolButton::InstantPopup);
     auto* mm = new QMenu(more); more->setMenu(mm); bar->addWidget(more);
     connect(mm, &QMenu::aboutToShow, this, [this, mm] {
       mm->clear();
@@ -536,30 +536,30 @@ class PluginEditor : public QWidget {
     bar->addSpacing(8);
     ab_ = btn("plugin.ab.flip", -1, "A"); btn("plugin.ab.copy", -1, "Copy across"); btn("plugin.reset", -1, "Reset");
     bar->addStretch();
-    side_ = new QComboBox; side_->setObjectName("sidechain"); side_->setAccessibleName("Sidechain source"); side_->setMinimumWidth(110);
+    side_ = new QComboBox; side_->setObjectName("sidechain"); side_->setAccessibleName(QObject::tr("Sidechain source")); side_->setMinimumWidth(110);
     connect(side_, &QComboBox::activated, this, [this](int i) {
       const std::string src = s(side_->itemData(i).toString());
       ctx_->doc->edit("Sidechain source", [&](json& j) { if (!mix::setSidechain(j, track_, fx_, src)) return; json* y = mix::slot(*Doc::track(j, track_), fx_); if (const Param* p = paramBy(pid_, "External SC")) setFxParam(*y, *p, !src.empty()); });
       sync();
     });
     bar->addWidget(side_);
-    auto* wet = new Knob(0, 1, 1, this); wet->setObjectName("wet"); wet->setToolTip("Dry / wet"); wet->setAccessibleName("Dry / wet"); wet->setFixedSize(26, 26);
+    auto* wet = new Knob(0, 1, 1, this); wet->setObjectName("wet"); wet->setToolTip(QObject::tr("Dry / wet")); wet->setAccessibleName(QObject::tr("Dry / wet")); wet->setFixedSize(26, 26);
     wet->changed = [this](double w) { edit("Dry / wet", [&](json& y) { y["wet"] = w; }, "fx.wet." + q(fx_)); };
     wet->done = [this] { ctx_->doc->endMerge(); };
     sync_.push_back([wet](const json& y) { wet->setValue(jv(y, "wet", 1.0)); });
-    bar->addWidget(new QLabel("Mix")); bar->addWidget(wet);
+    bar->addWidget(new QLabel(QObject::tr("Mix"))); bar->addWidget(wet);
     v->addLayout(bar);
 
     if (pid_ == "sonora.sampler" || pid_ == "sonora.drums") {
       setAcceptDrops(true);
       auto* h = new QHBoxLayout; h->setSpacing(6);
       sound_ = new QLabel; sound_->setTextFormat(Qt::PlainText); sound_->setObjectName("sound"); h->addWidget(sound_, 1);
-      auto* load = new QToolButton(this); load->setText("Load sound..."); load->setObjectName("loadSound"); h->addWidget(load);
+      auto* load = new QToolButton(this); load->setText(QObject::tr("Load sound...")); load->setObjectName("loadSound"); h->addWidget(load);
       connect(load, &QToolButton::clicked, this, [this] {
-        const QString f = QFileDialog::getOpenFileName(this, "Load sound", QSettings().value("browserDir").toString(), QString("Sounds (%1)").arg(sounds().join(' ')));
+        const QString f = QFileDialog::getOpenFileName(this, QObject::tr("Load sound"), QSettings().value("browserDir").toString(), QObject::tr("Sounds (%1)").arg(sounds().join(' ')));
         if (!f.isEmpty()) loadSound(pad(), f);
       });
-      unload_ = new QToolButton(this); unload_->setText("Remove sound"); unload_->setObjectName("unloadSound"); h->addWidget(unload_);
+      unload_ = new QToolButton(this); unload_->setText(QObject::tr("Remove sound")); unload_->setObjectName("unloadSound"); h->addWidget(unload_);
       connect(unload_, &QToolButton::clicked, this, [this] { loadSound(pad(), {}); });
       v->addLayout(h);
       sync_.push_back([this](const json&) { showSound(); });
@@ -567,7 +567,7 @@ class PluginEditor : public QWidget {
     if (hasGraph(pid_)) { graph_ = static_cast<Graph*>(createPluginGraph(ctx_, track_, fx_, this)); graph_->setMinimumHeight(170); v->addWidget(graph_, 1); graph_->bandPicked = [this](int b) { showGroup("B" + QString::number(b + 1)); }; }
 
     const auto& ps = pluginParams(pid_);
-    if (ps.empty()) { v->addWidget(new QLabel("The engine does not know this processor, so its parameters cannot be shown. The settings stored in the project are kept.")); v->addStretch(); sync(); return; }
+    if (ps.empty()) { v->addWidget(new QLabel(QObject::tr("The engine does not know this processor, so its parameters cannot be shown. The settings stored in the project are kept."))); v->addStretch(); sync(); return; }
     std::vector<std::pair<QString, std::vector<Param>>> groups;
     for (const Param& p : ps) { const QString g = groupOf(p.name); auto it = std::find_if(groups.begin(), groups.end(), [&](auto& o) { return o.first == g; }); if (it == groups.end()) { groups.push_back({g, {}}); it = groups.end() - 1; } it->second.push_back(p); }
     std::vector<std::pair<QString, std::vector<Param>>> pages;
@@ -575,7 +575,7 @@ class PluginEditor : public QWidget {
     for (auto& [g, l] : groups) if (g.isEmpty()) loose = l;
     if (!loose.empty()) {
       if (loose.size() <= 32) v->addWidget(page(loose, ""));
-      else for (size_t i = 0; i < loose.size(); i += 32) pages.push_back({QString("Page %1").arg(i / 32 + 1), std::vector<Param>(loose.begin() + i, loose.begin() + std::min(loose.size(), i + 32))});
+      else for (size_t i = 0; i < loose.size(); i += 32) pages.push_back({QObject::tr("Page %1").arg(i / 32 + 1), std::vector<Param>(loose.begin() + i, loose.begin() + std::min(loose.size(), i + 32))});
     }
     for (auto& g : groups) if (!g.first.isEmpty()) pages.push_back(g);
     if (!pages.empty()) {
@@ -650,8 +650,8 @@ class PluginEditor : public QWidget {
     const bool drums = pid_ == "sonora.drums";
     const std::string id = js(jo(jo(*slot(), "samples"), std::to_string(pad()).c_str()), "mediaId");
     QString name;
-    for (const auto& m : ja(jo(ctx_->doc->p(), "pool"), "sources")) if (js(m, "id") == id) name = jq(m, "name") + (ctx_->readable && !ctx_->readable(js(m, "path")) ? " (file missing)" : "");
-    sound_->setText((drums ? QString("Pad %1: ").arg(pad() + 1) : QString()) + (!name.isEmpty() ? name : drums ? QString("built-in sound") : QString("No sound. Load one, or drop a file here")));
+    for (const auto& m : ja(jo(ctx_->doc->p(), "pool"), "sources")) if (js(m, "id") == id) name = jq(m, "name") + (ctx_->readable && !ctx_->readable(js(m, "path")) ? ' ' + tr("(file missing)") : QString());
+    sound_->setText((drums ? QString("Pad %1: ").arg(pad() + 1) : QString()) + (!name.isEmpty() ? name : drums ? QObject::tr("built-in sound") : QObject::tr("No sound. Load one, or drop a file here")));
     unload_->setEnabled(!id.empty());
   }
   QString dropped(const QMimeData* m) const {
@@ -677,7 +677,7 @@ class PluginEditor : public QWidget {
     if (!preset_->view()->isVisible()) fillPresets();
     const json& p = ctx_->doc->p();
     side_->clear();
-    side_->addItem("No sidechain", "");
+    side_->addItem(QObject::tr("No sidechain"), "");
     for (const auto& t : ja(p, "tracks")) if (mix::isChannel(t) && js(t, "kind") != "VCA" && js(t, "id") != track_ && (js(*x, "sidechainSource") == js(t, "id") || !mix::feeds(p, track_, js(t, "id")))) side_->addItem(jq(t, "name"), jq(t, "id"));
     side_->setCurrentIndex(std::max(0, side_->findData(jq(*x, "sidechainSource"))));
     for (auto& f : sync_) f(*x);

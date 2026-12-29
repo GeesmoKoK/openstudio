@@ -17,6 +17,7 @@ namespace live { class Director; class Server; }
 
 namespace shell {
 class StartPage;
+class Backdrop;
 struct WindowOptions { bool headless = false; };  // headless: no audio device, no dialogs, no autosave
 
 class MainWindow : public QMainWindow {
@@ -65,7 +66,8 @@ class MainWindow : public QMainWindow {
   live::Director* director_;
   live::Server* server_;
   arrange::ArrangeView* view_;
-  QWidget *inspector_, *browser_, *mixer_, *editor_, *workspace_;
+  QWidget *inspector_, *browser_, *mixer_, *editor_;
+  Backdrop* workspace_;
   QTabWidget* bottom_;
   QHash<QString, QWidget*> floats_;            // detached panels
   QStackedWidget* stack_;

@@ -153,7 +153,7 @@ class AudioView : public View {
  public:
   AudioView(Session* s, QWidget* p) : View(s, p) {
     setObjectName("audioView");
-    setAccessibleName("Audio editor");
+    setAccessibleName(QObject::tr("Audio editor"));
     setMinimumSize(300, 140);
     amp_ = new QSlider(Qt::Horizontal, this);
     amp_->setObjectName("waveHeight");
@@ -184,7 +184,7 @@ class AudioView : public View {
     reg(c, this, "audio.reverse", "Audio", "Reverse", "", [this] { clipEdit("Reverse", [](json& x) { if (json* t = activeTake(x)) (*t)["reverse"] = !jv(*t, "reverse", false); }); });
     reg(c, this, "audio.gain.clear", "Audio", "Clear gain envelope", "", [this] { clipEdit("Clear gain envelope", [](json& x) { clearGain(x); }); });
     reg(c, this, "audio.gain.bypass", "Audio", "Bypass gain envelope", "", [this] {
-      if (!gained()) { emit s_->ctx->message("This event has no gain envelope"); return; }
+      if (!gained()) { emit s_->ctx->message(QObject::tr("This event has no gain envelope")); return; }
       clipEdit("Bypass gain envelope", [](json& x) { json& l = *gainLane(x, false); if (jv(l, "bypass", false)) l.erase("bypass"); else l["bypass"] = true; });
     });
     reg(c, this, "audio.range.delete", "Audio", "Delete the range", "", [this] { cutOut("Delete range", [](json& p, const std::string& id) { json* t = nullptr; if (Doc::clip(p, id, &t)) { json& l = (*t)["clips"]; l.erase(std::remove_if(l.begin(), l.end(), [&](const json& x) { return js(x, "id") == id; }), l.end()); } }); });
@@ -217,18 +217,18 @@ class AudioView : public View {
   double gainOf(double y) const { const QRectF b = body(); const double db = (b.bottom() - y) / b.height() * 48 - 36; return db <= -36 ? 0 : std::pow(10, std::min(12.0, db) / 20); }
   bool ref(AudioRef& a) const { return audioRef(s_->ctx, s_->p(), s_->clip, a) && wave_ && wave_->ok && wave_->path == a.path; }
   const json* gained() const { if (const json* c = s_->clipJson()) for (const json& l : ja(*c, "envelopes")) if (js(l, "target") == "clip:gain" && !ja(l, "points").empty()) return &l; return nullptr; }
-  bool locked() const { const json* c = s_->clipJson(); if (!c || !jv(*c, "locked", false)) return false; emit s_->ctx->message("This event is locked"); return true; }
+  bool locked() const { const json* c = s_->clipJson(); if (!c || !jv(*c, "locked", false)) return false; emit s_->ctx->message(QObject::tr("This event is locked")); return true; }
   void clipEdit(const QString& n, const std::function<void(json&)>& fn, const QString& key = {}) { if (!locked()) s_->ctx->doc->edit(n, [&](json& p) { if (json* c = Doc::clip(p, s_->clip)) fn(*c); }, key); }
   bool marked(AudioRef& a, double& x, double& y) {
     if (audioRef(s_->ctx, s_->p(), s_->clip, a)) { x = std::clamp(std::min(ra_, rb_), 0.0, a.length); y = std::clamp(std::max(ra_, rb_), 0.0, a.length); if (y - x > .006) return true; }
-    emit s_->ctx->message("Drag over the waveform to mark a range first");
+    emit s_->ctx->message(QObject::tr("Drag over the waveform to mark a range first"));
     return false;
   }
   void cutOut(const QString& name, const std::function<void(json&, const std::string&)>& fn) {  // the range as an event of its own
     AudioRef a; double x, y;
     if (!marked(a, x, y)) return;
     if (locked()) return;
-    if (a.reverse) { emit s_->ctx->message("A reversed event cannot be cut"); return; }
+    if (a.reverse) { emit s_->ctx->message(QObject::tr("A reversed event cannot be cut")); return; }
     std::string shown = s_->clip;
     s_->ctx->doc->edit(name, [&](json& p) {
       const auto ids = sliceClip(s_->ctx, p, s_->clip, {x, y});
@@ -264,7 +264,7 @@ class AudioView : public View {
     g.fillRect(rect(), theme::bg);
     AudioRef a;
     const json* c = s_->clipJson();
-    if (!c || !audioRef(s_->ctx, s_->p(), s_->clip, a)) { g.setPen(theme::dim); g.drawText(rect(), Qt::AlignCenter, "Open an audio event to edit it here"); return; }
+    if (!c || !audioRef(s_->ctx, s_->p(), s_->clip, a)) { g.setPen(theme::dim); g.drawText(rect(), Qt::AlignCenter, QObject::tr("Open an audio event to edit it here")); return; }
     fit();
     const QRectF b = body();
     g.fillRect(QRectF(xOf(0), b.y(), a.length * pps_, b.height()), theme::panel);
@@ -296,7 +296,7 @@ class AudioView : public View {
       g.setPen(QPen(theme::solo, 1, Qt::DotLine));
       for (double h : wave_->hits) { const double x = xOf(clipTimeOf(take, h)); if (x >= xOf(0) && x <= xOf(a.length)) g.drawLine(QPointF(x, b.y()), QPointF(x, b.bottom())); }
       if (ra_ != rb_) { QColor k = theme::accent; k.setAlpha(70); g.fillRect(QRectF(QPointF(xOf(std::min(ra_, rb_)), b.y()), QPointF(xOf(std::min(a.length, std::max(ra_, rb_))), b.bottom())), k); }
-    } else { g.setPen(theme::dim); g.drawText(b, Qt::AlignCenter, failed_ ? "The audio file could not be read" : "Reading audio..."); }
+    } else { g.setPen(theme::dim); g.drawText(b, Qt::AlignCenter, failed_ ? QObject::tr("The audio file could not be read") : QObject::tr("Reading audio...")); }
     g.setRenderHint(QPainter::Antialiasing);
     const json& bends = ja(*activeTake(*c), "stretchMarkers");
     for (const auto& m : bends) { const double x = xOf(jv(m, "dstPos", 0.0)); g.setPen(QPen(theme::mute, 1.5)); g.drawLine(QPointF(x, b.y()), QPointF(x, b.bottom())); g.setBrush(theme::mute); g.drawPolygon(QPolygonF({{x - 5, b.y()}, {x + 5, b.y()}, {x, b.y() + 8}})); }
@@ -313,7 +313,7 @@ class AudioView : public View {
     }
     g.setPen(theme::dim);
     g.drawText(QRectF(102, height() - kStrip, width() - 108, kStrip), Qt::AlignVCenter,
-               a.reverse && !bends.empty() ? "Bend markers have no effect on a reversed event" : "Drag: mark a range    Pencil: draw gain    Knife: split    Double-click: bend marker, then drag it");
+               a.reverse && !bends.empty() ? QObject::tr("Bend markers have no effect on a reversed event") : QObject::tr("Drag: mark a range    Pencil: draw gain    Knife: split    Double-click: bend marker, then drag it"));
     const double px = xOf(s_->ctx->qnToSec(s_->playQn) - start());
     g.setPen(QPen(theme::play, 1.5)); g.drawLine(QPointF(px, 0), QPointF(px, b.bottom()));
   }

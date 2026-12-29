@@ -92,6 +92,7 @@ class Browser : public QWidget {
     tabs_->tabBar()->setExpanding(false);
     tabs_->tabBar()->setDrawBase(false);
     tabs_->tabBar()->setUsesScrollButtons(false);
+    tabs_->setElideMode(Qt::ElideRight);  // the long words of some languages
     tabs_->tabBar()->setStyleSheet("QTabBar::tab { padding: 5px 5px; }");
     v->addWidget(tabs_, 1);
     instruments_ = new ItemTree;
@@ -299,6 +300,7 @@ class Browser : public QWidget {
     tabs_->addTab(effects_, tr("Effects"));
     tabs_->addTab(files, tr("Files"));
     tabs_->addTab(pw, tr("Pool"));
+    for (int i = 0; i < tabs_->count(); ++i) tabs_->setTabToolTip(i, tabs_->tabText(i));
     connect(find_, &QLineEdit::textChanged, this, [this] { search(); });
     connect(tabs_, &QTabWidget::currentChanged, this, [this] { search(); });
     connect(s->ctx->doc, &Doc::changed, this, [this] { fillPool(); });

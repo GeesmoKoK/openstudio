@@ -1,4 +1,5 @@
 #include "prep.h"
+#include "models.h"
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
@@ -114,6 +115,96 @@ Pulses pulsesFrom(const std::vector<double>& beats) {
   std::vector<double> d;
   for (size_t i = 1; i < beats.size(); ++i) d.push_back(beats[i] - beats[i - 1]);
   p.period = median(d);
+  return p;
+}
+Pulses pulsesFrom(const Beats& b) {
+  Pulses p;
+  const size_t n = b.sec.size();
+  if (n < 8) return p;
+  std::vector<double> d;
+  for (size_t i = 1; i < n; ++i) d.push_back(b.sec[i] - b.sec[i - 1]);
+  const double mid = median(d);
+  // Most songs keep one tempo: then all beats fall together on one grid, whatever is missing or stands between two
+  auto together = [&](double period, double* phase) {
+    double re = 0, im = 0;
+    for (double t : b.sec) { const double a = 2 * M_PI * t / period; re += std::cos(a); im += std::sin(a); }
+    if (phase) *phase = std::atan2(im, re) / (2 * M_PI) * period;
+    return std::hypot(re, im) / double(n);
+  };
+  double period = mid, all = 0;
+  for (double part : {1., .5}) {
+    double top = 0, best = mid;
+    for (double k = .96; k < 1.04; k *= 1 + .05 * mid / b.sec[n - 1]) if (const double here = together(mid * part * k, nullptr); here > top) { top = here; best = mid * part * k; }
+    if (top > all + (all < .6 ? 0 : .15)) { all = top; period = best; }
+  }
+  std::vector<bool> first;
+  if (double phase = 0; together(period, &phase) > .6) {  // about .2 when the tempo wanders
+    for (int again = 0; again < 3; ++again) {  // the line through those that are on it
+      double c = 0, sx = 0, sy = 0, xx = 0, xy = 0;
+      for (double t : b.sec) { const double x = std::round((t - phase) / period); if (std::abs(t - phase - x * period) < .2 * period) { ++c; sx += x; sy += t; xx += x * x; xy += x * t; } }
+      period = (c * xy - sx * sy) / (c * xx - sx * sx);
+      phase = (sy - period * sx) / c;
+    }
+    const int last = int(std::floor((b.sec[n - 1] - phase) / period + .5));
+    std::vector<int> at;
+    for (double t : b.sec) at.push_back(int(std::lround((t - phase) / period)));
+    for (int i = at[0]; i <= last; ++i) { p.sec.push_back(phase + i * period); p.index.push_back(i - at[0]); }
+    first.resize(p.sec.size());
+    for (size_t i = 0; i < n; ++i) if (b.first[i] && at[i] <= last) first[size_t(at[i] - at[0])] = true;
+    p.steady = 1;
+  } else {
+    double now = mid;
+    size_t was = 0, lost = 0;
+    int at = 0;
+    auto put = [&](size_t i) { p.sec.push_back(b.sec[i]); p.index.push_back(at); first.push_back(b.first[i]); was = i; lost = 0; };
+    put(0);
+    for (size_t i = 1; i < n; ++i) {
+      double g = b.sec[i] - b.sec[was];
+      const int k = int(std::lround(g / now));
+      if (k > 0 && std::abs(g - k * now) < .18 * now) { at += k; if (k < 3) now += .3 * (g / k - now); put(i); continue; }
+      if (++lost < 6 || i + 6 >= n) continue;  // some beats beside: go on. Many: another tempo from here
+      std::vector<double> next(d.begin() + long(i), d.begin() + long(i + 6));
+      now = median(next);
+      for (double r : {.5, 2.}) if (std::abs(std::log2(now * r / mid)) < std::abs(std::log2(now / mid)) - .1) now *= r;
+      at += std::max(1, int(std::lround(g / now)));
+      put(i);
+    }
+    p.steady = double(p.sec.size()) / double(n);
+    const std::vector<double> raw = p.sec;  // to 20 ms: a line through the neighbours, as many as hold the same tempo
+    const int m = int(raw.size());
+    for (int i = 0; i < m; ++i) for (int k = 8; k > 1; k /= 2) {
+      const int from = std::max(0, i - k), to = std::min(m - 1, i + k);
+      double c = to - from + 1, sx = 0, sy = 0, xx = 0, xy = 0, off = 0;
+      for (int j = from; j <= to; ++j) { const double x = p.index[size_t(j)] - p.index[size_t(i)], y = raw[size_t(j)]; sx += x; sy += y; xx += x * x; xy += x * y; }
+      const double slope = (c * xy - sx * sy) / (c * xx - sx * sx), t = (sy - slope * sx) / c;
+      for (int j = from; j <= to; ++j) off = std::max(off, std::abs(t + slope * (p.index[size_t(j)] - p.index[size_t(i)]) - raw[size_t(j)]));
+      if (off < .03) { p.sec[size_t(i)] = t; break; }
+    }
+    d.clear();
+    for (int i = 1; i < m; ++i) d.push_back((p.sec[size_t(i)] - p.sec[size_t(i - 1)]) / (p.index[size_t(i)] - p.index[size_t(i - 1)]));
+    period = median(d);
+    // A beat lost or counted twice moves every bar after it: go back to the first beats that were heard, when some agree
+    std::array<int, 9> apart{};
+    for (int i = 0, was = -1; i < m; ++i) if (first[size_t(i)]) { if (was >= 0 && p.index[size_t(i)] - was < 9) ++apart[size_t(p.index[size_t(i)] - was)]; was = p.index[size_t(i)]; }
+    const int bar = apart[3] > apart[4] + apart[2] ? 3 : 4;
+    std::vector<double> score(static_cast<size_t>(bar));
+    std::vector<std::array<int, 4>> from(p.index.size());
+    for (size_t i = 0; i < p.index.size(); ++i) {
+      const int best = int(std::max_element(score.begin(), score.end()) - score.begin());
+      const double jump = score[size_t(best)] - 4;
+      for (int k = 0; k < bar; ++k) {
+        double& here = score[size_t(k)];
+        from[i][size_t(k)] = here >= jump ? k : best;
+        here = std::max(here, jump) + ((p.index[i] - k) % bar == 0 ? (first[i] ? 1 : -.3) : first[i] ? -.5 : 0);
+      }
+    }
+    std::vector<int> stands(p.index.size());
+    for (int i = m - 1, k = int(std::max_element(score.begin(), score.end()) - score.begin()); i >= 0; --i) { stands[size_t(i)] = k; k = from[size_t(i)][size_t(k)]; }
+    for (int i = 1, more = 0; i < m; ++i) { more += (stands[size_t(i - 1)] - stands[size_t(i)] + bar) % bar; p.index[size_t(i)] += more; }
+  }
+  p.period = period;
+  p.music = true;
+  for (bool f : first) { p.loud.push_back(f ? 6.f : 0.f); p.bright.push_back(0); }  // as a click whose first beat is louder
   return p;
 }
 static double paceOf(const std::vector<Phrase>& said);
@@ -260,7 +351,7 @@ Meter meterOf(const Pulses& p, const std::vector<Phrase>& said) {
   const double rate = 60 / p.period;
   std::vector<double> starts;                       // of what names a section, in pulses: it is said on the first beat of a bar
   std::vector<double> ones;                         // of the first beat of a count, and of the start of the files: those begin with a bar
-  ones.push_back(std::abs(timeAt(p, std::round(indexAt(p, 0)))) < .15 * p.period ? std::round(indexAt(p, 0)) : p.index[0]);
+  if (!p.music) ones.push_back(std::abs(timeAt(p, std::round(indexAt(p, 0)))) < .15 * p.period ? std::round(indexAt(p, 0)) : p.index[0]);
   std::array<int, 9> counted{};
   for (const Phrase& s : said) {
     if (!sectionName(s.text, false).isEmpty()) starts.push_back(indexAt(p, s.a));
@@ -295,7 +386,7 @@ Meter meterOf(const Pulses& p, const std::vector<Phrase>& said) {
       const double voice = starts.size() < 3 ? 0 : (on / double(starts.size()) - 1. / t.n);
       double first1 = 0;
       for (double s : ones) first1 += std::abs(std::remainder(s - k, t.n)) < .6;
-      const double f = std::max(stands(p.loud), stands(p.bright)) + 1.5 * voice + 1.6 * first1 / double(ones.size());
+      const double f = std::max(stands(p.loud), stands(p.bright)) + 1.5 * voice + 1.6 * first1 / double(std::max<size_t>(1, ones.size()));
       if (f > fits + 1e-9) { fits = f; first = k; }
     }
     double num = 0;

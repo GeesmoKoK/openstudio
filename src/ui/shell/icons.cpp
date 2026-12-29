@@ -19,7 +19,7 @@ void draw(QPainter& g, const QString& n, const QColor& ink) {
   auto lines = [&](std::initializer_list<P> p) { g.drawPolyline(QPolygonF(QList<P>(p))); };
   if (n == "play") solid({P(7, 5), P(19, 12), P(7, 19)}, ink);
   else if (n == "stop") solid({P(6.5, 6.5), P(17.5, 6.5), P(17.5, 17.5), P(6.5, 17.5)}, ink);
-  else if (n == "record") { g.setPen(Qt::NoPen); g.setBrush(rec); g.drawEllipse(P(12, 12), 6, 6); }
+  else if (n == "record") { g.setPen(Qt::NoPen); g.setBrush(ink); g.drawEllipse(P(12, 12), 6, 6); }
   else if (n == "start") { lines({P(6, 6), P(6, 18)}); solid({P(18, 6), P(9, 12), P(18, 18)}, ink); }
   else if (n == "markerBack" || n == "markerNext") {  // a flag and the way to it
     const bool b = n == "markerBack"; auto X = [b](double x) { return b ? x : 24 - x; };
@@ -63,9 +63,10 @@ void draw(QPainter& g, const QString& n, const QColor& ink) {
 }
 }  // namespace
 
-QIcon icon(const QString& name) {
+QIcon icon(const QString& name, Lit how) {
   static QHash<QString, QIcon> cache;
-  if (cache.contains(name)) return cache[name];
+  const QString key = name + QChar('0' + how);
+  if (cache.contains(key)) return cache[key];
   QIcon ic;
   for (int size : {18, 24, 36, 48, 128})
     for (int st = 0; st < 3; ++st) {
@@ -74,56 +75,65 @@ QIcon icon(const QString& name) {
       QPainter g(&pm);
       g.setRenderHint(QPainter::Antialiasing);
       g.scale(size / 24., size / 24.);
-      draw(g, name, st == 0 ? text : st == 1 ? QColor(line) : QColor(0x5c, 0x5e, 0x56));
+      draw(g, name, st == 0 ? how == Always ? QColor(line) : name == "record" ? QColor(rec) : QColor(text) : st == 1 ? how == Tint ? QColor(theme::lit) : name == "record" ? QColor(text) : QColor(line) : QColor(0x5c, 0x5e, 0x56));
       g.end();
       if (st == 2) ic.addPixmap(pm, QIcon::Disabled);
       else ic.addPixmap(pm, QIcon::Normal, st ? QIcon::On : QIcon::Off);
     }
-  return cache[name] = ic;
+  return cache[key] = ic;
 }
 
 QString styleSheet() {
   QString q = QStringLiteral(R"(
 * { color: @text; font-size: 9pt; }
-QMainWindow, QDialog, QWidget#page { background: @bg; }
-QWidget#bar, QWidget#side { background: @panel; }
-QLabel#title { font-size: 20pt; } QLabel#section { color: @dim; } QLabel#dim { color: @dim; }
-QMenuBar { background: @panel; } QMenuBar::item { padding: 4px 9px; background: transparent; } QMenuBar::item:selected { background: @raised; }
-QMenu { background: @panel; border: 1px solid @line; padding: 4px; } QMenu::item { padding: 4px 26px 4px 22px; } QMenu::item:selected { background: @accent; color: @line; }
-QMenu::item:disabled { color: #6b6b62; } QMenu::separator { height: 1px; background: @raised; margin: 4px 6px; }
-QToolTip { background: @line; color: @text; border: 1px solid @raised; }
-QToolButton { background: transparent; border: none; border-radius: 3px; padding: 3px; }
-QToolButton[popupMode="1"] { padding-right: 17px; } QToolButton::menu-button { width: 14px; border: none; }
-QToolButton:hover { background: @raised; } QToolButton:checked { background: @accent; color: @line; } QToolButton:pressed { background: @line; }
-QToolButton#record:checked { background: @text; } QToolButton#go:checked { background: @play; }
-QPushButton { background: @raised; border: 1px solid @line; border-radius: 3px; padding: 3px 10px; } QPushButton:hover { background: #454b47; } QPushButton:pressed { background: @line; }
-QPushButton:default { background: @accent; color: @line; } QPushButton:disabled { color: #6b6b62; } QPushButton:flat { background: transparent; border: none; padding: 1px 6px; }
-QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QKeySequenceEdit, QPlainTextEdit { background: @bg; border: 1px solid @line; border-radius: 3px; padding: 2px 5px; selection-background-color: @accent; selection-color: @line; }
+QMainWindow, QWidget#page { background: @bg; } QDialog { background: @panel; }
+QLabel { background: transparent; } QLabel#title { font-size: 20pt; } QLabel#section { font-weight: bold; } QLabel#dim { color: @dim; }
+QMenuBar { background: @bg; } QMenuBar::item { padding: 5px 9px; background: transparent; border-radius: 5px; } QMenuBar::item:selected { background: @raised; }
+QMenu { background: @panel; border: 1px solid @raised; padding: 5px; } QMenu::item { padding: 5px 26px 5px 22px; border-radius: 5px; } QMenu::item:selected { background: @accent; color: @line; }
+QMenu::item:disabled { color: #7d8187; } QMenu::separator { height: 1px; background: @raised; margin: 4px 6px; }
+QToolTip { background: @panel; color: @text; border: 1px solid @raised; padding: 3px; }
+QToolBar { background: transparent; border: none; spacing: 4px; }
+QToolButton { background: transparent; border: none; border-radius: 6px; padding: 4px; }
+QToolButton[popupMode="1"] { padding-right: 17px; } QToolButton::menu-button { width: 14px; border: none; } QToolButton::menu-arrow { image: url(@arrow); width: 8px; height: 8px; }
+QToolButton:hover { background: @hover; } QToolButton:checked { background: @tint; color: @lit; } QToolButton:pressed { background: @well; }
+QToolButton#tool:checked { background: @accent; color: @line; }
+QToolButton#go { background: @accent; padding: 4px 11px; } QToolButton#go:hover { background: @lit; } QToolButton#go:checked { background: @play; }
+QToolButton#record { background: @control; } QToolButton#record:checked { background: @rec; } QToolButton#halt { background: @control; }
+QPushButton { background: @control; border: none; border-radius: 6px; padding: 4px 11px; } QPushButton:hover { background: @hover; } QPushButton:pressed { background: @well; }
+QPushButton:default, QPushButton:checked { background: @accent; color: @line; } QPushButton:disabled { color: #7d8187; } QPushButton:flat { background: transparent; padding: 1px 6px; } QPushButton:focus { border: 1px solid @accent; padding: 3px 10px; }
+QPushButton::menu-indicator { image: url(@arrow); width: 8px; height: 8px; subcontrol-position: right center; right: 5px; }
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QKeySequenceEdit, QPlainTextEdit, QTextEdit { background: @well; border: 1px solid transparent; border-radius: 6px; padding: 2px 6px; selection-background-color: @accent; selection-color: @line; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: @accent; }
-QComboBox::drop-down { width: 15px; border: none; } QComboBox::down-arrow { image: url(@arrow); width: 9px; height: 9px; } QComboBox QAbstractItemView { background: @panel; selection-background-color: @accent; selection-color: @line; }
+QComboBox::drop-down { width: 15px; border: none; } QComboBox::down-arrow { image: url(@arrow); width: 8px; height: 8px; } QComboBox QAbstractItemView { background: @panel; border: 1px solid @raised; selection-background-color: @accent; selection-color: @line; }
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0; }
-QTreeView, QListView, QTableView { background: @bg; alternate-background-color: #242826; border: 1px solid @line; outline: none; selection-background-color: @accent; selection-color: @line; }
-QHeaderView::section { background: @panel; border: none; border-right: 1px solid @line; padding: 3px 6px; color: @dim; }
-QTabWidget::pane { border: none; } QTabBar { background: @panel; } QTabBar::tab { background: @panel; color: @dim; padding: 5px 11px; border-bottom: 2px solid transparent; } QTabBar::tab:selected { color: @text; border-bottom-color: @accent; }
-QScrollBar { background: @bg; } QScrollBar:horizontal { height: 13px; } QScrollBar:vertical { width: 13px; }
-QScrollBar::handle { background: @raised; border-radius: 3px; margin: 2px; min-width: 24px; min-height: 24px; } QScrollBar::handle:hover { background: @dim; }
+QTreeView, QListView, QTableView { background: @well; alternate-background-color: rgba(255,255,255,8); border: none; border-radius: 6px; outline: none; selection-background-color: @accent; selection-color: @line; }
+QHeaderView { background: transparent; } QHeaderView::section { background: @control; border: none; border-right: 1px solid @hair; padding: 3px 6px; color: @dim; }
+QTabWidget::pane { border: none; } QTabWidget::tab-bar { left: 6px; } QTabBar { background: transparent; } QTabBar::tab { background: transparent; color: @dim; padding: 4px 11px; margin: 4px 1px; border-radius: 6px; } QTabBar::tab:hover { background: @control; } QTabBar::tab:selected { background: @accent; color: @line; }
+QScrollBar { background: transparent; } QScrollBar:horizontal { height: 12px; } QScrollBar:vertical { width: 12px; }
+QScrollBar::handle { background: @hover; border-radius: 3px; margin: 3px; min-width: 24px; min-height: 24px; } QScrollBar::handle:hover { background: @dim; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QSplitter::handle { background: @line; } QScrollArea { border: none; background: @panel; }
-QSlider::groove:horizontal { height: 4px; background: @line; border-radius: 2px; } QSlider::sub-page:horizontal { background: @meter; border-radius: 2px; } QSlider::handle:horizontal { width: 9px; margin: -6px 0; background: @text; border-radius: 2px; }
-QCheckBox::indicator { width: 13px; height: 13px; border: 1px solid @dim; border-radius: 2px; background: @bg; } QCheckBox::indicator:checked { background: @accent; border-color: @accent; }
-QProgressBar { background: @bg; border: 1px solid @line; border-radius: 3px; text-align: center; } QProgressBar::chunk { background: @meter; }
-QStatusBar { background: @panel; } QStatusBar::item { border: none; }
+QSplitter::handle { background: transparent; } QScrollArea, QScrollArea > QWidget > QWidget { border: none; background: transparent; }
+QSlider::groove:horizontal { height: 4px; background: @well; border-radius: 2px; } QSlider::sub-page:horizontal { background: @accent; border-radius: 2px; } QSlider::handle:horizontal { width: 10px; margin: -4px 0; background: @text; border-radius: 5px; }
+QCheckBox { background: transparent; } QCheckBox::indicator { width: 14px; height: 14px; border: none; border-radius: 4px; background: @hover; } QCheckBox::indicator:checked { background: @accent; image: url(@tick); } QCheckBox::indicator:focus { border: 1px solid @text; }
+QProgressBar { background: @well; border: none; border-radius: 5px; text-align: center; } QProgressBar::chunk { background: @accent; border-radius: 5px; }
+QStatusBar { background: @bg; } QStatusBar::item { border: none; }
 )");
-  const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation), arrow = dir + "/arrow.png";  // style sheets only take files
-  if (!QFile::exists(arrow)) {
-    QDir().mkpath(dir);
-    QImage im(36, 36, QImage::Format_ARGB32);
-    im.fill(Qt::transparent);
-    { QPainter g(&im); g.setRenderHint(QPainter::Antialiasing); g.setPen(QPen(dim, 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)); g.drawPolyline(QPolygonF{{6, 12}, {18, 25}, {30, 12}}); }
-    im.save(arrow);
-  }
-  q.replace("@arrow", '"' + arrow + '"');
-  for (const auto& [k, c] : std::initializer_list<std::pair<const char*, QColor>>{{"@text", text}, {"@bg", bg}, {"@panel", panel}, {"@raised", raised}, {"@line", line}, {"@accent", accent}, {"@dim", dim}, {"@play", play}, {"@meter", meter}}) q.replace(k, c.name());
+  const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);  // style sheets only take files
+  QDir().mkpath(dir);
+  auto mark = [&](const char* key, const QString& file, const QColor& c, const QPolygonF& p) {
+    const QString path = dir + '/' + file;
+    if (!QFile::exists(path)) {
+      QImage im(36, 36, QImage::Format_ARGB32);
+      im.fill(Qt::transparent);
+      { QPainter g(&im); g.setRenderHint(QPainter::Antialiasing); g.setPen(QPen(c, 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)); g.drawPolyline(p); }
+      im.save(path);
+    }
+    q.replace(key, '"' + path + '"');
+  };
+  mark("@arrow", "arrow2.png", dim, {{6, 12}, {18, 25}, {30, 12}});
+  mark("@tick", "tick.png", line, {{8, 19}, {15, 26}, {28, 10}});
+  auto css = [](const QColor& c) { return c.alpha() == 255 ? c.name() : QStringLiteral("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alpha()); };
+  for (const auto& [k, c] : std::initializer_list<std::pair<const char*, QColor>>{{"@control", control}, {"@hover", hover}, {"@well", well}, {"@hair", hair}, {"@tint", tint}, {"@lit", lit}, {"@rec", rec}, {"@text", text}, {"@bg", bg}, {"@panel", panel}, {"@raised", raised}, {"@line", line}, {"@accent", accent}, {"@dim", dim}, {"@play", play}, {"@meter", meter}}) q.replace(k, css(c));
   return q;
 }
 }  // namespace tram::shell

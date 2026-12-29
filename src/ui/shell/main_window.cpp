@@ -25,6 +25,7 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolButton>
+#include "backdrop.h"
 #include "icons.h"
 #include "shell.h"
 #include "audio_menu.h"
@@ -74,16 +75,16 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   registerArrangeCommands(s_);
   commands();
 
-  workspace_ = new QWidget;
+  workspace_ = new Backdrop;
   auto* v = new QVBoxLayout(workspace_);
-  v->setContentsMargins(0, 0, 0, 0);
-  v->setSpacing(1);
+  v->setContentsMargins(8, 2, 8, 2);
+  v->setSpacing(8);
   auto* across = new QSplitter;
-  across->setHandleWidth(3);
+  across->setHandleWidth(8);
   inspector_ = createInspector(s_, nullptr);
   browser_ = createBrowser(s_, nullptr);
   auto* down = new QSplitter(Qt::Vertical);
-  down->setHandleWidth(3);
+  down->setHandleWidth(8);
   view_ = new arrange::ArrangeView(s_);
   bottom_ = new QTabWidget;
   bottom_->setDocumentMode(true);
@@ -134,12 +135,19 @@ MainWindow::MainWindow(WindowOptions o, QWidget* parent) : QMainWindow(parent), 
   across->setStretchFactor(1, 1);
   across->setSizes({240, 1000, 236});
   across->setCollapsible(1, false);
-  v->addWidget(createToolbar(s_, workspace_));  // after the panels: its buttons mirror their visibility
-  macroBar_ = createMacroBar(s_, workspace_);
+  auto* top = new QWidget;
+  auto* tv = new QVBoxLayout(top);
+  tv->setContentsMargins(4, 3, 4, 3);
+  tv->setSpacing(0);
+  tv->addWidget(createTransport(s_, top));
+  tv->addWidget(createToolbar(s_, top));  // after the panels: its buttons mirror their visibility
+  macroBar_ = createMacroBar(s_, top);
   macroBar_->setVisible(QSettings().value("macroBar", false).toBool());
-  v->addWidget(macroBar_);
+  tv->addWidget(macroBar_);
+  v->addWidget(top);
   v->addWidget(across, 1);
-  v->addWidget(createTransport(s_, workspace_));
+  workspace_->show(view_);
+  for (QWidget* w : {top, inspector_, browser_, static_cast<QWidget*>(bottom_), view_->heads}) workspace_->add(w);
   start_ = new StartPage(nullptr);
   stack_ = new QStackedWidget;
   auto* page = new QScrollArea;  // many pinned sessions scroll instead of making the window taller
@@ -269,6 +277,7 @@ void MainWindow::startAudio() {
 }
 void MainWindow::applySettings() {
   QSettings q;
+  workspace_->setGlass(q.value("view/glass", true).toBool());
   s_->follow = q.value("edit/follow", true).toBool();
   s_->followMode = std::clamp(q.value("edit/followMode", 0).toInt(), 0, 2);
   s_->keepCountIn = q.value("midi/keepCountIn", false).toBool();
@@ -602,7 +611,6 @@ void MainWindow::commands() {
     dialog("prepareSong", [this] {
       auto* d = new SongPrep(this);
       d->open = [this](const QString& f) { openPath(f); };
-      d->options = [this] { ctx_->run("tools.options"); };
       return d;
     });
   });
@@ -735,6 +743,6 @@ void MainWindow::syncActions() {
   for (auto it = actions_.begin(); it != actions_.end(); ++it) it.value()->setEnabled(!page || it.key().startsWith("file.") || it.key().startsWith("help.") || it.key().startsWith("tools.") || it.key() == "view.fullscreen");
   actions_["edit.undo"]->setEnabled(!page && doc_->canUndo());
   actions_["edit.redo"]->setEnabled(!page && doc_->canRedo());
-  actions_["edit.undo"]->setText(doc_->canUndo() ? tr("Undo %1").arg(doc_->undoNames().last()) : tr("Undo"));
+  actions_["edit.undo"]->setText(doc_->canUndo() ? tr("Undo %1").arg(tl(doc_->undoNames().last())) : tr("Undo"));
 }
 }  // namespace tram::shell

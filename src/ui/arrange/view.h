@@ -43,6 +43,7 @@ class ArrangeView : public QWidget {
   GlobalLanes *globals, *globalHeads;
   Overview* overview;
   QScrollBar *hbar, *vbar;
+  QWidget* heads;  // the column of the track list, without a background of its own
 
  private:
   void sync();
